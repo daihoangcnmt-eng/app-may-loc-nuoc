@@ -1,0 +1,21 @@
+# Tuyệt đối bỏ qua file Excel và file sao lưu chứa dữ liệu khách hàng
+*.xlsx
+*.xls
+*.csv
+*sao-luu*.json
+*backup*.json
+*.bak
+
+# Build & dependencies
+node_modules/
+dist/
+dist-ssr/
+.vite/
+*.tsbuildinfo
+
+# Environment & OS files
+.env
+.env.*
+.DS_Store
+Thumbs.db
+*.log

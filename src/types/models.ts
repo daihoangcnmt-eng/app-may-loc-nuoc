@@ -1,0 +1,248 @@
+export type ContactRole = 'chu_nha' | 'khach_thue' | 'chua_ro';
+
+export type CustomerSource =
+  | 'quang_cao_zalo'
+  | 'quang_cao_fb'
+  | 'zalo_tu_nhan'
+  | 'fb_tu_nhan'
+  | 'nguoi_gioi_thieu'
+  | 'zalo_chua_ro'
+  | 'fb_chua_ro'
+  | 'khac';
+
+export type ServiceType =
+  | 'thay_loi'
+  | 'sua_chua'
+  | 'lap_dat'
+  | 'tu_van'
+  | 'bao_hanh';
+
+export type JobStatus =
+  | 'moi_lien_he'
+  | 'da_bao_gia'
+  | 'hen'
+  | 'da_xong'
+  | 'doi_phan_hoi'
+  | 'khong_phan_hoi'
+  | 'huy';
+
+export type MaterialGroup =
+  | 'loi_tho'
+  | 'loi_ro'
+  | 'cum_chuc_nang'
+  | 'phu_kien'
+  | 'may';
+
+export type CoreGroup = 'loi_tho' | 'cum_chuc_nang' | 'loi_ro';
+
+export type DatePrecision = 'exact' | 'month' | 'year';
+
+export interface ApproxDate {
+  /** ISO YYYY-MM-DD (giữa kỳ nếu là tháng hoặc năm) */
+  isoDate: string;
+  precision: DatePrecision;
+  /** Chuỗi gốc người dùng nhập, ví dụ "khoảng 2023" hoặc "05/2024" */
+  label?: string;
+}
+
+export interface OccupancyRecord {
+  contactId: string;
+  role: ContactRole;
+  fromDate?: string;
+  toDate?: string;
+  isCurrent: boolean;
+  note?: string;
+}
+
+export interface Apartment {
+  id: string;
+  project: string;
+  unitCode: string;
+  normalizedUnitCode: string;
+  detailAddress: string;
+  mapsLink?: string;
+  ownerContactId?: string;
+  currentTenantContactId?: string;
+  occupancyHistory: OccupancyRecord[];
+  defaultReferrerId?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ReminderTrack {
+  /** Số lần đã nhắc trong đợt hiện tại (0, 1, 2) */
+  remindCount: number;
+  firstRemindedAt?: string;
+  lastRemindedAt?: string;
+  /** Hoãn nhắc tới ngày ISO YYYY-MM-DD */
+  snoozedUntil?: string;
+  /** Đã dừng nhắc cho mốc dueDate hiện tại */
+  stoppedForDueDate?: string;
+  stoppedReason?: 'khong_phan_hoi' | 'khong_nhu_cau' | 'da_hen';
+  stoppedAt?: string;
+}
+
+export interface Machine {
+  id: string;
+  apartmentId: string;
+  brand: string;
+  model: string;
+  purchaseDate?: ApproxDate;
+  purchaseNote?: string;
+  warrantyStatus?: string;
+  externalLastReplaced?: Partial<Record<CoreGroup, ApproxDate>>;
+  reminderTracks?: Partial<Record<CoreGroup, ReminderTrack>>;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Contact {
+  id: string;
+  name: string;
+  phone?: string;
+  zaloName?: string;
+  facebookName?: string;
+  source: CustomerSource;
+  role: ContactRole;
+  referrerId?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface JobItem {
+  materialId?: string;
+  name: string;
+  group: MaterialGroup;
+  quantity: number;
+  importPrice: number;
+  refPrice: number;
+  missingImportPrice?: boolean;
+}
+
+export type ReviewFlag =
+  | 'thieu_stt'
+  | 'ngay_bat_thuong'
+  | 'xong_thieu_loi'
+  | 'thieu_gia_nhap'
+  | 'bao_gia_dang_chu'
+  | 'chua_xong_co_tien'
+  | 'true_thieu_hoa_hong'
+  | 'nghi_nguoi_gioi_thieu';
+
+export interface Job {
+  id: string;
+  stt?: number;
+  contactDate?: string; // ISO YYYY-MM-DD
+  executionDate?: string; // ISO YYYY-MM-DD
+  scheduledDate?: string; // ISO YYYY-MM-DD
+  apartmentId: string;
+  machineId?: string;
+  contactId: string;
+  serviceTypes: ServiceType[];
+  items: JobItem[];
+  packageId?: string;
+  quotedPrice?: number;
+  quotedNote?: string;
+  /** Giữ nguyên tổng vốn từ Excel nếu nhập từ dữ liệu cũ */
+  useCostOverride?: boolean;
+  totalCost: number;
+  totalRefPrice: number;
+  collectedAmount: number;
+  referrerId?: string;
+  commissionAmount: number;
+  commissionStatus?: 'chua_tra' | 'da_tra';
+  commissionPaidDate?: string;
+  profit: number;
+  status: JobStatus;
+  coreGroupsReplaced: CoreGroup[];
+  notes?: string;
+  reviewFlags?: ReviewFlag[];
+  sourceRowNumber?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Material {
+  id: string;
+  name: string;
+  group: MaterialGroup;
+  importPrice: number;
+  refPrice: number;
+  missingImportPrice?: boolean;
+  notes?: string;
+  active: boolean;
+}
+
+export interface ServicePackage {
+  id: string;
+  name: string;
+  price: number;
+  targetRole: 'chu_nha' | 'khach_thue' | 'tat_ca';
+  isFullSet: boolean;
+  defaultMaterialIds: string[];
+  description?: string;
+  active: boolean;
+}
+
+export interface Referrer {
+  id: string;
+  name: string;
+  phone?: string;
+  zaloName?: string;
+  customCommissionType: 'default' | 'fixed' | 'percent';
+  customCommissionValue?: number;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface MessageTemplate {
+  id: string;
+  key:
+    | 'nhac_chu_nha'
+    | 'nhac_khach_thue'
+    | 'nhac_chu_nha_can_cho_thue'
+    | 'bao_gia'
+    | 'khach_moi_chuyen_den';
+  title: string;
+  description: string;
+  body: string;
+}
+
+export interface NotebookEntry {
+  id: string;
+  title: string;
+  content: string;
+  updatedAt: string;
+}
+
+export interface InventoryItem {
+  id: string;
+  name: string;
+  quantity: number;
+  unit: string;
+  recordedDate?: string;
+}
+
+export interface MergeCandidate {
+  id: string;
+  normalizedKey: string;
+  project: string;
+  apartmentIds: string[];
+  resolved: boolean;
+}
+
+export interface AppSettings {
+  id: 'main';
+  coreMonths: Record<CoreGroup, number>;
+  reminderFollowUpDays: number;
+  reminderStopDays: number;
+  commissionMode: 'fixed' | 'percent';
+  commissionFixedDefault: number;
+  commissionPercentDefault: number;
+  backupRemindDays: number;
+  lastBackupAt?: string;
+  lastImportAt?: string;
+}

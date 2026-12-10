@@ -1,0 +1,98 @@
+import Dexie, { type EntityTable } from 'dexie';
+import type {
+  Apartment,
+  AppSettings,
+  Contact,
+  InventoryItem,
+  Job,
+  Machine,
+  Material,
+  MergeCandidate,
+  MessageTemplate,
+  NotebookEntry,
+  Referrer,
+  ServicePackage,
+} from '../types/models';
+import {
+  DEFAULT_MATERIALS,
+  DEFAULT_PACKAGES,
+  DEFAULT_SETTINGS,
+  DEFAULT_TEMPLATES,
+} from '../data/defaultCatalog';
+
+export class WaterPurifierDB extends Dexie {
+  apartments!: EntityTable<Apartment, 'id'>;
+  machines!: EntityTable<Machine, 'id'>;
+  contacts!: EntityTable<Contact, 'id'>;
+  jobs!: EntityTable<Job, 'id'>;
+  materials!: EntityTable<Material, 'id'>;
+  packages!: EntityTable<ServicePackage, 'id'>;
+  referrers!: EntityTable<Referrer, 'id'>;
+  templates!: EntityTable<MessageTemplate, 'id'>;
+  notebook!: EntityTable<NotebookEntry, 'id'>;
+  inventory!: EntityTable<InventoryItem, 'id'>;
+  mergeCandidates!: EntityTable<MergeCandidate, 'id'>;
+  settings!: EntityTable<AppSettings, 'id'>;
+
+  constructor() {
+    super('MayLocNuocOfflineDB');
+    this.version(1).stores({
+      apartments: 'id, project, normalizedUnitCode, ownerContactId, currentTenantContactId, updatedAt',
+      machines: 'id, apartmentId, brand, updatedAt',
+      contacts: 'id, name, phone, zaloName, role, source, referrerId',
+      jobs: 'id, apartmentId, machineId, contactId, status, contactDate, executionDate, scheduledDate, referrerId, commissionStatus',
+      materials: 'id, name, group, active',
+      packages: 'id, name, targetRole, isFullSet, active',
+      referrers: 'id, name, phone',
+      templates: 'id, key',
+      notebook: 'id, updatedAt',
+      inventory: 'id, name',
+      mergeCandidates: 'id, normalizedKey, resolved',
+      settings: 'id',
+    });
+  }
+}
+
+export const db = new WaterPurifierDB();
+
+let initPromise: Promise<void> | null = null;
+
+/** Khởi tạo dữ liệu mặc định (Bảng giá, Gói mẫu, Tin nhắn mẫu, Cài đặt) lần đầu mở app */
+export function ensureInitialized(): Promise<void> {
+  if (initPromise) return initPromise;
+  initPromise = (async () => {
+    const existingSettings = await db.settings.get('main');
+    if (!existingSettings) {
+      await db.settings.put(DEFAULT_SETTINGS);
+    }
+
+    const materialCount = await db.materials.count();
+    if (materialCount === 0) {
+      await db.materials.bulkPut(DEFAULT_MATERIALS);
+    }
+
+    const pkgCount = await db.packages.count();
+    if (pkgCount === 0) {
+      await db.packages.bulkPut(DEFAULT_PACKAGES);
+    }
+
+    const tplCount = await db.templates.count();
+    if (tplCount === 0) {
+      await db.templates.bulkPut(DEFAULT_TEMPLATES);
+    }
+  })();
+  return initPromise;
+}
+
+export async function getDataCounts() {
+  const [apartments, machines, contacts, jobs, materials, packages, referrers] = await Promise.all([
+    db.apartments.count(),
+    db.machines.count(),
+    db.contacts.count(),
+    db.jobs.count(),
+    db.materials.count(),
+    db.packages.count(),
+    db.referrers.count(),
+  ]);
+  return { apartments, machines, contacts, jobs, materials, packages, referrers };
+}
