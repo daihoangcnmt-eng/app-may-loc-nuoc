@@ -16,6 +16,9 @@ import {
   normalizePhoneVN,
   resolveZaloSearchKeyword,
 } from './zalo';
+import { cleanMessageText, formatPlaceName } from './textClean';
+
+export { cleanMessageText, formatPlaceName };
 
 export async function copyToClipboard(text: string): Promise<boolean> {
   if (!text) return false;
@@ -59,68 +62,6 @@ export async function shareMessageNative(
   } catch {
     return false;
   }
-}
-
-/**
- * Làm sạch chuỗi nội dung tin nhắn:
- * - Bỏ khoảng trắng thừa trước dấu câu (, . ! ? : ;)
- * - Gộp khoảng trắng đôi thành 1 khoảng trắng (giữ nguyên xuống dòng)
- * - Đảm bảo có khoảng trắng gọn sau dấu phẩy khi không đứng trước số/kết thúc
- */
-export function cleanMessageText(text: string): string {
-  return text
-    .split('\n')
-    .map((line) =>
-      line
-        .replace(/[ \t]+([,.;:!?])/g, '$1')
-        .replace(/([,;:])([^\s\d\n])/g, '$1 $2')
-        .replace(/\(\s+/g, '(')
-        .replace(/\s+\)/g, ')')
-        .replace(/[ \t]{2,}/g, ' ')
-        .trim()
-    )
-    .join('\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
-const UPPER_ACRONYMS = new Set(['tdm', 'noxh', 'kdc', 'vsip', 'cc', 'q', 'p', 'tp', 'hcm', 'bd']);
-
-/**
- * Chuẩn hóa tên địa danh/dự án/địa chỉ trong tin nhắn:
- * - Bỏ khoảng trắng thừa trước dấu phẩy/chấm ("định hòa , TDM" -> "Định Hòa, TDM")
- * - Viết hoa chữ cái đầu từng từ khi dữ liệu gốc viết thường, giữ nguyên chữ viết tắt (TDM, KDC, A2.23.08...)
- */
-export function formatPlaceName(raw?: string): string {
-  const cleaned = cleanMessageText(raw || '');
-  if (!cleaned) return '';
-
-  // Nếu chuỗi giống mã căn (ví dụ A2.23.08, B.05.03) -> giữ nguyên
-  if (/^[A-Z]{1,2}\d?\.\d{2}\.\d{2}$/i.test(cleaned)) {
-    return cleaned.toUpperCase();
-  }
-
-  return cleaned
-    .split(/(\s+|,\s*)/)
-    .map((token) => {
-      if (!token || /^\s+$/.test(token) || /^,\s*$/.test(token)) return token;
-      const lower = token.toLowerCase();
-      // Giữ nguyên từ viết tắt toàn chữ hoa sẵn có (TDM, NOXH, KDC...)
-      if (token === token.toUpperCase() && /[A-ZÀ-Ỹ]/.test(token)) {
-        return token;
-      }
-      if (UPPER_ACRONYMS.has(lower)) {
-        return lower === 'cc' || lower === 'tdm' || lower === 'noxh' || lower === 'kdc' || lower === 'vsip'
-          ? token.toUpperCase()
-          : token.charAt(0).toUpperCase() + token.slice(1);
-      }
-      // Nếu từ viết hoàn toàn bằng chữ thường (ví dụ "quận", "định", "hòa", "tân", "phú") -> viết hoa chữ cái đầu
-      if (token === lower && /^[a-zà-ỹ]/.test(token)) {
-        return token.charAt(0).toUpperCase() + token.slice(1);
-      }
-      return token;
-    })
-    .join('');
 }
 
 export function buildGoogleMapsUrl(apartment: Apartment): string {
