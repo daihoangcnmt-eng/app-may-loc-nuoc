@@ -52,7 +52,9 @@
 - Trang tính 1: 25 cột A–Y, 128 dòng dữ liệu + 6 dòng trống chỉ có checkbox FALSE (bỏ qua). Trang tính 2: Sổ tay. Trang tính 3: Bảng giá + Tồn kho (dùng làm tồn đầu kỳ).
 - Cột "Khách thuê" (TRUE/FALSE) thực chất = "Có người giới thiệu".
 - 4 dòng đã xong có "Uyên" + chiết khấu 45.000đ: cột "Giá vật tư (nhập)" là công thức =90000+45000 → tách Vốn 90.000đ + Hoa hồng 45.000đ (Đã trả), lợi nhuận giữ đúng 165.000đ (khớp Excel).
-- Đưa vào "Cần kiểm tra": dòng TRUE thiếu hoa hồng; 3 dòng chưa "Đã xong" mà có tiền; ngày thi công < ngày liên hệ / lệch năm; thiếu STT; dòng xong thiếu lõi; báo giá dạng chữ; vật tư thiếu giá nhập; nghi trùng mã căn (chuẩn hóa dạng A2.23.08, KHÔNG tự gộp, chờ xác nhận); căn chưa rõ Chủ/Thuê; khách chưa có SĐT; máy thiếu mốc RO/CN.
+- Đưa vào "Cần kiểm tra" (áp dụng ở Chặng 4, chia 2 nhóm):
+  + **"Cần sửa ngay"** (lỗi dữ liệu thật): nghi trùng mã căn (chuẩn hóa dạng A2.23.08, KHÔNG tự gộp, chờ xác nhận); ngày thi công < ngày liên hệ / lệch năm; 3 dòng chưa "Đã xong" mà có tiền; dòng TRUE thiếu hoa hồng; vật tư thiếu giá nhập; báo giá dạng chữ; thiếu STT; dòng xong thiếu lõi; nhắc tên người giới thiệu.
+  + **"Bổ sung dần"**: khách chưa có SĐT; căn chưa rõ Chủ/Thuê; máy thiếu mốc RO/CN — không hiện thành danh sách dài, mà app hỏi đúng lúc (khi mở căn, khi hoàn thành việc, khi nhắc thay lõi).
 - Chống nhập trùng: đã có dữ liệu → cảnh báo, chọn "Hủy" hoặc "Xóa hết rồi nhập lại" (tự tải sao lưu JSON trước khi xóa).
 - Việc cũ nhập từ Excel KHÔNG trừ kho.
 ### 3.7 Kho vật tư
@@ -68,6 +70,12 @@
 - Lớp trung gian AIProvider để sau đổi sang khóa trả phí hoặc Claude. Màn hình "Mức dùng AI tháng này".
 - Nhập bill: chụp bill (+ ảnh nhãn hàng) → nén ~300KB → AI trả NCC, ngày, tổng, các dòng (tên trên bill, vật tư khớp, SL, đơn giá) → Xem trước xanh (chắc chắn)/vàng (cần xác nhận)/đỏ (mặt hàng mới) + đối chiếu tổng bill → người dùng xác nhận mới lưu → cộng kho, cập nhật giá nhập, lưu alias.
 - Tính năng AI khác: viết tin nhắn theo giọng điệu, dán tin khách trả lời → đề xuất tạo việc/hẹn, nhập việc bằng giọng nói, đọc tem máy/hóa đơn để lấy mốc mua, AI nhận xét báo cáo tháng (chỉ số tổng hợp), chẩn đoán sự cố theo triệu chứng.
+### 3.9 Danh mục máy bán
+- Bảng MachineProduct: hãng, model, loại (RO/nóng lạnh/ION kiềm/Nano UF/lọc tổng/khác), nhóm theo báo giá, số lõi, giá niêm yết, giá đại lý, giá bán của mình, giá web PA (giá bán + giá niêm yết), link sản phẩm web, ghi chú, ngày cập nhật giá, chu kỳ lõi mặc định. Lưu lịch sử giá đại lý để hiện tăng/giảm khi có báo giá mới.
+- Nhập báo giá đại lý: từ CSV/Excel hoặc ảnh/PDF qua AI (dùng chung luồng đọc bill: Xem trước xanh/vàng/đỏ, xác nhận mới lưu). Báo giá đầu tiên ở file bao-gia-dai-ly-2026-01.csv (đã gitignore), ngày báo giá 01/2026, cột: nhom, hang, ten_day_du, model, gia_niem_yet, gia_dai_ly, ghi_chu. Dòng thiếu gia_dai_ly → "Cần kiểm tra". Báo giá quá 3 tháng → nhãn "Báo giá cũ – nên hỏi giá mới".
+- Tham khảo web https://phuonganhwater.com/ (nền Sapo): nút "Xem trên Phương Anh" mở link sản phẩm; chưa có link thì mở trang tìm kiếm của web theo model (kiểm tra đúng dạng URL tìm kiếm). Script scripts/crawl-phuonganh.mjs chạy trên máy tính, đọc các trang danh mục máy lọc nước (nghỉ 1–2 giây giữa các lần tải), xuất file phuonganh-gia-web.json (thêm vào .gitignore). App có nút "Nhập giá web" để nạp file này, tự khớp model (chuẩn hóa: viết hoa, bỏ khoảng trắng/gạch), mẫu không khớp → danh sách chọn tay.
+- Màn hình "Tư vấn bán máy": lọc loại/hãng/khoảng giá; hiện giá đại lý, giá bán, lãi dự kiến, chênh lệch so với GIÁ WEB THỰC BÁN (không dùng giá niêm yết); nút "Chế độ khách xem" ẩn giá vốn & lãi; "Gửi báo giá" (tin có tên máy, giá, link web) qua Nhắn 2 chạm; so sánh 2–3 máy.
+- Chốt bán: tạo việc Lắp đặt chọn mẫu máy → tự điền giá vốn & giá bán; gắn máy vào căn, ngày lắp làm mốc tính hạn lõi; Thống kê tách riêng doanh thu/lãi bán máy.
 
 ## 4. Tiến độ
 - [x] Chặng 1: PWA offline, IndexedDB 12 bảng, Persistent Storage, 32 vật tư + 6 gói, Cài đặt, Sao lưu/Khôi phục, khung 5 tab. Đã lên GitHub Pages.
@@ -75,5 +83,6 @@
 - [ ] Chặng 3: Hôm nay (quá hạn/7/30 ngày, nhắc 2 lần, Cần liên hệ chủ nhà, lịch thi công, đợi phản hồi) + Tạo/sửa việc nhanh (chọn vật tư) + Zalo/Gọi/Bản đồ/Chép tin + Nhắn 2 chạm + Nhắc hàng loạt.
 - [ ] Chặng 4: Khách & Căn hộ, Người giới thiệu & Hoa hồng, Thống kê tháng, Tin nhắn mẫu, Sổ tay, Cần kiểm tra, Xuất Excel sao lưu, nhắc sao lưu hàng tuần.
 - [ ] Chặng 5: Kho (nhập tay, thành phần gói, tự trừ/hoàn kho, giá bình quân, nhắc sắp hết, báo cáo tháng, kiểm kho).
+- [ ] Chặng 5b: Danh mục máy bán (mục 3.9).
 - [ ] Chặng 6: AI Gemini (Cài đặt khóa, nhập bill bằng ảnh, giọng nói, viết tin, đọc tin khách, đọc tem máy, nhận xét báo cáo).
 - [ ] Chặng 7: Kiểm tra tổng thể & tối ưu trên Samsung S20 FE / iPhone.

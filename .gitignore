@@ -4,6 +4,7 @@
 *.csv
 *sao-luu*.json
 *backup*.json
+phuonganh-gia-web.json
 *.bak
 
 # Build & dependencies
