@@ -8,7 +8,7 @@ export interface SerializedJobPhoto extends Omit<JobPhoto, 'blob'> {
 
 export interface FullBackupPayload {
   app: 'app-may-loc-nuoc';
-  version: 1 | 2 | 3 | 4;
+  version: 1 | 2 | 3 | 4 | 5;
   exportedAt: string;
   includesPhotos?: boolean;
   tables: {

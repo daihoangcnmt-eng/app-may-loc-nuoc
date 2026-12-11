@@ -5,6 +5,7 @@ import type {
   DayOfWeekKey,
   JobPhotoCategory,
   JobStatus,
+  MachineType,
   MaterialGroup,
   ServiceType,
 } from '../types/models';
@@ -90,6 +91,16 @@ export const CORE_GROUP_LABELS: Record<CoreGroup, string> = {
   loi_tho: 'Lõi thô 1-2-3',
   cum_chuc_nang: 'Cụm chức năng 5-10',
   loi_ro: 'Lõi RO',
+};
+
+export const MACHINE_TYPE_LABELS: Record<MachineType, string> = {
+  ro_de_gam: 'RO để gầm',
+  ro_co_tu: 'RO có tủ',
+  nong_nguoi: 'Nóng nguội',
+  nong_lanh: 'Nóng lạnh',
+  ion_kiem: 'ION kiềm',
+  nano_uf: 'Nano UF',
+  khac: 'Khác',
 };
 
 export const JOB_PHOTO_CATEGORY_LABELS: Record<JobPhotoCategory, string> = {

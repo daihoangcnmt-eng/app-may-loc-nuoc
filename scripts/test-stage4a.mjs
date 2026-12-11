@@ -6,6 +6,14 @@ import * as XLSX from 'xlsx';
 import { parseExcelWorkbook } from '../src/utils/excelImporter.ts';
 import { DEFAULT_MATERIALS, DEFAULT_SETTINGS } from '../src/data/defaultCatalog.ts';
 import {
+  filterMachineModelPresets,
+  findMachineModelPreset,
+  formatMachineDisplayName,
+  isMachineIncompleteForForm,
+  isMachineMissingBrandOrType,
+  MACHINE_MODEL_PRESETS,
+} from '../src/data/machinePresets.ts';
+import {
   cleanResolvedReviewFlags,
   computeReviewSummary,
 } from '../src/utils/reviewEngine.ts';
@@ -48,6 +56,23 @@ assert.equal(summary.flaggedJobsByCategory.nghi_nguoi_gioi_thieu.length, parsed.
 assert.equal(summary.gradualCounts.canChuaRoVaiTro, parsed.reviewBreakdown.can_chua_ro_vai_tro);
 assert.equal(summary.gradualCounts.khachThieuSdt, parsed.reviewBreakdown.khach_thieu_sdt);
 assert.equal(summary.gradualCounts.mayThieuMocRoCn, parsed.reviewBreakdown.may_thieu_moc_ro_cn);
+assert.ok(summary.gradualCounts.mayThieuHangLoai > 0, 'Máy từ Excel thiếu hãng/loại phải được đếm vào Bổ sung dần');
+
+// Kiểm thử preset 27 model & formatMachineDisplayName
+assert.equal(MACHINE_MODEL_PRESETS.length, 27, 'Phải có đủ 27 model gợi ý');
+const u95 = findMachineModelPreset('KAQ-U95 PRO');
+assert.ok(u95, 'Phải tìm thấy KAQ-U95 PRO');
+assert.equal(u95.brand, 'Karofi');
+assert.equal(u95.machineType, 'ro_de_gam');
+assert.equal(
+  formatMachineDisplayName({ brand: u95.brand, model: u95.model, machineType: u95.machineType }),
+  'Karofi KAQ-U95 PRO – RO để gầm'
+);
+assert.equal(isMachineIncompleteForForm({ brand: 'Chưa rõ hãng', model: '', machineType: undefined }), true);
+assert.equal(isMachineIncompleteForForm({ brand: 'Karofi', model: 'KAQ-U95 PRO', machineType: 'ro_de_gam' }), false);
+assert.equal(isMachineMissingBrandOrType({ brand: 'Karofi', model: '', machineType: undefined }), true);
+assert.equal(isMachineMissingBrandOrType({ brand: 'Karofi', model: '', machineType: 'ro_de_gam' }), false);
+assert.ok(filterMachineModelPresets('u95').some((p) => p.model === 'KAQ-U95 PRO'));
 
 const expectedUrgentTotal =
   6 +

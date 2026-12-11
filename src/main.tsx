@@ -1,15 +1,10 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { registerSW } from 'virtual:pwa-register';
+import { initPwaUpdater } from './utils/pwaUpdate';
 import './index.css';
 import App from './App';
 
-registerSW({
-  immediate: true,
-  onOfflineReady() {
-    console.info('App đã sẵn sàng chạy offline.');
-  },
-});
+initPwaUpdater();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

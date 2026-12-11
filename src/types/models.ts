@@ -109,11 +109,22 @@ export interface ReminderCycle {
   updatedAt: string;
 }
 
+export type MachineType =
+  | 'ro_de_gam'
+  | 'ro_co_tu'
+  | 'nong_nguoi'
+  | 'nong_lanh'
+  | 'ion_kiem'
+  | 'nano_uf'
+  | 'khac';
+
 export interface Machine {
   id: string;
   apartmentId: string;
   brand: string;
+  machineType?: MachineType;
   model: string;
+  coreCount?: number;
   purchaseDate?: ApproxDate;
   purchaseNote?: string;
   warrantyStatus?: string;

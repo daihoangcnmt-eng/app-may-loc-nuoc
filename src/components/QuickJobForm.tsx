@@ -9,6 +9,7 @@ import {
   Clock,
   Minus,
   Navigation,
+  Pencil,
   Plus,
   Search,
   Sparkles,
@@ -55,6 +56,11 @@ import {
   suggestAvailableSlots,
 } from '../utils/scheduler';
 import { buildCalendarEventFromJob, launchAddToCalendar } from '../utils/calendar';
+import {
+  formatMachineDisplayName,
+  isMachineIncompleteForForm,
+} from '../data/machinePresets';
+import { MachineFormModal } from './MachineFormModal';
 import { PhotoCaptureModal } from './PhotoCaptureModal';
 import { PhotoGallery } from './PhotoGallery';
 import type { QuickJobPrefill } from './TodayView';
@@ -170,6 +176,12 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
   // Picker vật tư lẻ
   const [showMatPicker, setShowMatPicker] = useState(false);
   const [matSearch, setMatSearch] = useState('');
+
+  // Modal bổ sung / sửa máy hiện tại hoặc thêm máy mới
+  const [machineModal, setMachineModal] = useState<{
+    mode: 'edit' | 'add';
+    machine?: Machine;
+  } | null>(null);
 
   // Hộp thoại hỏi bổ sung SĐT / Vai trò sau khi chuyển "Đã xong"
   const [postDonePrompt, setPostDonePrompt] = useState<{
@@ -987,23 +999,83 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
               </>
             )}
 
-            {/* Chọn máy trong căn (nếu căn có nhiều máy) */}
-            {selectedApt && aptMachines.length > 0 && (
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">Máy lọc nước</label>
-                <select
-                  value={selectedMachineId}
-                  onChange={(e) => setSelectedMachineId(e.target.value)}
-                  className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold"
-                >
-                  {aptMachines.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.brand} {m.model ? `— ${m.model}` : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
+            {/* Chọn máy trong căn + bổ sung/sửa máy hoặc thêm máy mới */}
+            {selectedApt && (() => {
+              const selectedMachine = aptMachines.find((m) => m.id === selectedMachineId);
+              const needsInfo = selectedMachine ? isMachineIncompleteForForm(selectedMachine) : false;
+
+              return (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-semibold text-slate-600">Máy lọc nước</label>
+                    {selectedMachine && !needsInfo && (
+                      <button
+                        type="button"
+                        onClick={() => setMachineModal({ mode: 'edit', machine: selectedMachine })}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-bold text-slate-700 active:bg-slate-100"
+                      >
+                        <Pencil className="h-3 w-3" />
+                        Sửa máy
+                      </button>
+                    )}
+                  </div>
+
+                  {aptMachines.length > 0 ? (
+                    <select
+                      value={selectedMachineId}
+                      onChange={(e) => {
+                        if (e.target.value === '__add_new__') {
+                          setMachineModal({ mode: 'add' });
+                          return;
+                        }
+                        setSelectedMachineId(e.target.value);
+                      }}
+                      className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900"
+                    >
+                      {aptMachines.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {formatMachineDisplayName(m)}
+                        </option>
+                      ))}
+                      <option value="__add_new__">+ Thêm máy mới</option>
+                    </select>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setMachineModal({ mode: 'add' })}
+                      className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-sky-300 bg-sky-50/50 text-xs font-extrabold text-sky-700"
+                    >
+                      <Plus className="h-4 w-4" />
+                      + Thêm máy mới
+                    </button>
+                  )}
+
+                  {/* Khung vàng bổ sung thông tin máy khi máy đang chọn thiếu hãng/loại/model */}
+                  {selectedMachine && needsInfo && (
+                    <div className="rounded-2xl border border-amber-300 bg-amber-50 p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-extrabold text-amber-950">
+                            Máy chưa rõ thông tin
+                          </div>
+                          <div className="text-[11px] text-amber-800">
+                            Chưa đủ hãng, loại máy hoặc model — cập nhật trực tiếp giữ nguyên lịch sử thay lõi.
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setMachineModal({ mode: 'edit', machine: selectedMachine })}
+                        className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-amber-600 text-xs font-extrabold text-white shadow-2xs active:bg-amber-700"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        Bổ sung thông tin máy
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         ) : (
           <div className="space-y-3">
@@ -1736,6 +1808,25 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
               ? 'Lưu & Hoàn thành việc'
               : 'Lưu công việc'}
       </button>
+
+      {/* Modal bổ sung / sửa máy hiện tại hoặc thêm máy mới */}
+      {machineModal && selectedApt && (
+        <MachineFormModal
+          apartmentId={selectedApt.id}
+          machine={machineModal.mode === 'edit' ? machineModal.machine : undefined}
+          title={
+            machineModal.mode === 'edit'
+              ? 'Bổ sung / Sửa thông tin máy'
+              : 'Thêm máy lọc nước mới'
+          }
+          onClose={() => setMachineModal(null)}
+          onSaved={(savedMachineId) => {
+            setSelectedMachineId(savedMachineId);
+            setMachineModal(null);
+          }}
+          onNotify={onNotify}
+        />
+      )}
 
       {/* Modal chọn vật tư từ bảng giá */}
       {showMatPicker && (

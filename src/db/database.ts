@@ -110,6 +110,25 @@ export class WaterPurifierDB extends Dexie {
       mergeCandidates: 'id, normalizedKey, resolved',
       settings: 'id',
     });
+
+    // Version 5: giữ nguyên toàn bộ dữ liệu cũ, bổ sung trường machineType (Loại máy) & coreCount (số lõi) trên machines
+    this.version(5).stores({
+      apartments: 'id, project, normalizedUnitCode, ownerContactId, currentTenantContactId, updatedAt',
+      machines: 'id, apartmentId, brand, machineType, updatedAt',
+      contacts: 'id, name, phone, zaloName, role, source, referrerId',
+      jobs: 'id, apartmentId, machineId, contactId, status, contactDate, executionDate, scheduledDate, referrerId, commissionStatus',
+      jobPhotos: 'id, jobId, machineId, apartmentId, category, takenAt',
+      materials: 'id, name, group, active',
+      packages: 'id, name, targetRole, isFullSet, active',
+      referrers: 'id, name, phone',
+      templates: 'id, key',
+      notebook: 'id, updatedAt',
+      inventory: 'id, name, materialId',
+      stockMovements: 'id, materialId, type, date, jobId, receiptId',
+      reminderCycles: 'id, machineId, apartmentId, coreGroup, forDueDate, updatedAt',
+      mergeCandidates: 'id, normalizedKey, resolved',
+      settings: 'id',
+    });
   }
 }
 

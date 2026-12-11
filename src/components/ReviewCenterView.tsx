@@ -803,8 +803,8 @@ export function ReviewCenterView({
           </span>
         </div>
 
-        {/* 3 con số tóm tắt gọn gàng (KHÔNG liệt kê danh sách dài) */}
-        <div className="grid grid-cols-3 gap-2 text-center">
+        {/* 4 con số tóm tắt gọn gàng (KHÔNG liệt kê danh sách dài) */}
+        <div className="grid grid-cols-2 gap-2 text-center">
           <div className="rounded-2xl bg-slate-50 p-2.5 border border-slate-100">
             <div className="text-lg font-black text-slate-900">
               {summary.gradualCounts.canChuaRoVaiTro}
@@ -829,6 +829,14 @@ export function ReviewCenterView({
               Máy thiếu mốc RO/CN
             </div>
           </div>
+          <div className="rounded-2xl bg-slate-50 p-2.5 border border-slate-100">
+            <div className="text-lg font-black text-slate-900">
+              {summary.gradualCounts.mayThieuHangLoai}
+            </div>
+            <div className="mt-0.5 text-[11px] font-semibold text-slate-600 leading-tight">
+              Máy thiếu hãng / loại
+            </div>
+          </div>
         </div>
 
         <div className="rounded-2xl bg-sky-50/70 p-3 text-xs text-sky-950 space-y-1.5">
@@ -839,6 +847,9 @@ export function ReviewCenterView({
           <ul className="list-disc pl-5 space-y-1 text-slate-700">
             <li>
               Mở căn chưa rõ Chủ/Thuê → hiện nút chọn nhanh <strong>1 chạm</strong> ngay đầu trang căn.
+            </li>
+            <li>
+              Mở căn/việc có máy thiếu hãng/loại → hiện khung vàng <strong>Bổ sung thông tin máy</strong>.
             </li>
             <li>
               Mở máy thiếu mốc → hiện câu gợi ý hỏi khách & nút <strong>Nhập mốc ngay</strong>.

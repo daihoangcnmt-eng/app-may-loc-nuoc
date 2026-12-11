@@ -5,7 +5,8 @@ import type {
   Machine,
   MergeCandidate,
   ReviewFlag,
-} from '../types/models';
+} from '../types/models.ts';
+import { isMachineMissingBrandOrType } from '../data/machinePresets.ts';
 
 export type UrgentReviewCategory = 'nghi_trung_can' | ReviewFlag;
 
@@ -89,6 +90,7 @@ export interface ReviewSummary {
     canChuaRoVaiTro: number;
     khachThieuSdt: number;
     mayThieuMocRoCn: number;
+    mayThieuHangLoai: number;
     total: number;
   };
 }
@@ -282,7 +284,11 @@ export function computeReviewSummary(params: {
   }
 
   let mayThieuMocRoCn = 0;
+  let mayThieuHangLoai = 0;
   for (const m of machines) {
+    if (isMachineMissingBrandOrType(m)) {
+      mayThieuHangLoai++;
+    }
     const mJobs = doneJobsByMachine.get(m.id) ?? [];
     const hasRo =
       Boolean(m.purchaseDate?.isoDate) ||
@@ -305,7 +311,8 @@ export function computeReviewSummary(params: {
       canChuaRoVaiTro,
       khachThieuSdt,
       mayThieuMocRoCn,
-      total: canChuaRoVaiTro + khachThieuSdt + mayThieuMocRoCn,
+      mayThieuHangLoai,
+      total: canChuaRoVaiTro + khachThieuSdt + mayThieuMocRoCn + mayThieuHangLoai,
     },
   };
 }

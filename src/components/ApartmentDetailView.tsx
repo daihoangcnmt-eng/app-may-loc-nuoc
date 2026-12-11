@@ -68,8 +68,13 @@ import {
 } from '../utils/messaging';
 import { buildZaloAutoKeyword, normalizePhoneVN } from '../utils/zalo';
 import { ApartmentFormModal } from './ApartmentFormModal';
+import { MachineFormModal } from './MachineFormModal';
 import { MessageSheet } from './MessageSheet';
 import { PhotoGallery } from './PhotoGallery';
+import {
+  formatMachineDisplayName,
+  isMachineMissingBrandOrType,
+} from '../data/machinePresets';
 import type { QuickJobPrefill } from './TodayView';
 
 interface ApartmentDetailViewProps {
@@ -113,18 +118,6 @@ interface ContactEditorState {
   name: string;
   phone: string;
   zaloName: string;
-  notes: string;
-}
-
-interface MachineEditorState {
-  machineId?: string;
-  brand: string;
-  model: string;
-  purchaseMode: 'none' | DatePrecision;
-  purchaseExact: string;
-  purchaseMonth: string;
-  purchaseYear: string;
-  purchaseNote: string;
   notes: string;
 }
 
@@ -181,7 +174,9 @@ export function ApartmentDetailView({
 
   const [showPastTenants, setShowPastTenants] = useState(false);
 
-  const [machineEditor, setMachineEditor] = useState<MachineEditorState | null>(null);
+  const [machineModal, setMachineModal] = useState<{ open: boolean; machine?: Machine } | null>(
+    null
+  );
   const [milestoneEditor, setMilestoneEditor] = useState<MilestoneEditorState | null>(null);
 
   const [editingReferrer, setEditingReferrer] = useState(false);
@@ -459,58 +454,7 @@ export function ApartmentDetailView({
   }
 
   function openMachineModal(existing?: Machine) {
-    const pd = existing?.purchaseDate;
-    setMachineEditor({
-      machineId: existing?.id,
-      brand: existing?.brand === 'Chưa rõ hãng' ? '' : existing?.brand || '',
-      model: existing?.model || '',
-      purchaseMode: pd ? pd.precision : 'none',
-      purchaseExact: pd?.precision === 'exact' ? pd.isoDate : today,
-      purchaseMonth: pd?.isoDate ? String(Number(pd.isoDate.slice(5, 7))) : String(currentMonth),
-      purchaseYear: pd?.isoDate ? pd.isoDate.slice(0, 4) : String(currentYear),
-      purchaseNote: existing?.purchaseNote || '',
-      notes: existing?.notes || '',
-    });
-  }
-
-  async function handleSaveMachine(e: React.FormEvent) {
-    e.preventDefault();
-    if (!machineEditor || !apartment) return;
-    const nowISO = new Date().toISOString();
-
-    const purchaseDate =
-      machineEditor.purchaseMode === 'none'
-        ? undefined
-        : buildApproxDate({
-            precision: machineEditor.purchaseMode,
-            exactDate: machineEditor.purchaseExact,
-            month: Number(machineEditor.purchaseMonth),
-            year: Number(machineEditor.purchaseYear),
-          });
-
-    const payload = {
-      brand: machineEditor.brand.trim() || 'Chưa rõ hãng',
-      model: machineEditor.model.trim(),
-      purchaseDate,
-      purchaseNote: machineEditor.purchaseNote.trim() || undefined,
-      notes: machineEditor.notes.trim() || undefined,
-      updatedAt: nowISO,
-    };
-
-    if (machineEditor.machineId) {
-      await db.machines.update(machineEditor.machineId, payload);
-      onNotify('Đã cập nhật thông tin máy!');
-    } else {
-      const newMac: Machine = {
-        id: `mac_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        apartmentId: apartment.id,
-        ...payload,
-        createdAt: nowISO,
-      };
-      await db.machines.put(newMac);
-      onNotify('Đã thêm máy lọc nước mới vào căn!');
-    }
-    setMachineEditor(null);
+    setMachineModal({ open: true, machine: existing });
   }
 
   function openMilestoneModal(machine: Machine, target: CoreGroup | 'purchase' = 'loi_tho') {
@@ -1114,14 +1058,24 @@ export function ApartmentDetailView({
                           </span>
                         )}
                         <span className="text-base font-extrabold text-slate-900">
-                          {machine.brand || 'Chưa rõ hãng'}
+                          {formatMachineDisplayName(machine)}
                         </span>
-                        {machine.model && (
-                          <span className="text-xs font-semibold text-slate-600">
-                            • {machine.model}
+                        {machine.coreCount && (
+                          <span className="rounded-md bg-sky-100 px-2 py-0.5 text-[11px] font-bold text-sky-800">
+                            {machine.coreCount} lõi
                           </span>
                         )}
                       </div>
+                      {isMachineMissingBrandOrType(machine) && (
+                        <button
+                          type="button"
+                          onClick={() => openMachineModal(machine)}
+                          className="mt-1.5 inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-extrabold text-amber-900 active:bg-amber-100"
+                        >
+                          <Pencil className="h-3 w-3" />
+                          Máy chưa rõ hãng/loại — Bổ sung ngay
+                        </button>
+                      )}
                       <div className="mt-0.5 text-xs text-slate-500">
                         Ngày mua/lắp:{' '}
                         <strong className="text-slate-700">
@@ -1660,148 +1614,15 @@ export function ApartmentDetailView({
         </div>
       )}
 
-      {/* MODAL THÊM / SỬA MÁY */}
-      {machineEditor && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 sm:items-center sm:p-3">
-          <form
-            onSubmit={handleSaveMachine}
-            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-4 pb-6 shadow-2xl sm:rounded-3xl space-y-3"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-extrabold text-slate-900">
-                {machineEditor.machineId ? 'Sửa máy lọc nước' : 'Thêm máy lọc nước mới'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setMachineEditor(null)}
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-slate-600"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-600">Hãng máy</label>
-                <input
-                  type="text"
-                  value={machineEditor.brand}
-                  onChange={(e) => setMachineEditor({ ...machineEditor, brand: e.target.value })}
-                  placeholder="Karofi, Kangaroo..."
-                  className="h-11 w-full rounded-xl border border-slate-300 px-3 text-sm font-semibold"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-600">Model</label>
-                <input
-                  type="text"
-                  value={machineEditor.model}
-                  onChange={(e) => setMachineEditor({ ...machineEditor, model: e.target.value })}
-                  placeholder="KAD-D66, KG10A..."
-                  className="h-11 w-full rounded-xl border border-slate-300 px-3 text-sm"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <label className="block text-xs font-bold text-slate-600">Ngày mua / lắp máy</label>
-              <div className="grid grid-cols-4 gap-1.5">
-                {(
-                  [
-                    { key: 'none', label: 'Chưa rõ' },
-                    { key: 'month', label: 'Tháng/Năm' },
-                    { key: 'year', label: 'Chỉ Năm' },
-                    { key: 'exact', label: 'Ngày cụ thể' },
-                  ] as const
-                ).map((m) => (
-                  <button
-                    key={m.key}
-                    type="button"
-                    onClick={() => setMachineEditor({ ...machineEditor, purchaseMode: m.key })}
-                    className={`h-9 rounded-xl text-[11px] font-bold ${
-                      machineEditor.purchaseMode === m.key
-                        ? 'bg-sky-600 text-white'
-                        : 'border border-slate-200 bg-slate-50 text-slate-600'
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-
-              {machineEditor.purchaseMode === 'exact' && (
-                <input
-                  type="date"
-                  value={machineEditor.purchaseExact}
-                  onChange={(e) =>
-                    setMachineEditor({ ...machineEditor, purchaseExact: e.target.value })
-                  }
-                  className="h-11 w-full rounded-xl border border-slate-300 px-3 text-sm font-semibold"
-                />
-              )}
-
-              {machineEditor.purchaseMode === 'month' && (
-                <div className="grid grid-cols-2 gap-2">
-                  <select
-                    value={machineEditor.purchaseMonth}
-                    onChange={(e) =>
-                      setMachineEditor({ ...machineEditor, purchaseMonth: e.target.value })
-                    }
-                    className="h-11 rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold"
-                  >
-                    {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
-                      <option key={m} value={m}>
-                        Tháng {m}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    value={machineEditor.purchaseYear}
-                    onChange={(e) =>
-                      setMachineEditor({ ...machineEditor, purchaseYear: e.target.value })
-                    }
-                    placeholder="2024"
-                    className="h-11 rounded-xl border border-slate-300 px-3 text-sm font-bold"
-                  />
-                </div>
-              )}
-
-              {machineEditor.purchaseMode === 'year' && (
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  value={machineEditor.purchaseYear}
-                  onChange={(e) =>
-                    setMachineEditor({ ...machineEditor, purchaseYear: e.target.value })
-                  }
-                  placeholder="Ví dụ: 2023"
-                  className="h-11 w-full rounded-xl border border-slate-300 px-3 text-sm font-bold"
-                />
-              )}
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-600">Ghi chú máy</label>
-              <textarea
-                rows={2}
-                value={machineEditor.notes}
-                onChange={(e) => setMachineEditor({ ...machineEditor, notes: e.target.value })}
-                placeholder="Vị trí đặt máy, loại cút, lưu ý riêng..."
-                className="w-full rounded-xl border border-slate-300 p-2.5 text-sm"
-              />
-            </div>
-
-            <button
-              type="submit"
-              className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-sky-600 text-base font-extrabold text-white"
-            >
-              <CheckCircle2 className="h-5 w-5" />
-              Lưu thông tin máy
-            </button>
-          </form>
-        </div>
+      {/* MODAL THÊM / SỬA MÁY (dùng chung MachineFormModal có Loại máy & gợi ý Model) */}
+      {machineModal?.open && (
+        <MachineFormModal
+          apartmentId={apartment.id}
+          machine={machineModal.machine}
+          onClose={() => setMachineModal(null)}
+          onSaved={() => setMachineModal(null)}
+          onNotify={onNotify}
+        />
       )}
 
       {/* MODAL NHẬP MỐC THAY LÕI (cho nhập Tháng/Năm, Chỉ Năm hoặc Ngày cụ thể) */}

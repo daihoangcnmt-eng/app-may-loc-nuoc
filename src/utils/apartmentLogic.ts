@@ -401,6 +401,12 @@ export function buildMergedApartmentPlan(params: {
       if (isUnknownBrand(matchTarget.brand) && !isUnknownBrand(rm.brand)) {
         matchTarget.brand = rm.brand;
       }
+      if (!matchTarget.machineType && rm.machineType) {
+        matchTarget.machineType = rm.machineType;
+      }
+      if (!matchTarget.coreCount && rm.coreCount) {
+        matchTarget.coreCount = rm.coreCount;
+      }
       if (!matchTarget.model?.trim() && rm.model?.trim()) {
         matchTarget.model = rm.model;
       }

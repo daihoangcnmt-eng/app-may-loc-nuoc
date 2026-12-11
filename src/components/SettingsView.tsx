@@ -66,6 +66,12 @@ import {
   ZALO_SEARCH_PRESETS,
   type ZaloTestMethod,
 } from '../utils/zalo';
+import { APP_VERSION_LABEL } from '../utils/appVersion';
+import {
+  applyPwaUpdate,
+  checkForPwaUpdate,
+  usePwaUpdateState,
+} from '../utils/pwaUpdate';
 
 interface SettingsViewProps {
   storageStatus: StorageProtectionStatus;
@@ -122,6 +128,20 @@ export function SettingsView({
   const [testPhone, setTestPhone] = useState('');
   const [busy, setBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const pwaUpdate = usePwaUpdateState();
+
+  async function handleCheckPwaUpdate() {
+    const res = await checkForPwaUpdate();
+    if (res === 'update_found') {
+      onNotify('Đã tìm thấy bản cập nhật mới — bấm "Cập nhật ngay" để áp dụng!');
+    } else if (res === 'offline') {
+      onNotify('Đang Offline — kết nối mạng để kiểm tra bản cập nhật mới.');
+    } else if (res === 'unsupported') {
+      onNotify('Đang mở ở chế độ trình duyệt thường — dữ liệu vẫn an toàn 100%.');
+    } else {
+      onNotify('Bạn đang dùng phiên bản mới nhất rồi!');
+    }
+  }
 
   // State sửa cấu hình Lịch hẹn, Giờ làm việc & Nhắc hẹn
   const [durState, setDurState] = useState<Record<ServiceType, string>>(() => ({
@@ -372,6 +392,20 @@ export function SettingsView({
 
   return (
     <div className="space-y-4 pb-6">
+      {/* Dòng Phiên bản nhỏ đầu tab Thêm */}
+      <div className="flex items-center justify-between px-1 text-[11px] font-semibold text-slate-500">
+        <span>{APP_VERSION_LABEL}</span>
+        {pwaUpdate.needRefresh && (
+          <button
+            type="button"
+            onClick={() => void applyPwaUpdate()}
+            className="rounded-full bg-emerald-600 px-2.5 py-0.5 text-[10px] font-extrabold text-white"
+          >
+            Cập nhật ngay
+          </button>
+        )}
+      </div>
+
       {/* Thẻ Bảo vệ dữ liệu & Sao lưu */}
       <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs">
         <div className="flex items-start justify-between gap-3">
@@ -1295,6 +1329,34 @@ export function SettingsView({
             )}
           </div>
         )}
+      </section>
+
+      {/* Thông tin phiên bản & Kiểm tra cập nhật cuối Cài đặt */}
+      <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-2.5 text-center">
+        <div className="text-xs font-bold text-slate-700">{APP_VERSION_LABEL}</div>
+        <div className="text-[11px] text-slate-400">
+          Cập nhật chỉ làm mới giao diện ứng dụng, tuyệt đối giữ nguyên dữ liệu IndexedDB.
+        </div>
+        <div className="flex justify-center gap-2">
+          <button
+            type="button"
+            disabled={pwaUpdate.checking}
+            onClick={handleCheckPwaUpdate}
+            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-4 text-xs font-extrabold text-slate-700 active:bg-slate-100 disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${pwaUpdate.checking ? 'animate-spin' : ''}`} />
+            {pwaUpdate.checking ? 'Đang kiểm tra...' : 'Kiểm tra cập nhật'}
+          </button>
+          {pwaUpdate.needRefresh && (
+            <button
+              type="button"
+              onClick={() => void applyPwaUpdate()}
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-extrabold text-white active:bg-emerald-700"
+            >
+              Cập nhật ngay
+            </button>
+          )}
+        </div>
       </section>
     </div>
   );

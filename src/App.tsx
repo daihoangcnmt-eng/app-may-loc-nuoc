@@ -4,6 +4,7 @@ import {
   BellRing,
   Droplets,
   FileSpreadsheet,
+  RefreshCw,
   ShieldAlert,
   ShieldCheck,
   WifiOff,
@@ -11,6 +12,7 @@ import {
 import { db, ensureInitialized } from './db/database';
 import { DEFAULT_SETTINGS } from './data/defaultCatalog';
 import { CALENDAR_ADDED_EVENT } from './utils/calendar';
+import { applyPwaUpdate, usePwaUpdateState } from './utils/pwaUpdate';
 import type { ContactRole } from './types/models';
 import { BottomNav, type TabKey } from './components/BottomNav';
 import { CatalogManager } from './components/CatalogManager';
@@ -61,6 +63,7 @@ export default function App() {
   );
   const [toast, setToast] = useState<string | null>(null);
   const [showCalendarHint, setShowCalendarHint] = useState(false);
+  const pwaUpdate = usePwaUpdateState();
 
   // Tính tổng số mục "Cần sửa ngay" cho huy hiệu trên tab Thêm (chỉ đếm Cần sửa ngay, không đếm Bổ sung dần)
   const apartments = useLiveQuery(() => db.apartments.toArray(), []) ?? [];
@@ -242,6 +245,25 @@ export default function App() {
           </div>
         </div>
       </header>
+
+      {/* Thanh thông báo cập nhật PWA mới (chỉ cập nhật vỏ app, giữ nguyên 100% IndexedDB) */}
+      {pwaUpdate.needRefresh && (
+        <div className="sticky top-[62px] z-30 border-b border-emerald-300 bg-emerald-600 text-white shadow-sm">
+          <div className="mx-auto flex max-w-md items-center justify-between gap-2 px-4 py-2">
+            <div className="flex items-center gap-2 text-xs font-extrabold">
+              <RefreshCw className="h-4 w-4 shrink-0 animate-spin" />
+              <span>Có bản cập nhật mới</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void applyPwaUpdate()}
+              className="shrink-0 rounded-xl bg-white px-3 py-1.5 text-xs font-extrabold text-emerald-800 shadow-xs active:bg-emerald-50"
+            >
+              Cập nhật ngay
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Nội dung chính */}
       <main className="mx-auto max-w-md px-4 pt-4">
