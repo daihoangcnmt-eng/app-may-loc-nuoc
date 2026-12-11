@@ -93,6 +93,7 @@ export function resolveZaloSearchKeyword(params: {
   return { keyword: auto, fromZaloName: false };
 }
 
+/** Các cách thử mở Zalo (A & B chỉ giữ lại trong trang Thử mở Zalo) */
 export type ZaloTestMethod = 'A' | 'B' | 'C' | 'D' | 'E';
 
 /** Tạo URL mở Zalo theo đúng từng phương án A–E */
@@ -119,9 +120,45 @@ export function buildZaloUrl(method: ZaloTestMethod, rawPhone?: string): string 
   }
 }
 
-/** Mở Zalo trực tiếp qua window.location.href (tối ưu cho Android PWA & Intent) */
-export function launchZaloUrl(method: ZaloTestMethod, rawPhone?: string): string {
+/**
+ * Mở Zalo trực tiếp qua window.location.href.
+ * Khi fallbackToD = true (mặc định cho cách C trên Android có SĐT):
+ * nếu sau 1,5 giây trang vẫn hiển thị (chưa chuyển sang app Zalo), tự chuyển sang cách D (https://zalo.me/<SĐT>).
+ */
+export function launchZaloUrl(
+  method: ZaloTestMethod,
+  rawPhone?: string,
+  options?: { fallbackToD?: boolean }
+): string {
   const url = buildZaloUrl(method, rawPhone);
+
+  if (options?.fallbackToD && method === 'C' && typeof window !== 'undefined') {
+    let leftPage = false;
+    const onLeave = () => {
+      leftPage = true;
+      cleanup();
+    };
+    const onVisibility = () => {
+      if (document.hidden) onLeave();
+    };
+    const cleanup = () => {
+      window.removeEventListener('pagehide', onLeave);
+      window.removeEventListener('blur', onLeave);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+
+    window.addEventListener('pagehide', onLeave, { once: true });
+    window.addEventListener('blur', onLeave, { once: true });
+    document.addEventListener('visibilitychange', onVisibility);
+
+    window.setTimeout(() => {
+      cleanup();
+      if (!leftPage && !document.hidden) {
+        window.location.href = buildZaloUrl('D', rawPhone);
+      }
+    }, 1500);
+  }
+
   window.location.href = url;
   return url;
 }
@@ -131,15 +168,17 @@ export function getEffectiveWithPhoneMethod(
 ): ZaloOpenMethodWithPhone {
   if (isIOSDevice()) return 'D';
   if (isAndroidDevice()) return settings?.zaloOpenMethodWithPhone ?? 'C';
-  return settings?.zaloOpenMethodWithPhone === 'C' ? 'D' : settings?.zaloOpenMethodWithPhone ?? 'D';
+  return settings?.zaloOpenMethodWithPhone === 'C'
+    ? 'D'
+    : settings?.zaloOpenMethodWithPhone ?? 'D';
 }
 
 export function getEffectiveNoPhoneMethod(
   settings?: Pick<AppSettings, 'zaloOpenMethodNoPhone'>
 ): ZaloOpenMethodNoPhone {
   if (isIOSDevice()) return 'D';
-  if (isAndroidDevice()) return settings?.zaloOpenMethodNoPhone ?? 'A';
-  return settings?.zaloOpenMethodNoPhone === 'A' || settings?.zaloOpenMethodNoPhone === 'B'
-    ? 'D'
-    : settings?.zaloOpenMethodNoPhone ?? 'D';
+  const saved = settings?.zaloOpenMethodNoPhone as string | undefined;
+  // Tự nâng cấp cài đặt cũ (A/B đã bỏ khỏi mặc định) sang E
+  if (saved === 'D') return 'D';
+  return isAndroidDevice() ? 'E' : 'D';
 }

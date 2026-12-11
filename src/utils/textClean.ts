@@ -73,20 +73,43 @@ const COMMON_LOWER_WORDS = new Set([
 /**
  * Chuẩn hóa tên địa danh / tòa nhà / mã căn:
  * - Làm sạch khoảng trắng thừa trước dấu phẩy/chấm ("định hòa , TDM" -> "Định Hòa, TDM")
- * - Giữ nguyên mã căn (A2.23.08, B.05.03, SB24.12...) và từ viết tắt toàn hoa (TDM, NOXH, HCM, KDC, VSIP, MP3...)
- * - Chỉ viết hoa chữ cái đầu cho tên riêng địa danh/tòa nhà viết thường; KHÔNG viết hoa các từ thường trong câu/cụm mô tả ("gần", "đường", "đang xây", "nhà mình"...)
+ * - Mở rộng tiền tố hành chính khi đứng trước tên riêng/số:
+ *   + "q"/"q."/"Q" + tên hoặc "q7"/"Q7" -> "Quận ..."
+ *   + "p"/"p."/"P" + tên hoặc "p12"/"P12" -> "Phường ..."
+ *   + "tp"/"tp." -> "TP. ..."
+ *   + "tx"/"tx." -> "TX. ..."
+ * - Giữ nguyên "TDM", "HCM", "NOXH", "CC", "KDC", "VSIP", "MP3" và mã căn (A2.23.08, B.05.03...)
+ * - KHÔNG viết hoa từ thường trong câu/cụm mô tả ("gần", "đường", "đang xây", "nhà mình"...)
  */
 export function formatPlaceName(raw?: string): string {
   const cleaned = cleanMessageText(raw || '');
   if (!cleaned) return '';
 
-  // Giữ nguyên mã căn hộ (A2.23.08, B.05.03, C1.204, SB24.12, B0503...)
-  if (/^[A-Z]{1,2}\d?(?:[.\-]\d{1,3}){1,2}$/i.test(cleaned) || /^[A-Z]{1,2}\d{3,5}$/i.test(cleaned)) {
+  // Giữ nguyên mã căn hộ (A2.23.08, B.05.03, C1.204, SB24.12, B0503...) nhưng không bắt nhầm q.7 / p.12
+  if (
+    /^[A-Z]{1,2}\d?[.\-]\d{1,2}[.\-]\d{1,2}$/i.test(cleaned) ||
+    /^[A-Z]{1,2}\d{1,2}[.\-]\d{2,3}$/i.test(cleaned) ||
+    /^[A-Z]{1,2}\d{3,5}$/i.test(cleaned)
+  ) {
     return cleaned.toUpperCase();
   }
 
-  // Các cụm địa danh giữ nguyên kiểu viết chuẩn của từ đầu (ví dụ "quận 7" -> "Quận 7", "phường ..." -> "Phường ...")
-  const tokens = cleaned.split(/(\s+|,\s*)/);
+  // Bước 1: Mở rộng tiền tố hành chính gọn gàng trước khi chuẩn hóa từng từ
+  const expanded = cleaned
+    // "q7", "Q7", "q.7", "Q. 7" -> "Quận 7"
+    .replace(/(^|[\s,(])q\.?\s*(\d{1,2})(?=$|[\s,.)])/gi, '$1Quận $2')
+    // "p12", "P12", "p.12" -> "Phường 12"
+    .replace(/(^|[\s,(])p\.?\s*(\d{1,2})(?=$|[\s,.)])/gi, '$1Phường $2')
+    // "q tân phú", "q. tân phú", "Q Tân Phú" -> "Quận tân phú" (sẽ viết hoa tên riêng ở bước 2)
+    .replace(/(^|[\s,(])q\.?\s+(?=[a-zA-ZÀ-Ỹà-ỹ])/gi, '$1Quận ')
+    // "p Bình Nhâm", "p. bình chuẩn", "P Bình Chuẩn" -> "Phường Bình Nhâm"
+    .replace(/(^|[\s,(])p\.?\s+(?=[a-zA-ZÀ-Ỹà-ỹ])/gi, '$1Phường ')
+    // "tp thủ đức", "tp. hcm", "TP Thủ Đức" -> "TP. thủ đức"
+    .replace(/(^|[\s,(])tp\.?\s+(?=[a-zA-ZÀ-Ỹà-ỹ0-9])/gi, '$1TP. ')
+    // "tx thuận an", "tx. bến cát" -> "TX. thuận an"
+    .replace(/(^|[\s,(])tx\.?\s+(?=[a-zA-ZÀ-Ỹà-ỹ0-9])/gi, '$1TX. ');
+
+  const tokens = expanded.split(/(\s+|,\s*)/);
   let wordIndex = 0;
 
   return tokens
@@ -94,13 +117,17 @@ export function formatPlaceName(raw?: string): string {
       if (!token || /^\s+$/.test(token) || /^,\s*$/.test(token)) return token;
       const currentWordIdx = wordIndex++;
 
-      // Giữ nguyên các mã/từ có chứa chữ số (q7 -> Q7, MP3 -> MP3, A2.23.08 -> A2.23.08, 56 -> 56)
-      if (/\d/.test(token)) {
-        if (/^[a-z]\d+$/i.test(token)) return token.toUpperCase();
+      // Giữ nguyên tiền tố TP. / TX. / Quận / Phường đã chuẩn hóa
+      if (token === 'TP.' || token === 'TX.' || token === 'Quận' || token === 'Phường') {
         return token;
       }
 
-      // Giữ nguyên mọi từ đã viết HOA hoàn toàn (TDM, NOXH, HCM, KDC, VSIP...)
+      // Giữ nguyên các mã/từ có chứa chữ số (MP3, A2.23.08, 56, 7...)
+      if (/\d/.test(token)) {
+        return token;
+      }
+
+      // Giữ nguyên mọi từ đã viết HOA hoàn toàn (TDM, NOXH, HCM, KDC, VSIP, CC...)
       if (token === token.toUpperCase() && /[A-ZÀ-Ỹ]/.test(token)) {
         return token;
       }
@@ -112,19 +139,11 @@ export function formatPlaceName(raw?: string): string {
         return token.toUpperCase();
       }
 
-      // Viết tắt hành chính 1 ký tự "q" (quận), "p" (phường) -> "Q", "P"
-      if (lower === 'q' || lower === 'p') {
-        return token.toUpperCase();
-      }
-
-      // "nhà bè" là tên huyện (địa danh riêng), còn "nhà mình" / "nhà riêng" là từ thường
       const isCommon = COMMON_LOWER_WORDS.has(lower);
       if (isCommon) {
-        // Trường hợp "quận 7" / "phường ..." ở đầu cụm: viết hoa chữ cái đầu nếu là đơn vị hành chính đứng đầu
         if (currentWordIdx === 0 && (lower === 'quận' || lower === 'phường' || lower === 'xã')) {
           return token.charAt(0).toUpperCase() + token.slice(1);
         }
-        // "nhà" trong "nhà bè" là địa danh riêng -> kiểm tra từ kế tiếp bên dưới ở bước hậu xử lý
         return token;
       }
 

@@ -206,7 +206,7 @@ export async function openZaloChatWithPhone(params: {
   await copyToClipboard(cleanMessageText(params.message));
   params.onNotify('Đã chép tin nhắn & mở chat Zalo!');
   const method = getEffectiveWithPhoneMethod(params.settings);
-  launchZaloUrl(method, cleanPhone);
+  launchZaloUrl(method, cleanPhone, { fallbackToD: method === 'C' });
 }
 
 /**

@@ -28,7 +28,6 @@ import {
 } from '../utils/messaging';
 import { markReminderSent } from '../utils/reminderActions';
 import {
-  isAndroidDevice,
   normalizePhoneVN,
   resolveZaloSearchKeyword,
 } from '../utils/zalo';
@@ -93,7 +92,7 @@ export function BatchReminderModal({
     apartment: current?.apartment,
     settings,
   });
-  const showAndroidSharePrimary = !hasPhone && (isAndroidDevice() || canNativeShare());
+  const showAndroidSharePrimary = !hasPhone && canNativeShare();
 
   async function handleOpenChatWithPhone() {
     await openZaloChatWithPhone({

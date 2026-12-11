@@ -35,7 +35,6 @@ import {
 } from '../utils/messaging';
 import {
   buildZaloAutoKeyword,
-  isAndroidDevice,
   normalizePhoneVN,
   resolveZaloSearchKeyword,
 } from '../utils/zalo';
@@ -118,7 +117,7 @@ export function MessageSheet({
     settings,
   });
 
-  const showAndroidSharePrimary = !hasPhone && (isAndroidDevice() || canNativeShare());
+  const showAndroidSharePrimary = !hasPhone && canNativeShare();
 
   function switchTemplate(nextKey: MessageTemplate['key']) {
     setTplKey(nextKey);

@@ -280,7 +280,7 @@ export interface MergeCandidate {
 
 export type ZaloUnitFormat = 'normalized' | 'raw';
 export type ZaloOpenMethodWithPhone = 'C' | 'D' | 'E';
-export type ZaloOpenMethodNoPhone = 'A' | 'B' | 'E' | 'D';
+export type ZaloOpenMethodNoPhone = 'E' | 'D';
 
 export interface AppSettings {
   id: 'main';
