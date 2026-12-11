@@ -11,12 +11,20 @@ import {
   getJobDurationMinutes,
   parseTimeToMinutes,
 } from './scheduler.ts';
-import { isAndroidDevice } from './zalo.ts';
+
+export const CALENDAR_TIMEZONE = 'Asia/Ho_Chi_Minh';
+export const CALENDAR_ADDED_EVENT = 'mln:calendar-added';
 
 export interface CalendarEventData {
   title: string;
   location: string;
   description: string;
+  /** Ngày hẹn dạng YYYY-MM-DD (giờ địa phương Việt Nam) */
+  dateISO: string;
+  /** Giờ bắt đầu tính bằng phút từ 00:00 (ví dụ 09:00 = 540) */
+  startMinutes: number;
+  /** Thời lượng tính bằng phút (ví dụ 45) */
+  durationMinutes: number;
   startDate: Date;
   endDate: Date;
   remindHoursPrimary: number;
@@ -25,8 +33,9 @@ export interface CalendarEventData {
 
 /**
  * Tạo dữ liệu sự kiện lịch từ 1 công việc Hẹn.
- * Tiêu đề: "Hẹn [loại việc] – [mã căn] [tên]"
- * Ghi chú: SĐT, gói/vật tư, giá, ghi chú công việc.
+ * - Tiêu đề (text): "Hẹn [loại việc] – [mã căn] [tên]"
+ * - Địa điểm (location): mã căn + dự án + địa chỉ chi tiết
+ * - Ghi chú (details): Mã căn, SĐT, gói/vật tư, giá, ghi chú công việc.
  */
 export function buildCalendarEventFromJob(params: {
   job: Job;
@@ -55,6 +64,7 @@ export function buildCalendarEventFromJob(params: {
   const location = locationParts.join(', ') || unitLabel;
 
   const descLines: string[] = [];
+  descLines.push(`Mã căn: ${unitLabel}${apartment?.project && apartment.project !== unitLabel ? ` (${apartment.project})` : ''}`);
   if (contact?.phone) descLines.push(`SĐT: ${contact.phone}`);
   if (contact?.zaloName) descLines.push(`Zalo: ${contact.zaloName}`);
   if (packageName) descLines.push(`Gói: ${packageName}`);
@@ -65,36 +75,50 @@ export function buildCalendarEventFromJob(params: {
     descLines.push(`Vật tư: ${itemsLine}`);
   }
   const price = job.collectedAmount || job.quotedPrice || 0;
-  if (price > 0) descLines.push(`Giá dự kiến: ${formatMoney(price)}`);
+  if (price > 0) descLines.push(`Giá: ${formatMoney(price)}`);
   if (job.notes?.trim()) descLines.push(`Ghi chú: ${job.notes.trim()}`);
 
-  const dateStr = job.scheduledDate || job.contactDate || new Date().toISOString().slice(0, 10);
-  const dm = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  const startMins = parseTimeToMinutes(job.scheduledTime) ?? 9 * 60;
-  const durationMins = getJobDurationMinutes(job, settings);
+  const dateISO = job.scheduledDate || job.contactDate || new Date().toISOString().slice(0, 10);
+  const dm = dateISO.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const startMinutes = parseTimeToMinutes(job.scheduledTime) ?? 9 * 60;
+  const durationMinutes = getJobDurationMinutes(job, settings);
 
   const startDate = dm
     ? new Date(
         Number(dm[1]),
         Number(dm[2]) - 1,
         Number(dm[3]),
-        Math.floor(startMins / 60),
-        startMins % 60,
+        Math.floor(startMinutes / 60),
+        startMinutes % 60,
         0,
         0
       )
     : new Date();
-  const endDate = new Date(startDate.getTime() + durationMins * 60 * 1000);
+  const endDate = new Date(startDate.getTime() + durationMinutes * 60 * 1000);
 
   return {
     title,
     location,
-    description: descLines.join('\n') || 'Lịch hẹn từ app Quản Lý Máy Lọc Nước',
+    description: descLines.join('\n'),
+    dateISO,
+    startMinutes,
+    durationMinutes,
     startDate,
     endDate,
     remindHoursPrimary: settings?.calendarRemindHoursPrimary ?? 6,
     remindHoursSecondary: settings?.calendarRemindHoursSecondary ?? 1,
   };
+}
+
+/** Format giờ địa phương dạng YYYYMMDDTHHmmss (KHÔNG có chữ Z) — tránh lệch múi giờ trên Google Calendar */
+export function formatLocalCalendarTimestamp(d: Date): string {
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mi = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  return `${yyyy}${mm}${dd}T${hh}${mi}${ss}`;
 }
 
 function formatUtcCalendarTimestamp(d: Date): string {
@@ -118,7 +142,8 @@ function escapeIcsText(text: string): string {
 }
 
 /**
- * K1: Android Intent INSERT mở thẳng màn hình tạo sự kiện app Lịch (Google Calendar / Samsung Calendar)
+ * K1 (chỉ giữ trong trang thử — S20 FE: K1 ✗):
+ * Android Intent INSERT
  */
 export function buildAndroidCalendarIntentUrl(ev: CalendarEventData): string {
   const beginTime = ev.startDate.getTime();
@@ -130,7 +155,8 @@ export function buildAndroidCalendarIntentUrl(ev: CalendarEventData): string {
 }
 
 /**
- * K2: Sinh nội dung file .ics chuẩn RFC 5545 kèm VALARM (mốc 1 mặc định -PT6H và mốc 2 mặc định -PT1H)
+ * K2 (chỉ giữ trong trang thử — S20 FE: K2 ✗ chỉ tải file):
+ * Sinh file .ics chuẩn RFC 5545 kèm VALARM
  */
 export function buildIcsContent(ev: CalendarEventData): string {
   const nowStamp = formatUtcCalendarTimestamp(new Date());
@@ -179,18 +205,25 @@ export function buildIcsContent(ev: CalendarEventData): string {
 }
 
 /**
- * K3: Link Google Calendar TEMPLATE (mở web hoặc app Google Calendar)
+ * K3 (MẶC ĐỊNH — S20 FE ✓):
+ * Link Google Calendar TEMPLATE dùng giờ địa phương YYYYMMDDTHHmmss/YYYYMMDDTHHmmss (KHÔNG chữ Z)
+ * kèm ctz=Asia/Ho_Chi_Minh và mã hóa URL chuẩn tiếng Việt cho text, location, details.
  */
 export function buildGoogleCalendarUrl(ev: CalendarEventData): string {
-  const dates = `${formatUtcCalendarTimestamp(ev.startDate)}/${formatUtcCalendarTimestamp(ev.endDate)}`;
-  const params = new URLSearchParams({
-    action: 'TEMPLATE',
-    text: ev.title,
-    dates,
-    location: ev.location,
-    details: ev.description,
-  });
-  return `https://calendar.google.com/calendar/render?${params.toString()}`;
+  const startLocal = formatLocalCalendarTimestamp(ev.startDate);
+  const endLocal = formatLocalCalendarTimestamp(ev.endDate);
+  const dates = `${startLocal}/${endLocal}`;
+
+  const queryParts = [
+    'action=TEMPLATE',
+    `text=${encodeURIComponent(ev.title)}`,
+    `dates=${dates}`,
+    `ctz=${encodeURIComponent(CALENDAR_TIMEZONE)}`,
+    `location=${encodeURIComponent(ev.location)}`,
+    `details=${encodeURIComponent(ev.description)}`,
+  ];
+
+  return `https://calendar.google.com/calendar/render?${queryParts.join('&')}`;
 }
 
 export function downloadIcsFile(ev: CalendarEventData): void {
@@ -199,7 +232,7 @@ export function downloadIcsFile(ev: CalendarEventData): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `lich-hen-${ev.startDate.toISOString().slice(0, 10)}.ics`;
+  a.download = `lich-hen-${ev.dateISO}.ics`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
@@ -207,59 +240,34 @@ export function downloadIcsFile(ev: CalendarEventData): void {
 }
 
 /**
- * Mở/thêm sự kiện vào lịch điện thoại theo cách K1, K2 hoặc K3.
- * Mặc định Android = K1; nếu K1 không rời trang trong 1,5 giây (hủy hẹn giờ khi visibilitychange/pagehide) thì tự dùng K3!
+ * Mở/thêm sự kiện vào lịch điện thoại.
+ * CHỐT thực tế S20 FE: mặc định dùng K3 (Google Calendar TEMPLATE) mở ngay lập tức, không chờ K1 1,5s.
+ * K1 và K2 chỉ chạy khi truyền rõ options.method = 'K1' | 'K2' (trong trang thử).
  */
 export function launchAddToCalendar(
   ev: CalendarEventData,
-  options?: { method?: CalendarOpenMethod; enableFallbackToK3?: boolean }
+  options?: { method?: CalendarOpenMethod; isTest?: boolean }
 ): { usedMethod: CalendarOpenMethod; url?: string } {
-  const preferred = options?.method ?? (isAndroidDevice() ? 'K1' : 'K3');
-  const method: CalendarOpenMethod =
-    preferred === 'K1' && !isAndroidDevice() ? 'K3' : preferred;
+  const method: CalendarOpenMethod = options?.method ?? 'K3';
 
   if (method === 'K2') {
     downloadIcsFile(ev);
     return { usedMethod: 'K2' };
   }
 
-  if (method === 'K3') {
-    const url = buildGoogleCalendarUrl(ev);
-    window.open(url, '_blank', 'noopener,noreferrer');
-    return { usedMethod: 'K3', url };
+  if (method === 'K1') {
+    const intentUrl = buildAndroidCalendarIntentUrl(ev);
+    window.location.href = intentUrl;
+    return { usedMethod: 'K1', url: intentUrl };
   }
 
-  // K1: Android Intent INSERT + fallback K3 sau 1,5s nếu trang chưa bị ẩn
-  const intentUrl = buildAndroidCalendarIntentUrl(ev);
-  const fallbackToK3 = options?.enableFallbackToK3 !== false;
+  // Mặc định K3: mở thẳng Google Calendar ngay
+  const url = buildGoogleCalendarUrl(ev);
+  window.open(url, '_blank', 'noopener,noreferrer');
 
-  if (fallbackToK3 && typeof window !== 'undefined') {
-    let leftPage = false;
-    const onLeave = () => {
-      leftPage = true;
-      cleanup();
-    };
-    const onVisibility = () => {
-      if (document.hidden) onLeave();
-    };
-    const cleanup = () => {
-      window.removeEventListener('pagehide', onLeave);
-      window.removeEventListener('blur', onLeave);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-
-    window.addEventListener('pagehide', onLeave, { once: true });
-    window.addEventListener('blur', onLeave, { once: true });
-    document.addEventListener('visibilitychange', onVisibility);
-
-    window.setTimeout(() => {
-      cleanup();
-      if (!leftPage && !document.hidden) {
-        window.location.href = buildGoogleCalendarUrl(ev);
-      }
-    }, 1500);
+  if (!options?.isTest && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(CALENDAR_ADDED_EVENT));
   }
 
-  window.location.href = intentUrl;
-  return { usedMethod: 'K1', url: intentUrl };
+  return { usedMethod: 'K3', url };
 }

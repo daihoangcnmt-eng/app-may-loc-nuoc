@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
+  BellRing,
   Droplets,
   FileSpreadsheet,
   ShieldAlert,
@@ -8,6 +9,8 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { db, ensureInitialized } from './db/database';
+import { DEFAULT_SETTINGS } from './data/defaultCatalog';
+import { CALENDAR_ADDED_EVENT } from './utils/calendar';
 import type { ContactRole } from './types/models';
 import { BottomNav, type TabKey } from './components/BottomNav';
 import { CatalogManager } from './components/CatalogManager';
@@ -57,6 +60,7 @@ export default function App() {
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const [toast, setToast] = useState<string | null>(null);
+  const [showCalendarHint, setShowCalendarHint] = useState(false);
 
   // Tính tổng số mục "Cần sửa ngay" cho huy hiệu trên tab Thêm (chỉ đếm Cần sửa ngay, không đếm Bổ sung dần)
   const apartments = useLiveQuery(() => db.apartments.toArray(), []) ?? [];
@@ -64,6 +68,7 @@ export default function App() {
   const contacts = useLiveQuery(() => db.contacts.toArray(), []) ?? [];
   const jobs = useLiveQuery(() => db.jobs.toArray(), []) ?? [];
   const mergeCandidates = useLiveQuery(() => db.mergeCandidates.toArray(), []) ?? [];
+  const appSettings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
 
   const urgentReviewCount = useMemo(
     () =>
@@ -90,12 +95,20 @@ export default function App() {
 
     const onOnline = () => setIsOnline(true);
     const onOffline = () => setIsOnline(false);
+    const onCalendarAdded = async () => {
+      const current = await db.settings.get('main');
+      if (!current?.calendarHintDismissed) {
+        setShowCalendarHint(true);
+      }
+    };
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+    window.addEventListener(CALENDAR_ADDED_EVENT, onCalendarAdded);
     return () => {
       mounted = false;
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+      window.removeEventListener(CALENDAR_ADDED_EVENT, onCalendarAdded);
     };
   }, []);
 
@@ -345,6 +358,54 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {/* Hướng dẫn 1 lần SAU KHI bấm "Thêm vào lịch" lần đầu */}
+      {showCalendarHint && !appSettings.calendarHintDismissed && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-3 sm:items-center">
+          <div className="w-full max-w-md rounded-3xl bg-white p-5 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
+                <BellRing className="h-6 w-6" />
+              </span>
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">
+                  Mẹo tự nhắc trước 6 tiếng trên Google Calendar
+                </h3>
+                <p className="mt-1.5 text-sm leading-relaxed text-slate-700">
+                  Để tự nhắc trước 6 tiếng: trên máy tính vào{' '}
+                  <strong>calendar.google.com &gt; ⚙ Cài đặt &gt; chọn lịch của bạn &gt; Thông báo sự kiện &gt; Thêm 6 giờ</strong>.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setShowCalendarHint(false)}
+                className="h-11 rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-600"
+              >
+                Để sau
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await db.settings.put({
+                    ...DEFAULT_SETTINGS,
+                    ...appSettings,
+                    id: 'main',
+                    calendarHintDismissed: true,
+                  });
+                  setShowCalendarHint(false);
+                  notify('Đã lưu! App sẽ không nhắc lại hướng dẫn này.');
+                }}
+                className="h-11 rounded-xl bg-sky-600 px-3 text-xs font-extrabold text-white active:bg-sky-700"
+              >
+                Đã cài, không nhắc lại
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Thông báo nổi (Toast) */}
       {toast && (

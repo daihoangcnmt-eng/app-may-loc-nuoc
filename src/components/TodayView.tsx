@@ -137,12 +137,8 @@ export function TodayView({
       packageName: pkgName,
       settings,
     });
-    const res = launchAddToCalendar(ev, { method: settings.calendarOpenMethod ?? 'K1' });
-    onNotify(
-      res.usedMethod === 'K2'
-        ? 'Đã tải file .ics lịch hẹn!'
-        : 'Đang mở ứng dụng Lịch điện thoại...'
-    );
+    launchAddToCalendar(ev);
+    onNotify('Đang mở Google Calendar để lưu lịch hẹn...');
   }
 
   const [dueTab, setDueTab] = useState<DueTab>('qua_han');

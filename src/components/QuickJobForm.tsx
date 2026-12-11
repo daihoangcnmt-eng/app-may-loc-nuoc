@@ -7,7 +7,6 @@ import {
   Check,
   CheckCircle2,
   Clock,
-  Info,
   Minus,
   Navigation,
   Plus,
@@ -851,12 +850,8 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
       packageName: pkgName,
       settings,
     });
-    const res = launchAddToCalendar(ev, { method: settings.calendarOpenMethod ?? 'K1' });
-    onNotify(
-      res.usedMethod === 'K2'
-        ? 'Đã tải file .ics lịch hẹn về máy!'
-        : 'Đang mở ứng dụng Lịch điện thoại...'
-    );
+    launchAddToCalendar(ev);
+    onNotify('Đang mở Google Calendar để lưu lịch hẹn...');
   }
 
   const normalizedPreview = newUnitCode.trim() ? normalizeUnitCode(newUnitCode) : '';
@@ -1917,32 +1912,6 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
               </div>
             </div>
 
-            {!settings.calendarHintDismissed && (
-              <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 space-y-1.5">
-                <div className="flex items-start gap-1.5 font-bold">
-                  <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-                  <span>Mẹo nhắc trước 6 giờ trên Google Calendar (chỉ hiện 1 lần):</span>
-                </div>
-                <p className="leading-relaxed">
-                  Vào <strong>Google Calendar &gt; Cài đặt &gt; Thông báo mặc định &gt; thêm 6 giờ trước</strong> để điện thoại luôn báo nhắc đúng giờ.
-                </p>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await db.settings.put({
-                      ...DEFAULT_SETTINGS,
-                      ...settings,
-                      id: 'main',
-                      calendarHintDismissed: true,
-                    });
-                  }}
-                  className="text-[11px] font-extrabold text-amber-800 underline"
-                >
-                  Đã hiểu, không hiện lại
-                </button>
-              </div>
-            )}
-
             <div className="space-y-2">
               <button
                 type="button"
@@ -1954,14 +1923,8 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
                     packageName: postScheduledModal.packageName,
                     settings,
                   });
-                  const res = launchAddToCalendar(ev, {
-                    method: settings.calendarOpenMethod ?? 'K1',
-                  });
-                  onNotify(
-                    res.usedMethod === 'K2'
-                      ? 'Đã tải file .ics lịch hẹn về máy!'
-                      : 'Đang mở ứng dụng Lịch điện thoại...'
-                  );
+                  launchAddToCalendar(ev);
+                  onNotify('Đang mở Google Calendar để lưu lịch hẹn...');
                 }}
                 className="flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-sky-600 text-base font-extrabold text-white shadow-sm active:bg-sky-700"
               >

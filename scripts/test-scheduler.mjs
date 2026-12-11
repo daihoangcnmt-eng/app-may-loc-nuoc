@@ -236,17 +236,41 @@ const tooEarly = findUpcomingAppointmentsWithinHours({
 });
 assert.equal(tooEarly.length, 0);
 
-// 7. Lịch điện thoại: K1 (Android Intent INSERT), K2 (.ics có VALARM -PT6H & -PT1H), K3 (Google Calendar URL)
+// 7. Lịch điện thoại: chốt K3 mặc định (giờ địa phương YYYYMMDDTHHmmss KHÔNG Z + ctz=Asia/Ho_Chi_Minh)
+const job12Dec = {
+  ...existingJobs[0],
+  scheduledDate: '2026-12-12',
+  scheduledTime: '09:00',
+  durationMinutes: 45,
+};
 const calEv = buildCalendarEventFromJob({
-  job: existingJobs[0],
+  job: job12Dec,
   apartment: aptRivana1,
   contact: contactsById.get('ct_1'),
   packageName: 'Thay 3 lõi thô máy thường',
   settings: DEFAULT_SETTINGS,
 });
 assert.equal(calEv.title, 'Hẹn Thay lõi lọc – A2.23.08 Chị Trúc');
-assert.ok(calEv.description.includes('0983700089'));
-assert.ok(calEv.description.includes('300.000đ'));
+assert.ok(calEv.description.includes('Mã căn: A2.23.08'));
+assert.ok(calEv.description.includes('SĐT: 0983700089'));
+assert.ok(calEv.description.includes('Gói: Thay 3 lõi thô máy thường'));
+assert.ok(calEv.description.includes('Giá: 300.000đ'));
+
+const k3Url = buildGoogleCalendarUrl(calEv);
+assert.ok(k3Url.startsWith('https://calendar.google.com/calendar/render?action=TEMPLATE'));
+assert.ok(
+  k3Url.includes('dates=20261212T090000/20261212T094500'),
+  `K3 dates phải là giờ địa phương 20261212T090000/20261212T094500 (không Z), nhận được: ${k3Url}`
+);
+assert.ok(!k3Url.includes('20261212T090000Z'), 'K3 dates KHÔNG được có chữ Z');
+const parsedK3 = new URL(k3Url);
+assert.equal(parsedK3.searchParams.get('ctz'), 'Asia/Ho_Chi_Minh');
+assert.equal(parsedK3.searchParams.get('text'), 'Hẹn Thay lõi lọc – A2.23.08 Chị Trúc');
+assert.equal(parsedK3.searchParams.get('location'), 'A2.23.08, Rivana');
+assert.ok(parsedK3.searchParams.get('details')?.includes('SĐT: 0983700089'));
+assert.ok(parsedK3.searchParams.get('details')?.includes('Gói: Thay 3 lõi thô máy thường'));
+assert.ok(parsedK3.searchParams.get('details')?.includes('Giá: 300.000đ'));
+assert.ok(parsedK3.searchParams.get('details')?.includes('Mã căn: A2.23.08'));
 
 const k1Url = buildAndroidCalendarIntentUrl(calEv);
 assert.ok(k1Url.startsWith('intent:#Intent;action=android.intent.action.INSERT;type=vnd.android.cursor.item/event;'));
@@ -262,8 +286,4 @@ assert.ok(ics.includes('TRIGGER:-PT6H'), 'File .ics phải có VALARM -PT6H');
 assert.ok(ics.includes('TRIGGER:-PT1H'), 'File .ics phải có VALARM mốc 2 -PT1H');
 assert.ok(ics.includes('END:VCALENDAR'));
 
-const k3Url = buildGoogleCalendarUrl(calEv);
-assert.ok(k3Url.startsWith('https://calendar.google.com/calendar/render?action=TEMPLATE'));
-assert.ok(k3Url.includes('dates='));
-
-console.log('✓ Tất cả kiểm thử scheduler.ts & calendar.ts (Chặng 4D) ĐẠT 100%!');
+console.log('✓ Tất cả kiểm thử scheduler.ts & calendar.ts (Chặng 4D — K3 chốt S20 FE) ĐẠT 100%!');

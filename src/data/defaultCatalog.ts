@@ -57,7 +57,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   travelMinutesSameBuilding: 5,
   calendarRemindHoursPrimary: 6,
   calendarRemindHoursSecondary: 1,
-  calendarOpenMethod: 'K1',
+  calendarOpenMethod: 'K3',
 };
 
 /**

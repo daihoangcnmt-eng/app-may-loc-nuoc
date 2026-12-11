@@ -174,12 +174,8 @@ export function ScheduleView({ onBack, onOpenQuickJob, onNotify }: ScheduleViewP
       packageName: pkgName,
       settings,
     });
-    const res = launchAddToCalendar(ev, { method: settings.calendarOpenMethod ?? 'K1' });
-    onNotify(
-      res.usedMethod === 'K2'
-        ? 'Đã tải file .ics lịch hẹn!'
-        : 'Đang mở ứng dụng Lịch điện thoại...'
-    );
+    launchAddToCalendar(ev);
+    onNotify('Đang mở Google Calendar để lưu lịch hẹn...');
   }
 
   function openConfirmMessage(job: Job) {

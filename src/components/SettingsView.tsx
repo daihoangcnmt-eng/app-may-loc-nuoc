@@ -135,7 +135,6 @@ export function SettingsView({
   const [travelSameBldg, setTravelSameBldg] = useState(String(settings.travelMinutesSameBuilding ?? 5));
   const [remindPrimary, setRemindPrimary] = useState(String(settings.calendarRemindHoursPrimary ?? 6));
   const [remindSecondary, setRemindSecondary] = useState(String(settings.calendarRemindHoursSecondary ?? 1));
-  const [calMethod, setCalMethod] = useState<CalendarOpenMethod>(settings.calendarOpenMethod ?? 'K1');
   const [workHours, setWorkHours] = useState<Record<DayOfWeekKey, DayWorkingHours>>(
     () => settings.workingHours ?? DEFAULT_WORKING_HOURS
   );
@@ -152,7 +151,6 @@ export function SettingsView({
     setTravelSameBldg(String(settings.travelMinutesSameBuilding ?? 5));
     setRemindPrimary(String(settings.calendarRemindHoursPrimary ?? 6));
     setRemindSecondary(String(settings.calendarRemindHoursSecondary ?? 1));
-    setCalMethod(settings.calendarOpenMethod ?? 'K1');
     setWorkHours({
       ...DEFAULT_WORKING_HOURS,
       ...(settings.workingHours ?? {}),
@@ -176,7 +174,7 @@ export function SettingsView({
       travelMinutesSameBuilding: Math.max(0, Number(travelSameBldg) || 5),
       calendarRemindHoursPrimary: Math.max(1, Number(remindPrimary) || 6),
       calendarRemindHoursSecondary: Math.max(0, Number(remindSecondary) || 0),
-      calendarOpenMethod: calMethod,
+      calendarOpenMethod: 'K3',
       workingHours: workHours,
     });
     setShowScheduleEditor(false);
@@ -187,10 +185,16 @@ export function SettingsView({
     const start = new Date(Date.now() + 2 * 60 * 60 * 1000);
     start.setMinutes(0, 0, 0);
     const end = new Date(start.getTime() + 45 * 60 * 1000);
+    const yyyy = start.getFullYear();
+    const mm = String(start.getMonth() + 1).padStart(2, '0');
+    const dd = String(start.getDate()).padStart(2, '0');
     return {
       title: 'Hẹn Thay lõi lọc – A2.23.08 Chị Trúc (Thử)',
       location: 'A2.23.08, Rivana',
-      description: 'SĐT: 0983700089\nGói: Thay 3 lõi thô máy thường\nGiá dự kiến: 300.000đ\nSự kiện thử từ app Quản Lý Máy Lọc Nước.',
+      description: 'Mã căn: A2.23.08 (Rivana)\nSĐT: 0983700089\nGói: Thay 3 lõi thô máy thường\nGiá: 300.000đ\nSự kiện thử từ app Quản Lý Máy Lọc Nước.',
+      dateISO: `${yyyy}-${mm}-${dd}`,
+      startMinutes: start.getHours() * 60 + start.getMinutes(),
+      durationMinutes: 45,
       startDate: start,
       endDate: end,
       remindHoursPrimary: settings.calendarRemindHoursPrimary ?? 6,
@@ -202,7 +206,7 @@ export function SettingsView({
     const ev = buildSampleCalendarEvent();
     const res = launchAddToCalendar(ev, {
       method,
-      enableFallbackToK3: false, // Trong trang thử: chạy đúng cách đang bấm để kiểm chứng từng cách!
+      isTest: true,
     });
     onNotify(
       res.usedMethod === 'K2'
@@ -923,22 +927,11 @@ export function SettingsView({
                   />
                 </div>
               </div>
-              <div>
-                <label className="mb-1 block text-xs text-slate-600">
-                  Cách mở Lịch mặc định (Android)
-                </label>
-                <select
-                  value={calMethod}
-                  onChange={(e) => setCalMethod(e.target.value as CalendarOpenMethod)}
-                  className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold"
-                >
-                  <option value="K1">K1 — Android Intent INSERT (tự sang K3 sau 1,5s)</option>
-                  <option value="K3">K3 — Link Google Calendar</option>
-                  <option value="K2">K2 — Tải file .ics có VALARM</option>
-                </select>
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-2.5 text-[11px] text-emerald-950">
+                <strong>Thêm vào lịch điện thoại:</strong> Mặc định dùng <strong>K3 (Google Calendar)</strong> mở ngay (S20 FE: K3 ✓, K1 ✗, K2 ✗).
               </div>
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-950">
-                <strong>Hướng dẫn Google Calendar:</strong> Vào Google Calendar &gt; Cài đặt &gt; Thông báo mặc định &gt; thêm <strong>{remindPrimary || 6} giờ trước</strong>.
+                <strong>Để tự nhắc trước 6 tiếng:</strong> trên máy tính vào <strong>calendar.google.com &gt; ⚙ Cài đặt &gt; chọn lịch của bạn &gt; Thông báo sự kiện &gt; Thêm 6 giờ</strong>.
               </div>
             </div>
 
@@ -1252,19 +1245,32 @@ export function SettingsView({
 
             {showCalendarTester && (
               <div className="space-y-2.5 pt-1">
-                <div className="rounded-2xl border border-amber-200 bg-amber-50/70 px-3 py-2.5 text-xs text-amber-950">
-                  Mặc định Android: <strong>K1</strong> (nếu không mở được trong 1,5 giây tự chuyển sang <strong>K3</strong>). Để có nhắc 6h trên Google Calendar: vào <em>Google Calendar &gt; Cài đặt &gt; Thông báo mặc định &gt; thêm 6 giờ trước</em>.
+                <div className="rounded-2xl border border-amber-200 bg-amber-50/70 px-3 py-2.5 text-xs font-semibold text-amber-950">
+                  S20 FE: K3 ✓, K1 ✗, K2 ✗ (chỉ tải file) — App mặc định mở ngay bằng <strong>K3</strong>.
                 </div>
 
                 <button
                   type="button"
-                  onClick={() => handleRunCalendarTest('K1')}
-                  className="w-full rounded-2xl border border-sky-200 bg-sky-50/70 p-3 text-left active:bg-sky-100"
+                  onClick={() => handleRunCalendarTest('K3')}
+                  className="w-full rounded-2xl border border-emerald-300 bg-emerald-50 p-3 text-left active:bg-emerald-100"
                 >
-                  <div className="text-sm font-extrabold text-sky-900">
-                    K1. Android Intent INSERT (mặc định Android)
+                  <div className="text-sm font-extrabold text-emerald-900">
+                    K3. Link Google Calendar (Mặc định — S20 FE ✓)
                   </div>
-                  <div className="mt-0.5 break-all text-[11px] text-sky-800/80">
+                  <div className="mt-0.5 break-all text-[11px] text-emerald-800/90">
+                    {buildGoogleCalendarUrl(buildSampleCalendarEvent()).slice(0, 145)}...
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleRunCalendarTest('K1')}
+                  className="w-full rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left active:bg-sky-50"
+                >
+                  <div className="text-sm font-extrabold text-slate-900">
+                    K1. Android Intent INSERT — S20 FE ✗
+                  </div>
+                  <div className="mt-0.5 break-all text-[11px] text-slate-500">
                     {buildAndroidCalendarIntentUrl(buildSampleCalendarEvent()).slice(0, 140)}...
                   </div>
                 </button>
@@ -1279,23 +1285,10 @@ export function SettingsView({
                     {(settings.calendarRemindHoursSecondary ?? 1) > 0
                       ? ` & -PT${settings.calendarRemindHoursSecondary ?? 1}H`
                       : ''}
-                    )
+                    ) — S20 FE ✗ (chỉ tải file)
                   </div>
                   <div className="mt-0.5 text-[11px] text-slate-500">
-                    Tải file .ics rồi mở bằng app Lịch (lưu ý Google Calendar Android thường không mở trực tiếp .ics).
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleRunCalendarTest('K3')}
-                  className="w-full rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3 text-left active:bg-emerald-100"
-                >
-                  <div className="text-sm font-extrabold text-emerald-900">
-                    K3. Link Google Calendar (TEMPLATE — fallback cho K1)
-                  </div>
-                  <div className="mt-0.5 break-all text-[11px] text-emerald-800/80">
-                    {buildGoogleCalendarUrl(buildSampleCalendarEvent()).slice(0, 130)}...
+                    Google Calendar Android không mở trực tiếp file .ics tải về.
                   </div>
                 </button>
               </div>
