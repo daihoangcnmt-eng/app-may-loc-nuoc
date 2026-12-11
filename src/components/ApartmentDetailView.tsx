@@ -67,6 +67,7 @@ import {
   renderTemplateString,
 } from '../utils/messaging';
 import { buildZaloAutoKeyword, normalizePhoneVN } from '../utils/zalo';
+import { newUUID } from '../utils/uuid';
 import { ApartmentFormModal } from './ApartmentFormModal';
 import { MachineFormModal } from './MachineFormModal';
 import { MessageSheet } from './MessageSheet';
@@ -136,23 +137,23 @@ export function ApartmentDetailView({
   onOpenQuickJob,
   onNotify,
 }: ApartmentDetailViewProps) {
-  const apartment = useLiveQuery(() => db.apartments.get(apartmentId), [apartmentId]);
+  const apartment = useLiveQuery(() => db.apartments.get(apartmentId).then((a) => (a && !a.deleted ? a : undefined)), [apartmentId]);
   const aptMachines =
-    useLiveQuery(() => db.machines.where('apartmentId').equals(apartmentId).toArray(), [apartmentId]) ??
+    useLiveQuery(() => db.machines.where('apartmentId').equals(apartmentId).toArray().then((l) => l.filter((x) => !x.deleted)), [apartmentId]) ??
     [];
   const aptJobs =
-    useLiveQuery(() => db.jobs.where('apartmentId').equals(apartmentId).toArray(), [apartmentId]) ??
+    useLiveQuery(() => db.jobs.where('apartmentId').equals(apartmentId).toArray().then((l) => l.filter((x) => !x.deleted)), [apartmentId]) ??
     [];
-  const contacts = useLiveQuery(() => db.contacts.toArray(), []) ?? [];
-  const referrers = useLiveQuery(() => db.referrers.toArray(), []) ?? [];
+  const contacts = useLiveQuery(() => db.contacts.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
+  const referrers = useLiveQuery(() => db.referrers.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
   const reminderCycles =
     useLiveQuery(
-      () => db.reminderCycles.where('apartmentId').equals(apartmentId).toArray(),
+      () => db.reminderCycles.where('apartmentId').equals(apartmentId).toArray().then((l) => l.filter((x) => !x.deleted)),
       [apartmentId]
     ) ?? [];
-  const templates = useLiveQuery(() => db.templates.toArray(), []) ?? [];
-  const packages = useLiveQuery(() => db.packages.toArray(), []) ?? [];
-  const materials = useLiveQuery(() => db.materials.toArray(), []) ?? [];
+  const templates = useLiveQuery(() => db.templates.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
+  const packages = useLiveQuery(() => db.packages.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
+  const materials = useLiveQuery(() => db.materials.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
   const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
 
   const [showEditApt, setShowEditApt] = useState(false);
@@ -345,7 +346,7 @@ export function ApartmentDetailView({
       onNotify(`Đã lưu thông tin ${ROLE_LABELS[role]}!`);
     } else {
       const newCt: Contact = {
-        id: `ct_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        id: newUUID(),
         name: trimmedName,
         phone: cleanPhone,
         zaloName: cleanZalo,
@@ -515,7 +516,7 @@ export function ApartmentDetailView({
       return;
     }
     const newRef: Referrer = {
-      id: `ref_${Date.now()}`,
+      id: newUUID(),
       name: newRefName.trim(),
       phone: normalizePhoneVN(newRefPhone) || undefined,
       customCommissionType: 'default',

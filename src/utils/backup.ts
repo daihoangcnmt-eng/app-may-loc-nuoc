@@ -1,6 +1,7 @@
-import { db } from '../db/database';
+import { db, SYNCED_TABLE_NAMES } from '../db/database';
 import type { AppSettings, JobPhoto } from '../types/models';
 import { base64ToBlob, blobToBase64 } from './photoUtils';
+import { getLocalDeviceId } from './uuid';
 
 export interface SerializedJobPhoto extends Omit<JobPhoto, 'blob'> {
   base64: string;
@@ -8,7 +9,7 @@ export interface SerializedJobPhoto extends Omit<JobPhoto, 'blob'> {
 
 export interface FullBackupPayload {
   app: 'app-may-loc-nuoc';
-  version: 1 | 2 | 3 | 4 | 5;
+  version: 1 | 2 | 3 | 4 | 5 | 6;
   exportedAt: string;
   includesPhotos?: boolean;
   tables: {
@@ -53,35 +54,39 @@ export async function createFullBackupJSON(options?: {
 
   let serializedPhotos: SerializedJobPhoto[] | undefined;
   if (includePhotos) {
-    const photos = await db.jobPhotos.toArray();
+    const photos = (await db.jobPhotos.toArray()).filter((p) => !p.deleted && Boolean(p.blob));
     serializedPhotos = [];
     for (const p of photos) {
+      if (!p.blob) continue;
       const base64 = await blobToBase64(p.blob);
       const { blob: _omit, ...rest } = p;
       serializedPhotos.push({ ...rest, base64 });
     }
   }
 
+  const active = async <T extends { deleted?: boolean }>(p: Promise<T[]>) =>
+    (await p).filter((r) => !r.deleted);
+
   const payload: FullBackupPayload = {
     app: 'app-may-loc-nuoc',
-    version: 4,
+    version: 6,
     exportedAt,
     includesPhotos: includePhotos,
     tables: {
-      apartments: await db.apartments.toArray(),
-      machines: await db.machines.toArray(),
-      contacts: await db.contacts.toArray(),
-      jobs: await db.jobs.toArray(),
+      apartments: await active(db.apartments.toArray()),
+      machines: await active(db.machines.toArray()),
+      contacts: await active(db.contacts.toArray()),
+      jobs: await active(db.jobs.toArray()),
       ...(includePhotos ? { jobPhotos: serializedPhotos } : {}),
-      materials: await db.materials.toArray(),
-      packages: await db.packages.toArray(),
-      referrers: await db.referrers.toArray(),
-      templates: await db.templates.toArray(),
-      notebook: await db.notebook.toArray(),
-      inventory: await db.inventory.toArray(),
-      stockMovements: await db.stockMovements.toArray(),
-      reminderCycles: await db.reminderCycles.toArray(),
-      mergeCandidates: await db.mergeCandidates.toArray(),
+      materials: await active(db.materials.toArray()),
+      packages: await active(db.packages.toArray()),
+      referrers: await active(db.referrers.toArray()),
+      templates: await active(db.templates.toArray()),
+      notebook: await active(db.notebook.toArray()),
+      inventory: await active(db.inventory.toArray()),
+      stockMovements: await active(db.stockMovements.toArray()),
+      reminderCycles: await active(db.reminderCycles.toArray()),
+      mergeCandidates: await active(db.mergeCandidates.toArray()),
       settings: sanitizeSettingsForExport(rawSettings),
     },
   };
@@ -132,7 +137,12 @@ export async function downloadFullBackupWithPhotos(): Promise<{
   return { exportedAt, photoCount };
 }
 
-/** Khôi phục từ file sao lưu JSON (đọc được cả bản không ảnh lẫn bản kèm ảnh) */
+/**
+ * Khôi phục từ file sao lưu JSON (đọc được cả bản không ảnh lẫn bản kèm ảnh).
+ * Khi đang bật đồng bộ Google Drive:
+ * - Bản ghi khôi phục được đặt updatedAt = thời điểm khôi phục & deviceId máy này để lan sang máy kia.
+ * - Các bản ghi cũ không có trong file sao lưu được chuyển sang tombstone (deleted: true) thay vì xóa cứng.
+ */
 export async function restoreFromBackupJSON(
   text: string
 ): Promise<{ jobsCount: number; apartmentsCount: number; photosCount: number; includedPhotos: boolean }> {
@@ -143,6 +153,9 @@ export async function restoreFromBackupJSON(
 
   const existingMainSettings = await db.settings.get('main');
   const existingApiKey = existingMainSettings?.apiKey;
+  const syncEnabled = Boolean(existingMainSettings?.syncEnabled);
+  const localDeviceId = existingMainSettings?.deviceId || getLocalDeviceId();
+  const restoreNowISO = new Date().toISOString();
 
   const hasPhotoTable =
     Array.isArray(parsed.tables.jobPhotos) &&
@@ -158,9 +171,21 @@ export async function restoreFromBackupJSON(
             ...rest,
             blob,
             sizeBytes: rest.sizeBytes || blob.size,
+            deleted: false,
+            driveUploaded: false,
+            updatedAt: restoreNowISO,
+            deviceId: localDeviceId,
           };
         })
     : [];
+
+  const stampRestored = (rows?: unknown[]): Array<Record<string, unknown>> =>
+    (rows ?? []).map((r) => ({
+      ...(r as Record<string, unknown>),
+      deleted: false,
+      updatedAt: restoreNowISO,
+      deviceId: localDeviceId,
+    }));
 
   await db.transaction(
     'rw',
@@ -182,47 +207,67 @@ export async function restoreFromBackupJSON(
       db.settings,
     ],
     async () => {
-      await Promise.all([
-        db.apartments.clear(),
-        db.machines.clear(),
-        db.contacts.clear(),
-        db.jobs.clear(),
-        db.materials.clear(),
-        db.packages.clear(),
-        db.referrers.clear(),
-        db.templates.clear(),
-        db.notebook.clear(),
-        db.inventory.clear(),
-        db.stockMovements.clear(),
-        db.reminderCycles.clear(),
-        db.mergeCandidates.clear(),
-        db.settings.clear(),
-        ...(hasPhotoTable ? [db.jobPhotos.clear()] : []),
-      ]);
-
       const t = parsed.tables;
-      if (t.apartments?.length) await db.apartments.bulkPut(t.apartments as never[]);
-      if (t.machines?.length) await db.machines.bulkPut(t.machines as never[]);
-      if (t.contacts?.length) await db.contacts.bulkPut(t.contacts as never[]);
-      if (t.jobs?.length) await db.jobs.bulkPut(t.jobs as never[]);
-      if (hasPhotoTable && restoredPhotos.length) {
-        await db.jobPhotos.bulkPut(restoredPhotos);
+      const incomingByTable: Record<string, Array<Record<string, unknown>>> = {
+        apartments: stampRestored(t.apartments),
+        machines: stampRestored(t.machines),
+        contacts: stampRestored(t.contacts),
+        jobs: stampRestored(t.jobs),
+        materials: stampRestored(t.materials),
+        packages: stampRestored(t.packages),
+        referrers: stampRestored(t.referrers),
+        templates: stampRestored(t.templates),
+        notebook: stampRestored(t.notebook),
+        inventory: stampRestored(t.inventory),
+        stockMovements: stampRestored(t.stockMovements),
+        reminderCycles: stampRestored(t.reminderCycles),
+        mergeCandidates: stampRestored(t.mergeCandidates),
+        ...(hasPhotoTable ? { jobPhotos: restoredPhotos as unknown as Array<Record<string, unknown>> } : {}),
+      };
+
+      for (const tableName of SYNCED_TABLE_NAMES) {
+        if (tableName === 'jobPhotos' && !hasPhotoTable) continue;
+        const incoming = incomingByTable[tableName] ?? [];
+        const tbl = db.table(tableName);
+
+        if (syncEnabled) {
+          // Đánh dấu tombstone cho bản ghi cục bộ không có trong file sao lưu để lan sang máy kia
+          const incomingIds = new Set(incoming.map((r) => String(r.id)));
+          const existing = (await tbl.toArray()) as Array<{ id: string; deleted?: boolean }>;
+          const tombstones = existing
+            .filter((r) => !r.deleted && !incomingIds.has(r.id))
+            .map((r) => ({
+              ...r,
+              deleted: true,
+              ...(tableName === 'jobPhotos' ? { blob: undefined } : {}),
+              updatedAt: restoreNowISO,
+              deviceId: localDeviceId,
+            }));
+          if (tombstones.length) await tbl.bulkPut(tombstones as never[]);
+        } else {
+          await tbl.clear();
+        }
+
+        if (incoming.length) {
+          await tbl.bulkPut(incoming as never[]);
+        }
       }
-      if (t.materials?.length) await db.materials.bulkPut(t.materials as never[]);
-      if (t.packages?.length) await db.packages.bulkPut(t.packages as never[]);
-      if (t.referrers?.length) await db.referrers.bulkPut(t.referrers as never[]);
-      if (t.templates?.length) await db.templates.bulkPut(t.templates as never[]);
-      if (t.notebook?.length) await db.notebook.bulkPut(t.notebook as never[]);
-      if (t.inventory?.length) await db.inventory.bulkPut(t.inventory as never[]);
-      if (t.stockMovements?.length) await db.stockMovements.bulkPut(t.stockMovements as never[]);
-      if (t.reminderCycles?.length) await db.reminderCycles.bulkPut(t.reminderCycles as never[]);
-      if (t.mergeCandidates?.length) await db.mergeCandidates.bulkPut(t.mergeCandidates as never[]);
+
       if (t.settings?.length) {
         const restoredSettings = (t.settings as AppSettings[]).map((s) => {
-          const clean = { ...s };
+          const clean: AppSettings = { ...s };
           delete clean.apiKey;
-          if (clean.id === 'main' && existingApiKey) {
-            clean.apiKey = existingApiKey;
+          if (clean.id === 'main') {
+            if (existingApiKey) clean.apiKey = existingApiKey;
+            // Giữ nguyên cấu hình riêng thiết bị & trạng thái đồng bộ của máy đang khôi phục
+            clean.deviceId = localDeviceId;
+            clean.deviceName = existingMainSettings?.deviceName ?? clean.deviceName;
+            clean.syncEnabled = existingMainSettings?.syncEnabled;
+            clean.syncEmail = existingMainSettings?.syncEmail;
+            clean.googleClientId = existingMainSettings?.googleClientId;
+            clean.syncInitialCompleted = existingMainSettings?.syncInitialCompleted;
+            clean.sharedSettingsUpdatedAt = restoreNowISO;
+            clean.sharedSettingsDeviceId = localDeviceId;
           }
           return clean;
         });

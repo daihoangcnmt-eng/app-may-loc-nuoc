@@ -86,14 +86,14 @@ export function TodayView({
   onOpenExcelImport,
   onNotify,
 }: TodayViewProps) {
-  const apartments = useLiveQuery(() => db.apartments.toArray(), []) ?? [];
-  const machines = useLiveQuery(() => db.machines.toArray(), []) ?? [];
-  const contacts = useLiveQuery(() => db.contacts.toArray(), []) ?? [];
-  const jobs = useLiveQuery(() => db.jobs.toArray(), []) ?? [];
-  const reminderCycles = useLiveQuery(() => db.reminderCycles.toArray(), []) ?? [];
-  const templates = useLiveQuery(() => db.templates.toArray(), []) ?? [];
-  const packages = useLiveQuery(() => db.packages.toArray(), []) ?? [];
-  const materials = useLiveQuery(() => db.materials.toArray(), []) ?? [];
+  const apartments = useLiveQuery(() => db.apartments.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
+  const machines = useLiveQuery(() => db.machines.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
+  const contacts = useLiveQuery(() => db.contacts.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
+  const jobs = useLiveQuery(() => db.jobs.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
+  const reminderCycles = useLiveQuery(() => db.reminderCycles.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
+  const templates = useLiveQuery(() => db.templates.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
+  const packages = useLiveQuery(() => db.packages.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
+  const materials = useLiveQuery(() => db.materials.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
   const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
 
   const today = todayISO();

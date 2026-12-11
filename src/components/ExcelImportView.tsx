@@ -14,6 +14,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { db } from '../db/database';
+import { DEFAULT_SETTINGS } from '../data/defaultCatalog';
 import { parseExcelWorkbook, type ParsedExcelResult, type ReviewBreakdown } from '../utils/excelImporter';
 import { commitExcelImport } from '../utils/importPersistence';
 import { formatDateVN, formatMoney } from '../utils/format';
@@ -43,14 +44,17 @@ export function ExcelImportView({ onBack, onNotify }: ExcelImportViewProps) {
 
   const existingCounts = useLiveQuery(async () => {
     const [apartments, jobs, contacts] = await Promise.all([
-      db.apartments.count(),
-      db.jobs.count(),
-      db.contacts.count(),
+      db.apartments.filter((x) => !x.deleted).count(),
+      db.jobs.filter((x) => !x.deleted).count(),
+      db.contacts.filter((x) => !x.deleted).count(),
     ]);
     return { apartments, jobs, contacts };
   }, []);
 
-  const materials = useLiveQuery(() => db.materials.toArray(), []) ?? [];
+  const materials =
+    useLiveQuery(() => db.materials.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
+  const syncEnabled = Boolean(settings.syncEnabled);
 
   const [fileName, setFileName] = useState<string>('');
   const [parsed, setParsed] = useState<ParsedExcelResult | null>(null);
@@ -100,6 +104,14 @@ export function ExcelImportView({ onBack, onNotify }: ExcelImportViewProps) {
 
   async function handleConfirmImport(replaceAll: boolean) {
     if (!parsed) return;
+    if (syncEnabled) {
+      const ok = window.confirm(
+        replaceAll
+          ? 'Đang bật Đồng bộ Google Drive! Chọn "Xóa hết rồi nhập lại" sẽ đánh dấu xóa dữ liệu cũ và đẩy bộ Excel mới sang CẢ ĐIỆN THOẠI KIA. Bạn chắc chắn muốn tiếp tục?'
+          : 'Đang bật Đồng bộ Google Drive! Dữ liệu Excel này sẽ được đẩy lên Drive và đồng bộ sang điện thoại kia. Nếu máy kia đã nhập Excel rồi thì KHÔNG nên nhập lại ở máy này (sẽ gây nhân đôi). Bạn chắc chắn muốn nhập?'
+      );
+      if (!ok) return;
+    }
     setBusy(true);
     setErrorMsg(null);
     try {
@@ -220,6 +232,18 @@ export function ExcelImportView({ onBack, onNotify }: ExcelImportViewProps) {
       {/* Bước 1: Chưa chọn file */}
       {!parsed && !doneInfo && (
         <div className="space-y-4">
+          {syncEnabled && (
+            <div className="rounded-2xl border-2 border-rose-300 bg-rose-50 p-4 text-sm text-rose-950">
+              <div className="flex items-center gap-2 font-extrabold text-rose-800">
+                <AlertTriangle className="h-5 w-5 shrink-0 text-rose-600" />
+                Đang bật Đồng bộ 2 máy qua Google Drive
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-rose-900">
+                Chỉ nên nhập Excel trên <strong>1 máy duy nhất</strong> rồi để đồng bộ tự tải sang máy kia. Mọi thao tác nhập mới hoặc <strong>Xóa hết rồi nhập lại</strong> sẽ đánh dấu xóa (tombstone) dữ liệu cũ và <strong>lan sang cả điện thoại kia</strong>!
+              </p>
+            </div>
+          )}
+
           {hasExistingData && (
             <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
               <div className="flex items-center gap-2 font-bold">
@@ -517,6 +541,12 @@ export function ExcelImportView({ onBack, onNotify }: ExcelImportViewProps) {
                   </p>
                 </div>
               </div>
+
+              {syncEnabled && (
+                <div className="rounded-xl border border-rose-300 bg-rose-50 p-2.5 text-xs font-semibold text-rose-900">
+                  Lưu ý đồng bộ: "Xóa hết rồi nhập lại" sẽ tạo dấu xóa (tombstone) cho dữ liệu cũ để điện thoại kia cũng xóa theo và nhận bộ dữ liệu mới này.
+                </div>
+              )}
 
               <button
                 type="button"

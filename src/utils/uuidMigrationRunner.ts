@@ -1,0 +1,166 @@
+import { db, runWithRemoteSyncContext } from '../db/database';
+import { downloadFullBackup } from './backup';
+import { getLocalDeviceId } from './uuid';
+import {
+  migrateDatasetToUUIDs,
+  needsUuidMigration,
+  type SyncTablesDataset,
+} from './uuidMigration';
+
+/**
+ * Đọc toàn bộ 14 bảng đồng bộ từ Dexie.
+ */
+export async function readAllSyncTables(): Promise<SyncTablesDataset> {
+  const [
+    apartments,
+    machines,
+    contacts,
+    jobs,
+    jobPhotos,
+    materials,
+    packages,
+    referrers,
+    templates,
+    notebook,
+    inventory,
+    stockMovements,
+    reminderCycles,
+    mergeCandidates,
+  ] = await Promise.all([
+    db.apartments.toArray(),
+    db.machines.toArray(),
+    db.contacts.toArray(),
+    db.jobs.toArray(),
+    db.jobPhotos.toArray(),
+    db.materials.toArray(),
+    db.packages.toArray(),
+    db.referrers.toArray(),
+    db.templates.toArray(),
+    db.notebook.toArray(),
+    db.inventory.toArray(),
+    db.stockMovements.toArray(),
+    db.reminderCycles.toArray(),
+    db.mergeCandidates.toArray(),
+  ]);
+
+  return {
+    apartments,
+    machines,
+    contacts,
+    jobs,
+    jobPhotos,
+    materials,
+    packages,
+    referrers,
+    templates,
+    notebook,
+    inventory,
+    stockMovements,
+    reminderCycles,
+    mergeCandidates,
+  };
+}
+
+/**
+ * Tự động kiểm tra và chuyển toàn bộ ID cũ sang UUID v4 (1 lần duy nhất).
+ * Nếu máy đang có dữ liệu khách, TỰ SAO LƯU JSON trước khi chuyển ID.
+ */
+export async function ensureUuidMigrationOnDevice(options?: {
+  autoDownloadBackup?: boolean;
+}): Promise<{ migrated: boolean; remappedCount: number; backupTriggered: boolean }> {
+  const dataset = await readAllSyncTables();
+  if (!needsUuidMigration(dataset)) {
+    const existingSettings = await db.settings.get('main');
+    if (existingSettings && !existingSettings.uuidMigratedAt) {
+      await db.settings.update('main', { uuidMigratedAt: new Date().toISOString() });
+    }
+    return { migrated: false, remappedCount: 0, backupTriggered: false };
+  }
+
+  const hasCustomerData =
+    dataset.jobs.length > 0 || dataset.apartments.length > 0 || dataset.contacts.length > 0;
+
+  let backupTriggered = false;
+  if (hasCustomerData && options?.autoDownloadBackup !== false) {
+    try {
+      await downloadFullBackup();
+      backupTriggered = true;
+    } catch {
+      // Nếu trình duyệt chặn auto-download khi khởi động, vẫn tiếp tục chuyển trong transaction an toàn
+    }
+  }
+
+  const nowISO = new Date().toISOString();
+  const deviceId = getLocalDeviceId();
+  const result = migrateDatasetToUUIDs(dataset, { deviceId, nowISO });
+
+  if (result.danglingReferences.length > 0) {
+    console.warn('Cảnh báo khóa ngoại sau chuyển UUID:', result.danglingReferences);
+  }
+
+  const ds = result.dataset;
+
+  await runWithRemoteSyncContext(async () => {
+    await db.transaction(
+      'rw',
+      [
+        db.apartments,
+        db.machines,
+        db.contacts,
+        db.jobs,
+        db.jobPhotos,
+        db.materials,
+        db.packages,
+        db.referrers,
+        db.templates,
+        db.notebook,
+        db.inventory,
+        db.stockMovements,
+        db.reminderCycles,
+        db.mergeCandidates,
+        db.settings,
+      ],
+      async () => {
+        await Promise.all([
+          db.apartments.clear(),
+          db.machines.clear(),
+          db.contacts.clear(),
+          db.jobs.clear(),
+          db.jobPhotos.clear(),
+          db.materials.clear(),
+          db.packages.clear(),
+          db.referrers.clear(),
+          db.templates.clear(),
+          db.notebook.clear(),
+          db.inventory.clear(),
+          db.stockMovements.clear(),
+          db.reminderCycles.clear(),
+          db.mergeCandidates.clear(),
+        ]);
+
+        if (ds.apartments.length) await db.apartments.bulkPut(ds.apartments);
+        if (ds.machines.length) await db.machines.bulkPut(ds.machines);
+        if (ds.contacts.length) await db.contacts.bulkPut(ds.contacts);
+        if (ds.jobs.length) await db.jobs.bulkPut(ds.jobs);
+        if (ds.jobPhotos.length) await db.jobPhotos.bulkPut(ds.jobPhotos);
+        if (ds.materials.length) await db.materials.bulkPut(ds.materials);
+        if (ds.packages.length) await db.packages.bulkPut(ds.packages);
+        if (ds.referrers.length) await db.referrers.bulkPut(ds.referrers);
+        if (ds.templates.length) await db.templates.bulkPut(ds.templates);
+        if (ds.notebook.length) await db.notebook.bulkPut(ds.notebook);
+        if (ds.inventory.length) await db.inventory.bulkPut(ds.inventory);
+        if (ds.stockMovements.length) await db.stockMovements.bulkPut(ds.stockMovements);
+        if (ds.reminderCycles.length) await db.reminderCycles.bulkPut(ds.reminderCycles);
+        if (ds.mergeCandidates.length) await db.mergeCandidates.bulkPut(ds.mergeCandidates);
+
+        await db.settings.update('main', { uuidMigratedAt: nowISO });
+      }
+    );
+  });
+
+  return {
+    migrated: true,
+    remappedCount: result.remappedCount,
+    backupTriggered,
+  };
+}

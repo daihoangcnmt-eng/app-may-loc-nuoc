@@ -40,6 +40,7 @@ import {
   type ActiveMergeGroup,
   type UrgentReviewCategory,
 } from '../utils/reviewEngine';
+import { newUUID } from '../utils/uuid';
 import { MergeApartmentsModal } from './MergeApartmentsModal';
 import type { QuickJobPrefill } from './TodayView';
 
@@ -75,12 +76,17 @@ export function ReviewCenterView({
   onOpenApartmentsUnknownRole,
   onNotify,
 }: ReviewCenterViewProps) {
-  const apartments = useLiveQuery(() => db.apartments.toArray(), []) ?? [];
-  const machines = useLiveQuery(() => db.machines.toArray(), []) ?? [];
-  const contacts = useLiveQuery(() => db.contacts.toArray(), []) ?? [];
-  const jobs = useLiveQuery(() => db.jobs.toArray(), []) ?? [];
-  const referrers = useLiveQuery(() => db.referrers.toArray(), []) ?? [];
-  const mergeCandidates = useLiveQuery(() => db.mergeCandidates.toArray(), []) ?? [];
+  const apartments =
+    useLiveQuery(() => db.apartments.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const machines =
+    useLiveQuery(() => db.machines.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const contacts =
+    useLiveQuery(() => db.contacts.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const jobs = useLiveQuery(() => db.jobs.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const referrers =
+    useLiveQuery(() => db.referrers.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const mergeCandidates =
+    useLiveQuery(() => db.mergeCandidates.filter((x) => !x.deleted).toArray(), []) ?? [];
   const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
 
   const summary = useMemo(
@@ -210,7 +216,7 @@ export function ReviewCenterView({
         let refId = inlineFix.referrerId;
         if (!refId && inlineFix.newReferrerName.trim()) {
           const newRef: Referrer = {
-            id: `ref_${Date.now()}`,
+            id: newUUID(),
             name: inlineFix.newReferrerName.trim(),
             customCommissionType: 'default',
             createdAt: nowISO,

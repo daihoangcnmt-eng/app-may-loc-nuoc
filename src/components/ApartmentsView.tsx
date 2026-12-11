@@ -65,11 +65,11 @@ export function ApartmentsView({
   onSelectApartment,
   onNotify,
 }: ApartmentsViewProps) {
-  const apartments = useLiveQuery(() => db.apartments.toArray(), []) ?? [];
-  const machines = useLiveQuery(() => db.machines.toArray(), []) ?? [];
-  const contacts = useLiveQuery(() => db.contacts.toArray(), []) ?? [];
-  const jobs = useLiveQuery(() => db.jobs.toArray(), []) ?? [];
-  const reminderCycles = useLiveQuery(() => db.reminderCycles.toArray(), []) ?? [];
+  const apartments = useLiveQuery(() => db.apartments.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
+  const machines = useLiveQuery(() => db.machines.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
+  const contacts = useLiveQuery(() => db.contacts.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
+  const jobs = useLiveQuery(() => db.jobs.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
+  const reminderCycles = useLiveQuery(() => db.reminderCycles.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
   const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
 
   const [search, setSearch] = useState('');

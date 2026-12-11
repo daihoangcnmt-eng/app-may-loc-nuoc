@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Camera, Check, Image as ImageIcon, Share2, Trash2, X } from 'lucide-react';
+import { Camera, Check, CloudDownload, Image as ImageIcon, Loader2, Share2, Trash2, X } from 'lucide-react';
 import { db } from '../db/database';
 import type { JobPhoto, JobPhotoCategory } from '../types/models';
 import { formatBytesVN, formatDateTimeVN, formatDateVN, JOB_PHOTO_CATEGORY_LABELS } from '../utils/format';
 import { sharePhotosWithCustomer } from '../utils/photoUtils';
+import { ensurePhotoBlobLoaded } from '../utils/syncEngine';
+import { getLocalDeviceId } from '../utils/uuid';
 import { PhotoCaptureModal } from './PhotoCaptureModal';
 
 interface PhotoGalleryProps {
@@ -18,24 +20,54 @@ interface PhotoGalleryProps {
 
 const ALL_CATEGORIES: JobPhotoCategory[] = ['truoc', 'sau', 'loi_cu', 'tem_may', 'khac'];
 
-function PhotoImg({
-  blob,
+function LazyPhotoImg({
+  photo,
   alt,
   className,
 }: {
-  blob: Blob;
+  photo: JobPhoto;
   alt: string;
   className?: string;
 }) {
   const [url, setUrl] = useState('');
-  useEffect(() => {
-    const u = URL.createObjectURL(blob);
-    setUrl(u);
-    return () => URL.revokeObjectURL(u);
-  }, [blob]);
+  const [loadingRemote, setLoadingRemote] = useState(false);
 
-  if (!url) return <div className={`animate-pulse bg-slate-200 ${className ?? ''}`} />;
-  return <img src={url} alt={alt} className={className} />;
+  useEffect(() => {
+    let cancelled = false;
+    if (photo.blob) {
+      const u = URL.createObjectURL(photo.blob);
+      setUrl(u);
+      return () => URL.revokeObjectURL(u);
+    }
+
+    // Chưa có Blob cục bộ (vừa đồng bộ metadata từ máy kia) -> tải lười từ Drive khi mở xem!
+    setLoadingRemote(true);
+    void ensurePhotoBlobLoaded(photo).finally(() => {
+      if (!cancelled) setLoadingRemote(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [photo.id, photo.blob]);
+
+  if (url) {
+    return <img src={url} alt={alt} className={className} />;
+  }
+
+  return (
+    <div
+      className={`flex flex-col items-center justify-center gap-1 bg-slate-100 text-slate-400 ${className ?? ''}`}
+    >
+      {loadingRemote ? (
+        <Loader2 className="h-5 w-5 animate-spin text-sky-600" />
+      ) : (
+        <CloudDownload className="h-5 w-5" />
+      )}
+      <span className="px-1 text-center text-[10px] font-semibold">
+        {loadingRemote ? 'Đang tải...' : 'Cần mạng'}
+      </span>
+    </div>
+  );
 }
 
 export function PhotoGallery({
@@ -51,15 +83,22 @@ export function PhotoGallery({
       const list = jobId
         ? await db.jobPhotos.where('jobId').equals(jobId).toArray()
         : await db.jobPhotos.where('apartmentId').equals(apartmentId).toArray();
-      return list.sort((a, b) => (b.takenAt || '').localeCompare(a.takenAt || ''));
+      return list
+        .filter((p) => !p.deleted)
+        .sort((a, b) => (b.takenAt || '').localeCompare(a.takenAt || ''));
     }, [apartmentId, jobId]) ?? [];
 
   const [categoryFilter, setCategoryFilter] = useState<'all' | JobPhotoCategory>('all');
   const [showCapture, setShowCapture] = useState(false);
-  const [viewerPhoto, setViewerPhoto] = useState<JobPhoto | null>(null);
+  const [viewerPhotoId, setViewerPhotoId] = useState<string | null>(null);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [noteDraft, setNoteDraft] = useState('');
+
+  const viewerPhoto = useMemo(
+    () => (viewerPhotoId ? rawPhotos.find((p) => p.id === viewerPhotoId) ?? null : null),
+    [viewerPhotoId, rawPhotos]
+  );
 
   const filteredPhotos = useMemo(() => {
     if (categoryFilter === 'all') return rawPhotos;
@@ -77,9 +116,23 @@ export function PhotoGallery({
       onNotify('Chưa có ảnh nào để gửi.');
       return;
     }
-    const res = await sharePhotosWithCustomer(photosToSend, shareCaption);
+    const hydrated: JobPhoto[] = [];
+    for (const p of photosToSend) {
+      if (p.blob) {
+        hydrated.push(p);
+      } else {
+        const blob = await ensurePhotoBlobLoaded(p);
+        if (blob) hydrated.push({ ...p, blob });
+      }
+    }
+    if (hydrated.length === 0) {
+      onNotify('Chưa tải được ảnh từ Drive (hãy kết nối mạng rồi thử lại).');
+      return;
+    }
+
+    const res = await sharePhotosWithCustomer(hydrated, shareCaption);
     if (res.shared) {
-      onNotify(`Đã mở chia sẻ ${photosToSend.length} ảnh qua Zalo!`);
+      onNotify(`Đã mở chia sẻ ${hydrated.length} ảnh qua Zalo!`);
       setSelectMode(false);
       setSelectedIds([]);
     } else if (res.fallbackDownloaded) {
@@ -90,8 +143,13 @@ export function PhotoGallery({
   async function handleDeletePhoto(photo: JobPhoto) {
     const ok = window.confirm(`Xóa ảnh "${JOB_PHOTO_CATEGORY_LABELS[photo.category]}" này?`);
     if (!ok) return;
-    await db.jobPhotos.delete(photo.id);
-    if (viewerPhoto?.id === photo.id) setViewerPhoto(null);
+    await db.jobPhotos.update(photo.id, {
+      deleted: true,
+      blob: undefined,
+      updatedAt: new Date().toISOString(),
+      deviceId: getLocalDeviceId(),
+    });
+    if (viewerPhotoId === photo.id) setViewerPhotoId(null);
     setSelectedIds((prev) => prev.filter((id) => id !== photo.id));
     onNotify('Đã xóa ảnh hiện trạng.');
   }
@@ -99,11 +157,10 @@ export function PhotoGallery({
   async function handleSaveNote() {
     if (!viewerPhoto) return;
     await db.jobPhotos.update(viewerPhoto.id, { note: noteDraft.trim() || undefined });
-    setViewerPhoto({ ...viewerPhoto, note: noteDraft.trim() || undefined });
     onNotify('Đã lưu ghi chú ảnh.');
   }
 
-  const totalBytes = rawPhotos.reduce((s, p) => s + (p.sizeBytes || p.blob.size || 0), 0);
+  const totalBytes = rawPhotos.reduce((s, p) => s + (p.sizeBytes || p.blob?.size || 0), 0);
 
   return (
     <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
@@ -237,7 +294,7 @@ export function PhotoGallery({
                     if (selectMode) {
                       toggleSelect(photo.id);
                     } else {
-                      setViewerPhoto(photo);
+                      setViewerPhotoId(photo.id);
                       setNoteDraft(photo.note || '');
                     }
                   }}
@@ -245,8 +302,8 @@ export function PhotoGallery({
                     isSelected ? 'border-emerald-600 ring-2 ring-emerald-200' : 'border-slate-200'
                   }`}
                 >
-                  <PhotoImg
-                    blob={photo.blob}
+                  <LazyPhotoImg
+                    photo={photo}
                     alt={JOB_PHOTO_CATEGORY_LABELS[photo.category]}
                     className="h-full w-full object-cover"
                   />
@@ -300,7 +357,7 @@ export function PhotoGallery({
             </div>
             <button
               type="button"
-              onClick={() => setViewerPhoto(null)}
+              onClick={() => setViewerPhotoId(null)}
               className="flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white"
               aria-label="Đóng xem ảnh"
             >
@@ -309,8 +366,8 @@ export function PhotoGallery({
           </div>
 
           <div className="flex flex-1 items-center justify-center overflow-hidden">
-            <PhotoImg
-              blob={viewerPhoto.blob}
+            <LazyPhotoImg
+              photo={viewerPhoto}
               alt={JOB_PHOTO_CATEGORY_LABELS[viewerPhoto.category]}
               className="max-h-full max-w-full rounded-2xl object-contain"
             />

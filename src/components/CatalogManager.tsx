@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowLeft, Check, Package, Pencil, Plus, Search, Wrench, X } from 'lucide-react';
 import { db } from '../db/database';
+import { newUUID } from '../utils/uuid';
 import type { Material, MaterialGroup, ServicePackage } from '../types/models';
 import { formatMoney, MATERIAL_GROUP_LABELS } from '../utils/format';
 
@@ -17,8 +18,10 @@ export function CatalogManager({ initialSection, onBack }: CatalogManagerProps) 
   const [search, setSearch] = useState('');
   const [selectedGroup, setSelectedGroup] = useState<MaterialGroup | 'all'>('all');
 
-  const materials = useLiveQuery(() => db.materials.toArray(), []) ?? [];
-  const packages = useLiveQuery(() => db.packages.toArray(), []) ?? [];
+  const materials =
+    useLiveQuery(() => db.materials.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const packages =
+    useLiveQuery(() => db.packages.filter((x) => !x.deleted).toArray(), []) ?? [];
 
   // Material editor modal state
   const [editingMat, setEditingMat] = useState<Material | null>(null);
@@ -47,7 +50,7 @@ export function CatalogManager({ initialSection, onBack }: CatalogManagerProps) 
 
   function openNewMaterial() {
     setEditingMat({
-      id: `mat_${Date.now()}`,
+      id: newUUID(),
       name: '',
       group: selectedGroup === 'all' ? 'loi_tho' : selectedGroup,
       importPrice: 0,
@@ -89,7 +92,7 @@ export function CatalogManager({ initialSection, onBack }: CatalogManagerProps) 
 
   function openNewPackage() {
     setEditingPkg({
-      id: `pkg_${Date.now()}`,
+      id: newUUID(),
       name: '',
       price: 300000,
       targetRole: 'tat_ca',

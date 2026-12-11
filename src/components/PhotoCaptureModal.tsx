@@ -5,6 +5,7 @@ import { db } from '../db/database';
 import type { JobPhoto, JobPhotoCategory } from '../types/models';
 import { formatBytesVN, JOB_PHOTO_CATEGORY_LABELS } from '../utils/format';
 import { compressImageFile } from '../utils/photoUtils';
+import { getLocalDeviceId, newUUID } from '../utils/uuid';
 
 interface PhotoCaptureModalProps {
   apartmentId: string;
@@ -24,9 +25,10 @@ const PRIMARY_CATEGORIES: Array<{ key: JobPhotoCategory; hint: string }> = [
   { key: 'tem_may', hint: 'Tem hãng / model / ngày sản xuất' },
 ];
 
-function BlobThumbnail({ blob, alt }: { blob: Blob; alt: string }) {
+function BlobThumbnail({ blob, alt }: { blob?: Blob; alt: string }) {
   const [url, setUrl] = useState<string>('');
   useEffect(() => {
+    if (!blob) return;
     const u = URL.createObjectURL(blob);
     setUrl(u);
     return () => URL.revokeObjectURL(u);
@@ -48,10 +50,10 @@ export function PhotoCaptureModal({
 }: PhotoCaptureModalProps) {
   const existingPhotos =
     useLiveQuery(async () => {
-      if (jobId) {
-        return db.jobPhotos.where('jobId').equals(jobId).toArray();
-      }
-      return db.jobPhotos.where('apartmentId').equals(apartmentId).toArray();
+      const list = jobId
+        ? await db.jobPhotos.where('jobId').equals(jobId).toArray()
+        : await db.jobPhotos.where('apartmentId').equals(apartmentId).toArray();
+      return list.filter((p) => !p.deleted);
     }, [jobId, apartmentId]) ?? [];
 
   const [busyCategory, setBusyCategory] = useState<JobPhotoCategory | null>(null);
@@ -66,7 +68,7 @@ export function PhotoCaptureModal({
       for (const file of files) {
         const compressed = await compressImageFile(file);
         const record: JobPhoto = {
-          id: `photo_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          id: newUUID(),
           jobId,
           machineId,
           apartmentId,
@@ -77,6 +79,8 @@ export function PhotoCaptureModal({
           width: compressed.width,
           height: compressed.height,
           takenAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          deviceId: getLocalDeviceId(),
         };
         await db.jobPhotos.put(record);
         added++;
@@ -92,7 +96,12 @@ export function PhotoCaptureModal({
   }
 
   async function handleDeletePhoto(photoId: string) {
-    await db.jobPhotos.delete(photoId);
+    await db.jobPhotos.update(photoId, {
+      deleted: true,
+      blob: undefined,
+      updatedAt: new Date().toISOString(),
+      deviceId: getLocalDeviceId(),
+    });
     onNotify('Đã xóa ảnh.');
   }
 

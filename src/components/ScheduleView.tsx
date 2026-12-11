@@ -53,12 +53,17 @@ interface ScheduleViewProps {
 const HOUR_HEIGHT_PX = 64;
 
 export function ScheduleView({ onBack, onOpenQuickJob, onNotify }: ScheduleViewProps) {
-  const apartments = useLiveQuery(() => db.apartments.toArray(), []) ?? [];
-  const contacts = useLiveQuery(() => db.contacts.toArray(), []) ?? [];
-  const jobs = useLiveQuery(() => db.jobs.toArray(), []) ?? [];
-  const packages = useLiveQuery(() => db.packages.toArray(), []) ?? [];
-  const templates = useLiveQuery(() => db.templates.toArray(), []) ?? [];
-  const materials = useLiveQuery(() => db.materials.toArray(), []) ?? [];
+  const apartments =
+    useLiveQuery(() => db.apartments.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const contacts =
+    useLiveQuery(() => db.contacts.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const jobs = useLiveQuery(() => db.jobs.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const packages =
+    useLiveQuery(() => db.packages.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const templates =
+    useLiveQuery(() => db.templates.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const materials =
+    useLiveQuery(() => db.materials.filter((x) => !x.deleted).toArray(), []) ?? [];
   const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
 
   const today = todayISO();

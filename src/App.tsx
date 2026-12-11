@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
+  AlertTriangle,
   BellRing,
+  Clock,
+  Cloud,
+  CloudOff,
   Droplets,
   FileSpreadsheet,
   RefreshCw,
@@ -13,6 +17,8 @@ import { db, ensureInitialized } from './db/database';
 import { DEFAULT_SETTINGS } from './data/defaultCatalog';
 import { CALENDAR_ADDED_EVENT } from './utils/calendar';
 import { applyPwaUpdate, usePwaUpdateState } from './utils/pwaUpdate';
+import { ensureUuidMigrationOnDevice } from './utils/uuidMigrationRunner';
+import { initSyncEngine, useSyncEngineState } from './utils/syncEngine';
 import type { ContactRole } from './types/models';
 import { BottomNav, type TabKey } from './components/BottomNav';
 import { CatalogManager } from './components/CatalogManager';
@@ -24,6 +30,7 @@ import { QuickJobForm } from './components/QuickJobForm';
 import { ApartmentsView } from './components/ApartmentsView';
 import { ApartmentDetailView } from './components/ApartmentDetailView';
 import { ReviewCenterView } from './components/ReviewCenterView';
+import { InitialMergeModal } from './components/InitialMergeModal';
 import { computeReviewSummary } from './utils/reviewEngine';
 import {
   requestPersistentStorage,
@@ -64,13 +71,18 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [showCalendarHint, setShowCalendarHint] = useState(false);
   const pwaUpdate = usePwaUpdateState();
+  const syncState = useSyncEngineState();
 
   // Tính tổng số mục "Cần sửa ngay" cho huy hiệu trên tab Thêm (chỉ đếm Cần sửa ngay, không đếm Bổ sung dần)
-  const apartments = useLiveQuery(() => db.apartments.toArray(), []) ?? [];
-  const machines = useLiveQuery(() => db.machines.toArray(), []) ?? [];
-  const contacts = useLiveQuery(() => db.contacts.toArray(), []) ?? [];
-  const jobs = useLiveQuery(() => db.jobs.toArray(), []) ?? [];
-  const mergeCandidates = useLiveQuery(() => db.mergeCandidates.toArray(), []) ?? [];
+  const apartments =
+    useLiveQuery(() => db.apartments.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const machines =
+    useLiveQuery(() => db.machines.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const contacts =
+    useLiveQuery(() => db.contacts.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const jobs = useLiveQuery(() => db.jobs.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const mergeCandidates =
+    useLiveQuery(() => db.mergeCandidates.filter((x) => !x.deleted).toArray(), []) ?? [];
   const appSettings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
 
   const urgentReviewCount = useMemo(
@@ -89,10 +101,18 @@ export default function App() {
     let mounted = true;
     (async () => {
       await ensureInitialized();
+      // Chuyển ID tự tăng/cũ sang UUID (tự sao lưu JSON trước nếu cần)
+      await ensureUuidMigrationOnDevice({ autoDownloadBackup: true });
       const status = await requestPersistentStorage();
+      const syncInit = await initSyncEngine();
       if (mounted) {
         setStorageStatus(status);
         setReady(true);
+        if (syncInit.redirectError) {
+          notify(syncInit.redirectError.friendlyMessage);
+        } else if (syncInit.redirectSignedIn) {
+          notify('Đã đăng nhập Google và đang đồng bộ dữ liệu!');
+        }
       }
     })();
 
@@ -220,11 +240,62 @@ export default function App() {
 
           <div className="flex items-center gap-1.5">
             {!isOnline && (
-              <span className="flex items-center gap-1 rounded-full bg-slate-900/30 px-2.5 py-1 text-[11px] font-bold">
+              <span className="flex items-center gap-1 rounded-full bg-slate-900/30 px-2 py-1 text-[11px] font-bold">
                 <WifiOff className="h-3.5 w-3.5" />
                 Offline
               </span>
             )}
+
+            {/* Biểu tượng trạng thái Đồng bộ Google Drive trên thanh trên cùng */}
+            {syncState.enabled && (
+              <button
+                type="button"
+                onClick={() => handleTabChange('more')}
+                title={
+                  syncState.status === 'syncing'
+                    ? 'Đang đồng bộ Google Drive...'
+                    : syncState.status === 'offline_pending'
+                      ? 'Đang chờ mạng để đồng bộ'
+                      : syncState.status === 'needs_reauth' || syncState.status === 'error'
+                        ? 'Lỗi đồng bộ — bấm để kiểm tra'
+                        : syncState.status === 'awaiting_merge_confirm'
+                          ? 'Chờ xác nhận gộp dữ liệu'
+                          : 'Đã đồng bộ Google Drive'
+                }
+                className={`flex h-7 items-center gap-1 rounded-full px-2 text-[11px] font-bold ${
+                  syncState.status === 'syncing'
+                    ? 'bg-white/25 text-white'
+                    : syncState.status === 'offline_pending' ||
+                        syncState.status === 'awaiting_merge_confirm'
+                      ? 'bg-amber-400 text-amber-950'
+                      : syncState.status === 'needs_reauth' || syncState.status === 'error'
+                        ? 'bg-rose-500 text-white'
+                        : 'bg-emerald-500/30 text-white'
+                }`}
+              >
+                {syncState.status === 'syncing' ? (
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                ) : syncState.status === 'offline_pending' ? (
+                  <CloudOff className="h-3.5 w-3.5" />
+                ) : syncState.status === 'needs_reauth' ||
+                  syncState.status === 'error' ||
+                  syncState.status === 'awaiting_merge_confirm' ? (
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                ) : (
+                  <Cloud className="h-3.5 w-3.5" />
+                )}
+                <span className="hidden sm:inline">
+                  {syncState.status === 'syncing'
+                    ? 'Đồng bộ'
+                    : syncState.status === 'offline_pending'
+                      ? 'Chờ mạng'
+                      : syncState.status === 'needs_reauth' || syncState.status === 'error'
+                        ? 'Lỗi sync'
+                        : 'Drive'}
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => handleTabChange('more')}
@@ -245,6 +316,16 @@ export default function App() {
           </div>
         </div>
       </header>
+
+      {/* Cảnh báo lệch giờ điện thoại so với giờ máy chủ Google (> 2 phút) */}
+      {syncState.clockSkew.hasSkew && (
+        <div className="border-b border-rose-300 bg-rose-600 text-white">
+          <div className="mx-auto flex max-w-md items-center gap-2 px-4 py-2 text-xs font-extrabold">
+            <Clock className="h-4 w-4 shrink-0" />
+            <span>Giờ điện thoại không chính xác – bật Ngày giờ tự động</span>
+          </div>
+        </div>
+      )}
 
       {/* Thanh thông báo cập nhật PWA mới (chỉ cập nhật vỏ app, giữ nguyên 100% IndexedDB) */}
       {pwaUpdate.needRefresh && (
@@ -380,6 +461,14 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {/* Màn hình Xác nhận gộp lần đầu khi cả máy và Google Drive đều có dữ liệu */}
+      {syncState.pendingInitialMerge && (
+        <InitialMergeModal
+          pending={syncState.pendingInitialMerge}
+          onNotify={notify}
+        />
+      )}
 
       {/* Hướng dẫn 1 lần SAU KHI bấm "Thêm vào lịch" lần đầu */}
       {showCalendarHint && !appSettings.calendarHintDismissed && (

@@ -6,6 +6,7 @@ import type { Apartment, Contact, ContactRole, Machine } from '../types/models';
 import { normalizeUnitCode } from '../utils/excelImporter';
 import { ROLE_LABELS, todayISO } from '../utils/format';
 import { slugText } from '../utils/reviewEngine';
+import { newUUID } from '../utils/uuid';
 import { normalizePhoneVN } from '../utils/zalo';
 
 const POPULAR_PROJECTS = [
@@ -35,7 +36,8 @@ export function ApartmentFormModal({
   onNotify,
 }: ApartmentFormModalProps) {
   const isEdit = Boolean(apartment);
-  const existingApartments = useLiveQuery(() => db.apartments.toArray(), []) ?? [];
+  const existingApartments =
+    useLiveQuery(() => db.apartments.filter((x) => !x.deleted).toArray(), []) ?? [];
 
   const [project, setProject] = useState(apartment?.project || 'Rivana');
   const [unitCode, setUnitCode] = useState(apartment?.unitCode || '');
@@ -101,14 +103,14 @@ export function ApartmentFormModal({
       }
 
       // Tạo căn hộ mới (+ khách + máy nếu có nhập)
-      const aptId = `apt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const aptId = newUUID();
       const cleanPhone = normalizePhoneVN(contactPhone) || undefined;
       const hasContactInput = Boolean(contactName.trim() || cleanPhone || contactZalo.trim());
 
       let newContact: Contact | undefined;
       if (hasContactInput) {
         newContact = {
-          id: `ct_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          id: newUUID(),
           name: contactName.trim() || contactZalo.trim() || 'Khách hàng',
           phone: cleanPhone,
           zaloName: contactZalo.trim() || undefined,
@@ -145,7 +147,7 @@ export function ApartmentFormModal({
       };
 
       const newMachine: Machine = {
-        id: `mac_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        id: newUUID(),
         apartmentId: aptId,
         brand: machineBrand.trim() || 'Chưa rõ hãng',
         model: machineModel.trim(),

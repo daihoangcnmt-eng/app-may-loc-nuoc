@@ -17,6 +17,7 @@ dist-ssr/
 # Environment & OS files
 .env
 .env.*
+client_secret*.json
 *.local
 .DS_Store
 Thumbs.db

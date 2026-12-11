@@ -11,6 +11,7 @@ import type {
 import { buildMergedApartmentPlan } from './apartmentLogic';
 import { downloadFullBackup } from './backup';
 import { todayISO } from './format';
+import { getLocalDeviceId, newUUID } from './uuid';
 import { normalizePhoneVN } from './zalo';
 
 export {
@@ -73,7 +74,7 @@ export async function transitionApartmentTenant(params: {
     const cleanPhone = normalizePhoneVN(params.newTenantPhone) || undefined;
     const name = (params.newTenantName || '').trim() || 'Người thuê mới';
     newTenant = {
-      id: `ct_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      id: newUUID(),
       name,
       phone: cleanPhone,
       zaloName: params.newTenantZaloName?.trim() || undefined,
@@ -115,30 +116,33 @@ export async function transitionApartmentTenant(params: {
  * Xóa căn hộ kèm toàn bộ máy, việc, chu kỳ nhắc thuộc căn đó và cập nhật mergeCandidates.
  */
 export async function deleteApartmentCascade(apartmentId: string): Promise<void> {
+  const nowISO = new Date().toISOString();
+  const deviceId = getLocalDeviceId();
+  const tombstone = { deleted: true as const, updatedAt: nowISO, deviceId };
+
   await db.transaction(
     'rw',
     [db.apartments, db.machines, db.jobs, db.jobPhotos, db.reminderCycles, db.mergeCandidates],
     async () => {
       const aptMachines = await db.machines.where('apartmentId').equals(apartmentId).toArray();
-      const machineIds = aptMachines.map((m) => m.id);
       const aptJobs = await db.jobs.where('apartmentId').equals(apartmentId).toArray();
       const aptPhotos = await db.jobPhotos.where('apartmentId').equals(apartmentId).toArray();
       const aptCycles = await db.reminderCycles.where('apartmentId').equals(apartmentId).toArray();
 
-      await db.apartments.delete(apartmentId);
-      if (machineIds.length) await db.machines.bulkDelete(machineIds);
-      if (aptJobs.length) await db.jobs.bulkDelete(aptJobs.map((j) => j.id));
-      if (aptPhotos.length) await db.jobPhotos.bulkDelete(aptPhotos.map((p) => p.id));
-      if (aptCycles.length) await db.reminderCycles.bulkDelete(aptCycles.map((c) => c.id));
+      await db.apartments.update(apartmentId, tombstone);
+      for (const m of aptMachines) await db.machines.update(m.id, tombstone);
+      for (const j of aptJobs) await db.jobs.update(j.id, tombstone);
+      for (const p of aptPhotos) await db.jobPhotos.update(p.id, { ...tombstone, blob: undefined });
+      for (const c of aptCycles) await db.reminderCycles.update(c.id, tombstone);
 
       const candidates = await db.mergeCandidates.toArray();
       for (const mc of candidates) {
-        if (!mc.apartmentIds.includes(apartmentId)) continue;
+        if (mc.deleted || !mc.apartmentIds.includes(apartmentId)) continue;
         const nextIds = mc.apartmentIds.filter((id) => id !== apartmentId);
         if (nextIds.length < 2) {
-          await db.mergeCandidates.delete(mc.id);
+          await db.mergeCandidates.update(mc.id, { ...tombstone, apartmentIds: nextIds });
         } else {
-          await db.mergeCandidates.update(mc.id, { apartmentIds: nextIds });
+          await db.mergeCandidates.update(mc.id, { apartmentIds: nextIds, updatedAt: nowISO, deviceId });
         }
       }
     }
@@ -163,12 +167,14 @@ export async function mergeApartmentsWithBackup(params: {
   }
 
   const nowISO = new Date().toISOString();
+  const deviceId = getLocalDeviceId();
+  const tombstone = { deleted: true as const, updatedAt: nowISO, deviceId };
   const [allApts, allMachines, allJobs, allCycles, allCandidates] = await Promise.all([
-    db.apartments.toArray(),
-    db.machines.toArray(),
-    db.jobs.toArray(),
-    db.reminderCycles.toArray(),
-    db.mergeCandidates.toArray(),
+    db.apartments.toArray().then((l) => l.filter((x) => !x.deleted)),
+    db.machines.toArray().then((l) => l.filter((x) => !x.deleted)),
+    db.jobs.toArray().then((l) => l.filter((x) => !x.deleted)),
+    db.reminderCycles.toArray().then((l) => l.filter((x) => !x.deleted)),
+    db.mergeCandidates.toArray().then((l) => l.filter((x) => !x.deleted)),
   ]);
 
   const keepApt = allApts.find((a) => a.id === params.keepApartmentId);
@@ -194,20 +200,30 @@ export async function mergeApartmentsWithBackup(params: {
     'rw',
     [db.apartments, db.machines, db.jobs, db.jobPhotos, db.reminderCycles, db.mergeCandidates],
     async () => {
-      await db.apartments.put(plan.updatedKeepApt);
-      if (plan.machinesToPut.length) await db.machines.bulkPut(plan.machinesToPut);
-      if (plan.machineIdsToDelete.length) await db.machines.bulkDelete(plan.machineIdsToDelete);
-      if (plan.jobsToPut.length) await db.jobs.bulkPut(plan.jobsToPut);
+      await db.apartments.put({ ...plan.updatedKeepApt, deviceId });
+      if (plan.machinesToPut.length) {
+        await db.machines.bulkPut(plan.machinesToPut.map((m) => ({ ...m, deviceId })));
+      }
+      for (const mid of plan.machineIdsToDelete) {
+        await db.machines.update(mid, tombstone);
+      }
+      if (plan.jobsToPut.length) {
+        await db.jobs.bulkPut(plan.jobsToPut.map((j) => ({ ...j, deviceId })));
+      }
       // Chuyển ảnh hiện trạng thuộc căn bị gộp sang căn giữ lại
       const allPhotos = await db.jobPhotos.toArray();
       const photosToMove = allPhotos
-        .filter((p) => removeSet.has(p.apartmentId))
-        .map((p) => ({ ...p, apartmentId: keepApt.id }));
+        .filter((p) => !p.deleted && removeSet.has(p.apartmentId))
+        .map((p) => ({ ...p, apartmentId: keepApt.id, updatedAt: nowISO, deviceId }));
       if (photosToMove.length) await db.jobPhotos.bulkPut(photosToMove);
-      if (plan.cyclesToPut.length) await db.reminderCycles.bulkPut(plan.cyclesToPut);
-      if (plan.cycleIdsToDelete.length) await db.reminderCycles.bulkDelete(plan.cycleIdsToDelete);
-      if (plan.apartmentIdsToDelete.length) {
-        await db.apartments.bulkDelete(plan.apartmentIdsToDelete);
+      if (plan.cyclesToPut.length) {
+        await db.reminderCycles.bulkPut(plan.cyclesToPut.map((c) => ({ ...c, deviceId, deleted: false })));
+      }
+      for (const cid of plan.cycleIdsToDelete) {
+        await db.reminderCycles.update(cid, tombstone);
+      }
+      for (const aid of plan.apartmentIdsToDelete) {
+        await db.apartments.update(aid, tombstone);
       }
 
       for (const mc of allCandidates) {
@@ -259,13 +275,15 @@ export async function markGroupNotDuplicate(params: {
     });
   } else {
     const rec: MergeCandidate = {
-      id: params.candidateId || `merge_dismissed_${Date.now()}`,
+      id: params.candidateId || newUUID(),
       normalizedKey: params.normalizedKey,
       project: params.project,
       apartmentIds: params.apartmentIds,
       resolved: true,
       resolution: 'not_duplicate',
       resolvedAt: nowISO,
+      updatedAt: nowISO,
+      deviceId: getLocalDeviceId(),
     };
     await db.mergeCandidates.put(rec);
   }

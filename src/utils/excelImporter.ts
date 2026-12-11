@@ -19,7 +19,8 @@ import type {
   ReviewFlag,
   ServiceType,
   StockMovement,
-} from '../types/models';
+} from '../types/models.ts';
+import { getLocalDeviceId, newUUID } from './uuid.ts';
 
 export interface FinancialTotals {
   jobCount: number;
@@ -437,7 +438,7 @@ function matchInventoryToMaterial(rawName: string, materials: Material[]): Mater
   });
 }
 
-function parseSheet2Notebook(wb: XLSX.WorkBook, nowISO: string): NotebookEntry[] {
+function parseSheet2Notebook(wb: XLSX.WorkBook, nowISO: string, deviceId: string): NotebookEntry[] {
   const sheetName = wb.SheetNames[1];
   if (!sheetName) return [];
   const ws = wb.Sheets[sheetName];
@@ -460,18 +461,20 @@ function parseSheet2Notebook(wb: XLSX.WorkBook, nowISO: string): NotebookEntry[]
   const entries: NotebookEntry[] = [];
   if (guideLines.length > 0) {
     entries.push({
-      id: 'note_excel_core_schedule',
+      id: newUUID(),
       title: 'Thời gian thay lõi khuyến nghị (Excel)',
       content: guideLines.join('\n'),
       updatedAt: nowISO,
+      deviceId,
     });
   }
   if (priceNoteLines.length > 0) {
     entries.push({
-      id: 'note_excel_price_notes',
+      id: newUUID(),
       title: 'Ghi chú giá nhập & báo giá tham khảo (Excel)',
       content: priceNoteLines.join('\n'),
       updatedAt: nowISO,
+      deviceId,
     });
   }
   return entries;
@@ -480,7 +483,9 @@ function parseSheet2Notebook(wb: XLSX.WorkBook, nowISO: string): NotebookEntry[]
 function parseSheet3Inventory(
   wb: XLSX.WorkBook,
   existingMaterials: Material[],
-  fallbackDate: string
+  fallbackDate: string,
+  nowISO: string,
+  deviceId: string
 ): {
   inventory: InventoryItem[];
   stockMovements: StockMovement[];
@@ -521,7 +526,7 @@ function parseSheet3Inventory(
 
     let mat = matchInventoryToMaterial(rawName, allKnownMaterials);
     if (!mat) {
-      const matId = `mat_inv_${slugKey(rawName).replace(/\s+/g, '_')}`;
+      const matId = newUUID();
       mat = {
         id: matId,
         name: rawName,
@@ -531,12 +536,14 @@ function parseSheet3Inventory(
         missingImportPrice: true,
         notes: 'Tạo tự động từ tồn kho đầu kỳ (Excel Trang tính 3)',
         active: true,
+        updatedAt: nowISO,
+        deviceId,
       };
       allKnownMaterials.push(mat);
       newMaterials.push(mat);
     }
 
-    const invId = `inv_excel_${i + 1}`;
+    const invId = newUUID();
     inventory.push({
       id: invId,
       materialId: mat.id,
@@ -545,16 +552,20 @@ function parseSheet3Inventory(
       unit,
       minStock: 1,
       recordedDate,
+      updatedAt: nowISO,
+      deviceId,
     });
 
     stockMovements.push({
-      id: `sm_dauky_${i + 1}`,
+      id: newUUID(),
       materialId: mat.id,
       type: 'dau-ky',
       quantity: qty,
       unitCost: mat.importPrice || 0,
       date: recordedDate,
       note: `Tồn đầu kỳ từ Excel (${rawName} — ${qty} ${unit})`,
+      updatedAt: nowISO,
+      deviceId,
     });
   }
 
@@ -566,10 +577,12 @@ function parseSheet3Inventory(
  */
 export function parseExcelWorkbook(
   wb: XLSX.WorkBook,
-  existingMaterials: Material[]
+  existingMaterials: Material[],
+  options?: { deviceId?: string }
 ): ParsedExcelResult {
   const nowISO = new Date().toISOString();
   const todayStr = nowISO.slice(0, 10);
+  const deviceId = options?.deviceId ?? getLocalDeviceId();
 
   const ws1 = wb.Sheets[wb.SheetNames[0]];
   if (!ws1) {
@@ -585,11 +598,6 @@ export function parseExcelWorkbook(
   const jobs: Job[] = [];
 
   let skippedEmptyRows = 0;
-  let contactSeq = 1;
-  let aptSeq = 1;
-  let machineSeq = 1;
-  let refSeq = 1;
-  let jobSeq = 1;
 
   const excelRawTotals: ExcelRawTotals = {
     allRows: { count: 0, sumQ: 0, sumP: 0, sumX: 0, sumR: 0 },
@@ -660,10 +668,12 @@ export function parseExcelWorkbook(
       let ref = referrersMap.get(rKey);
       if (!ref) {
         ref = {
-          id: `ref_excel_${refSeq++}`,
+          id: newUUID(),
           name: referrerColRaw,
           customCommissionType: 'default',
           createdAt: nowISO,
+          updatedAt: nowISO,
+          deviceId,
         };
         referrersMap.set(rKey, ref);
       }
@@ -698,7 +708,7 @@ export function parseExcelWorkbook(
     let contact = contactsMap.get(contactLookupKey);
     if (!contact) {
       contact = {
-        id: `ct_excel_${contactSeq++}`,
+        id: newUUID(),
         name: custInfo.name,
         phone: custInfo.phone,
         zaloName: custInfo.zaloName,
@@ -708,6 +718,7 @@ export function parseExcelWorkbook(
         referrerId,
         createdAt: nowISO,
         updatedAt: nowISO,
+        deviceId,
       };
       contactsMap.set(contactLookupKey, contact);
     } else {
@@ -733,7 +744,7 @@ export function parseExcelWorkbook(
     let apartment = apartmentsMap.get(exactAptKey);
     if (!apartment) {
       apartment = {
-        id: `apt_excel_${aptSeq++}`,
+        id: newUUID(),
         project: projectClean,
         unitCode: unitCodeRaw,
         normalizedUnitCode: normalizedUnit,
@@ -752,6 +763,7 @@ export function parseExcelWorkbook(
         defaultReferrerId: referrerId,
         createdAt: nowISO,
         updatedAt: nowISO,
+        deviceId,
       };
       apartmentsMap.set(exactAptKey, apartment);
     } else {
@@ -789,7 +801,7 @@ export function parseExcelWorkbook(
         machine = aptMachines[0];
       } else {
         machine = {
-          id: `mac_excel_${machineSeq++}`,
+          id: newUUID(),
           apartmentId: apartment.id,
           brand: brandRaw || 'Chưa rõ hãng',
           model: modelRaw,
@@ -797,6 +809,7 @@ export function parseExcelWorkbook(
           purchaseNote: buyNoteStr,
           createdAt: nowISO,
           updatedAt: nowISO,
+          deviceId,
         };
         aptMachines.push(machine);
         machinesByApt.set(apartment.id, aptMachines);
@@ -899,7 +912,7 @@ export function parseExcelWorkbook(
       .join('\n');
 
     jobs.push({
-      id: `job_excel_${jobSeq++}`,
+      id: newUUID(),
       stt: sttNum ?? undefined,
       contactDate,
       executionDate,
@@ -928,6 +941,7 @@ export function parseExcelWorkbook(
       importedFromExcel: true,
       createdAt: nowISO,
       updatedAt: nowISO,
+      deviceId,
     });
   }
 
@@ -947,25 +961,28 @@ export function parseExcelWorkbook(
   }
 
   const mergeCandidates: MergeCandidate[] = [];
-  let mergeSeq = 1;
-  for (const [key, list] of byNormKey.entries()) {
+  for (const [, list] of byNormKey.entries()) {
     if (list.length >= 2) {
       mergeCandidates.push({
-        id: `merge_excel_${mergeSeq++}`,
+        id: newUUID(),
         normalizedKey: list[0].normalizedUnitCode,
         project: list[0].project,
         apartmentIds: list.map((a) => a.id),
         resolved: false,
+        updatedAt: nowISO,
+        deviceId,
       });
     }
   }
 
   // Đọc Trang tính 2 (Sổ tay) & Trang tính 3 (Tồn đầu kỳ)
-  const notebook = parseSheet2Notebook(wb, nowISO);
+  const notebook = parseSheet2Notebook(wb, nowISO, deviceId);
   const { inventory, stockMovements, newMaterials } = parseSheet3Inventory(
     wb,
     existingMaterials,
-    todayStr
+    todayStr,
+    nowISO,
+    deviceId
   );
 
   // Tính tổng hợp tài chính

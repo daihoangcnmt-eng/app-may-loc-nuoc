@@ -22,6 +22,58 @@ import {
   DEFAULT_SETTINGS,
   DEFAULT_TEMPLATES,
 } from '../data/defaultCatalog';
+import { getLocalDeviceId } from '../utils/uuid';
+
+export const DEFAULT_SEED_TIMESTAMP = '2020-01-01T00:00:00.000Z';
+
+/**
+ * Cờ chống vòng lặp đồng bộ:
+ * Khi đang áp dụng dữ liệu nhận từ Drive (hoặc đang khởi tạo seed mặc định),
+ * Dexie hooks KHÔNG ghi đè updatedAt/deviceId và KHÔNG kích hoạt pendingPush.
+ */
+let applyingRemoteDepth = 0;
+let localMutationListener: ((tableName: string) => void) | null = null;
+
+export function isApplyingRemoteSync(): boolean {
+  return applyingRemoteDepth > 0;
+}
+
+export async function runWithRemoteSyncContext<T>(fn: () => Promise<T>): Promise<T> {
+  applyingRemoteDepth++;
+  try {
+    return await fn();
+  } finally {
+    applyingRemoteDepth = Math.max(0, applyingRemoteDepth - 1);
+  }
+}
+
+export function setLocalMutationListener(listener: ((tableName: string) => void) | null): void {
+  localMutationListener = listener;
+}
+
+export function notifyLocalDataMutated(tableName = 'settings'): void {
+  if (applyingRemoteDepth > 0) return;
+  localMutationListener?.(tableName);
+}
+
+export const SYNCED_TABLE_NAMES = [
+  'apartments',
+  'machines',
+  'contacts',
+  'jobs',
+  'jobPhotos',
+  'materials',
+  'packages',
+  'referrers',
+  'templates',
+  'notebook',
+  'inventory',
+  'stockMovements',
+  'reminderCycles',
+  'mergeCandidates',
+] as const;
+
+export type SyncedTableName = (typeof SYNCED_TABLE_NAMES)[number];
 
 export class WaterPurifierDB extends Dexie {
   apartments!: EntityTable<Apartment, 'id'>;
@@ -40,8 +92,8 @@ export class WaterPurifierDB extends Dexie {
   mergeCandidates!: EntityTable<MergeCandidate, 'id'>;
   settings!: EntityTable<AppSettings, 'id'>;
 
-  constructor() {
-    super('MayLocNuocOfflineDB');
+  constructor(dbName = 'MayLocNuocOfflineDB') {
+    super(dbName);
     this.version(1).stores({
       apartments: 'id, project, normalizedUnitCode, ownerContactId, currentTenantContactId, updatedAt',
       machines: 'id, apartmentId, brand, updatedAt',
@@ -129,6 +181,50 @@ export class WaterPurifierDB extends Dexie {
       mergeCandidates: 'id, normalizedKey, resolved',
       settings: 'id',
     });
+
+    // Version 6: giữ nguyên toàn bộ dữ liệu cũ, thêm chỉ mục updatedAt cho toàn bộ bảng đồng bộ 2 máy (Chặng 4E)
+    this.version(6).stores({
+      apartments: 'id, project, normalizedUnitCode, ownerContactId, currentTenantContactId, updatedAt',
+      machines: 'id, apartmentId, brand, machineType, updatedAt',
+      contacts: 'id, name, phone, zaloName, role, source, referrerId, updatedAt',
+      jobs: 'id, apartmentId, machineId, contactId, status, contactDate, executionDate, scheduledDate, referrerId, commissionStatus, updatedAt',
+      jobPhotos: 'id, jobId, machineId, apartmentId, category, takenAt, updatedAt',
+      materials: 'id, name, group, active, updatedAt',
+      packages: 'id, name, targetRole, isFullSet, active, updatedAt',
+      referrers: 'id, name, phone, updatedAt',
+      templates: 'id, key, updatedAt',
+      notebook: 'id, updatedAt',
+      inventory: 'id, name, materialId, updatedAt',
+      stockMovements: 'id, materialId, type, date, jobId, receiptId, updatedAt',
+      reminderCycles: 'id, machineId, apartmentId, coreGroup, forDueDate, updatedAt',
+      mergeCandidates: 'id, normalizedKey, resolved, updatedAt',
+      settings: 'id',
+    });
+
+    // Gắn hook tự động ghi updatedAt (UTC) & deviceId cho MỌI đường ghi cục bộ,
+    // nhưng bỏ qua hoàn toàn khi đang áp dụng dữ liệu từ Drive (chống vòng lặp đồng bộ!).
+    for (const tableName of SYNCED_TABLE_NAMES) {
+      const table = this.table(tableName);
+
+      table.hook('creating', (_primKey, obj: Record<string, unknown>) => {
+        if (applyingRemoteDepth > 0) return;
+        const now = new Date().toISOString();
+        obj.updatedAt = now;
+        obj.deviceId = getLocalDeviceId();
+        localMutationListener?.(tableName);
+      });
+
+      table.hook('updating', (modifications) => {
+        if (applyingRemoteDepth > 0) return;
+        const now = new Date().toISOString();
+        localMutationListener?.(tableName);
+        return {
+          ...modifications,
+          updatedAt: now,
+          deviceId: getLocalDeviceId(),
+        };
+      });
+    }
   }
 }
 
@@ -140,33 +236,63 @@ let initPromise: Promise<void> | null = null;
 export function ensureInitialized(): Promise<void> {
   if (initPromise) return initPromise;
   initPromise = (async () => {
-    const existingSettings = await db.settings.get('main');
-    if (!existingSettings) {
-      await db.settings.put(DEFAULT_SETTINGS);
-    }
+    const localDeviceId = getLocalDeviceId();
 
-    const materialCount = await db.materials.count();
-    if (materialCount === 0) {
-      await db.materials.bulkPut(DEFAULT_MATERIALS);
-    }
+    await runWithRemoteSyncContext(async () => {
+      const existingSettings = await db.settings.get('main');
+      if (!existingSettings) {
+        await db.settings.put({
+          ...DEFAULT_SETTINGS,
+          deviceId: localDeviceId,
+        });
+      } else if (!existingSettings.deviceId) {
+        await db.settings.update('main', { deviceId: localDeviceId });
+      }
 
-    const pkgCount = await db.packages.count();
-    if (pkgCount === 0) {
-      await db.packages.bulkPut(DEFAULT_PACKAGES);
-    }
+      const materialCount = await db.materials.count();
+      if (materialCount === 0) {
+        await db.materials.bulkPut(
+          DEFAULT_MATERIALS.map((m) => ({
+            ...m,
+            updatedAt: DEFAULT_SEED_TIMESTAMP,
+            deviceId: 'default',
+          }))
+        );
+      }
 
-    const tplCount = await db.templates.count();
-    if (tplCount === 0) {
-      await db.templates.bulkPut(DEFAULT_TEMPLATES);
-    } else {
-      // Bổ sung các mẫu tin mới (ví dụ "Xác nhận lịch hẹn" ở Chặng 4D) mà không ghi đè mẫu người dùng đã sửa
-      for (const tpl of DEFAULT_TEMPLATES) {
-        const exists = await db.templates.where('key').equals(tpl.key).first();
-        if (!exists) {
-          await db.templates.put(tpl);
+      const pkgCount = await db.packages.count();
+      if (pkgCount === 0) {
+        await db.packages.bulkPut(
+          DEFAULT_PACKAGES.map((p) => ({
+            ...p,
+            updatedAt: DEFAULT_SEED_TIMESTAMP,
+            deviceId: 'default',
+          }))
+        );
+      }
+
+      const tplCount = await db.templates.count();
+      if (tplCount === 0) {
+        await db.templates.bulkPut(
+          DEFAULT_TEMPLATES.map((t) => ({
+            ...t,
+            updatedAt: DEFAULT_SEED_TIMESTAMP,
+            deviceId: 'default',
+          }))
+        );
+      } else {
+        for (const tpl of DEFAULT_TEMPLATES) {
+          const exists = await db.templates.where('key').equals(tpl.key).first();
+          if (!exists) {
+            await db.templates.put({
+              ...tpl,
+              updatedAt: DEFAULT_SEED_TIMESTAMP,
+              deviceId: 'default',
+            });
+          }
         }
       }
-    }
+    });
   })();
   return initPromise;
 }
@@ -174,14 +300,14 @@ export function ensureInitialized(): Promise<void> {
 export async function getDataCounts() {
   const [apartments, machines, contacts, jobs, materials, packages, referrers, stockMovements] =
     await Promise.all([
-      db.apartments.count(),
-      db.machines.count(),
-      db.contacts.count(),
-      db.jobs.count(),
-      db.materials.count(),
-      db.packages.count(),
-      db.referrers.count(),
-      db.stockMovements.count(),
+      db.apartments.toArray().then((a) => a.filter((x) => !x.deleted).length),
+      db.machines.toArray().then((a) => a.filter((x) => !x.deleted).length),
+      db.contacts.toArray().then((a) => a.filter((x) => !x.deleted).length),
+      db.jobs.toArray().then((a) => a.filter((x) => !x.deleted).length),
+      db.materials.toArray().then((a) => a.filter((x) => !x.deleted).length),
+      db.packages.toArray().then((a) => a.filter((x) => !x.deleted).length),
+      db.referrers.toArray().then((a) => a.filter((x) => !x.deleted).length),
+      db.stockMovements.toArray().then((a) => a.filter((x) => !x.deleted).length),
     ]);
   return { apartments, machines, contacts, jobs, materials, packages, referrers, stockMovements };
 }

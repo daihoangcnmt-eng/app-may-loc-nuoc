@@ -14,6 +14,7 @@ import {
 import type { DatePrecision, Machine, MachineType } from '../types/models';
 import { buildApproxDate } from '../utils/apartmentActions';
 import { todayISO } from '../utils/format';
+import { newUUID } from '../utils/uuid';
 
 interface MachineFormModalProps {
   apartmentId: string;
@@ -164,7 +165,7 @@ export function MachineFormModal({
         onNotify(`Đã cập nhật máy: ${previewLabel}`);
         onSaved(machine.id);
       } else {
-        const newId = `mac_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const newId = newUUID();
         const newMachine: Machine = {
           id: newId,
           apartmentId,

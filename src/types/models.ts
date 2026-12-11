@@ -54,7 +54,16 @@ export interface OccupancyRecord {
   note?: string;
 }
 
-export interface Apartment {
+export interface SyncMeta {
+  /** Thời điểm sửa đổi gần nhất theo UTC ISO (dùng để gộp LWW giữa các máy) */
+  updatedAt?: string;
+  /** ID thiết bị thực hiện lần sửa gần nhất */
+  deviceId?: string;
+  /** Xóa mềm (tombstone) để đồng bộ thao tác xóa sang máy khác */
+  deleted?: boolean;
+}
+
+export interface Apartment extends SyncMeta {
   id: string;
   project: string;
   unitCode: string;
@@ -92,7 +101,7 @@ export type ReminderCycleStage =
   | 'da_dung'
   | 'ket_thuc';
 
-export interface ReminderCycle {
+export interface ReminderCycle extends SyncMeta {
   /** Khóa duy nhất theo máy + nhóm lõi: `${machineId}__${coreGroup}` */
   id: string;
   machineId: string;
@@ -118,7 +127,7 @@ export type MachineType =
   | 'nano_uf'
   | 'khac';
 
-export interface Machine {
+export interface Machine extends SyncMeta {
   id: string;
   apartmentId: string;
   brand: string;
@@ -135,7 +144,7 @@ export interface Machine {
   updatedAt: string;
 }
 
-export interface Contact {
+export interface Contact extends SyncMeta {
   id: string;
   name: string;
   phone?: string;
@@ -169,7 +178,7 @@ export type ReviewFlag =
   | 'true_thieu_hoa_hong'
   | 'nghi_nguoi_gioi_thieu';
 
-export interface Job {
+export interface Job extends SyncMeta {
   id: string;
   stt?: number;
   contactDate?: string; // ISO YYYY-MM-DD
@@ -209,7 +218,7 @@ export interface Job {
   updatedAt: string;
 }
 
-export interface Material {
+export interface Material extends SyncMeta {
   id: string;
   name: string;
   group: MaterialGroup;
@@ -220,7 +229,7 @@ export interface Material {
   active: boolean;
 }
 
-export interface ServicePackage {
+export interface ServicePackage extends SyncMeta {
   id: string;
   name: string;
   price: number;
@@ -231,7 +240,7 @@ export interface ServicePackage {
   active: boolean;
 }
 
-export interface Referrer {
+export interface Referrer extends SyncMeta {
   id: string;
   name: string;
   phone?: string;
@@ -242,7 +251,7 @@ export interface Referrer {
   createdAt: string;
 }
 
-export interface MessageTemplate {
+export interface MessageTemplate extends SyncMeta {
   id: string;
   key:
     | 'nhac_chu_nha'
@@ -258,13 +267,16 @@ export interface MessageTemplate {
 
 export type JobPhotoCategory = 'truoc' | 'sau' | 'loi_cu' | 'tem_may' | 'khac';
 
-export interface JobPhoto {
+export interface JobPhoto extends SyncMeta {
   id: string;
   jobId?: string;
   machineId?: string;
   apartmentId: string;
   category: JobPhotoCategory;
-  blob: Blob;
+  /** Có thể tạm trống nếu metadata vừa đồng bộ từ máy khác về và chưa tải file ảnh từ Drive */
+  blob?: Blob;
+  /** Đã đẩy file photo-<id>.jpg lên Drive */
+  driveUploaded?: boolean;
   mimeType: string;
   sizeBytes: number;
   width?: number;
@@ -283,14 +295,14 @@ export interface DayWorkingHours {
 
 export type CalendarOpenMethod = 'K1' | 'K2' | 'K3';
 
-export interface NotebookEntry {
+export interface NotebookEntry extends SyncMeta {
   id: string;
   title: string;
   content: string;
   updatedAt: string;
 }
 
-export interface InventoryItem {
+export interface InventoryItem extends SyncMeta {
   id: string;
   materialId?: string;
   name: string;
@@ -302,7 +314,7 @@ export interface InventoryItem {
 
 export type StockMovementType = 'dau-ky' | 'nhap' | 'xuat' | 'dieu-chinh';
 
-export interface StockMovement {
+export interface StockMovement extends SyncMeta {
   id: string;
   materialId: string;
   type: StockMovementType;
@@ -314,7 +326,7 @@ export interface StockMovement {
   note?: string;
 }
 
-export interface MergeCandidate {
+export interface MergeCandidate extends SyncMeta {
   id: string;
   normalizedKey: string;
   project: string;
@@ -364,4 +376,46 @@ export interface AppSettings {
   calendarOpenMethod?: CalendarOpenMethod;
   /** Đã đóng hướng dẫn 1 lần về Thông báo mặc định Google Calendar */
   calendarHintDismissed?: boolean;
+  /** Thời điểm sửa phần cài đặt dùng chung (phục vụ đồng bộ) */
+  sharedSettingsUpdatedAt?: string;
+  sharedSettingsDeviceId?: string;
+  /** Cấu hình đồng bộ Google Drive (CHỈ lưu cục bộ trên từng máy, KHÔNG đồng bộ) */
+  googleClientId?: string;
+  deviceId?: string;
+  deviceName?: string;
+  syncEnabled?: boolean;
+  syncEmail?: string;
+  syncInitialCompleted?: boolean;
+  lastSyncedAt?: string;
+  uuidMigratedAt?: string;
+}
+
+export interface SyncDeviceInfo {
+  deviceId: string;
+  deviceName: string;
+  lastSyncedAt: string;
+  fileId?: string;
+  recordCount?: number;
+}
+
+export interface SyncConflictLog {
+  table: string;
+  recordId: string;
+  label: string;
+  winner: 'local' | 'remote';
+  winnerDeviceName: string;
+  localUpdatedAt: string;
+  remoteUpdatedAt: string;
+}
+
+export interface SyncLogEntry {
+  id: string;
+  timestamp: string;
+  status: 'success' | 'error';
+  pushedRecords: number;
+  pulledRecords: number;
+  photosUploaded: number;
+  photosDownloaded: number;
+  conflicts: SyncConflictLog[];
+  message?: string;
 }

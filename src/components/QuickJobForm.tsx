@@ -36,6 +36,7 @@ import type {
 } from '../types/models';
 import { normalizeUnitCode } from '../utils/excelImporter';
 import { buildZaloAutoKeyword, normalizePhoneVN } from '../utils/zalo';
+import { newUUID } from '../utils/uuid';
 import {
   CORE_GROUP_LABELS,
   formatDateVN,
@@ -114,13 +115,20 @@ const ALL_SOURCES: CustomerSource[] = [
 ];
 
 export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFormProps) {
-  const apartments = useLiveQuery(() => db.apartments.toArray(), []) ?? [];
-  const machines = useLiveQuery(() => db.machines.toArray(), []) ?? [];
-  const contacts = useLiveQuery(() => db.contacts.toArray(), []) ?? [];
-  const allJobs = useLiveQuery(() => db.jobs.toArray(), []) ?? [];
-  const materials = useLiveQuery(() => db.materials.toArray(), []) ?? [];
-  const packages = useLiveQuery(() => db.packages.toArray(), []) ?? [];
-  const referrers = useLiveQuery(() => db.referrers.toArray(), []) ?? [];
+  const apartments =
+    useLiveQuery(() => db.apartments.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const machines =
+    useLiveQuery(() => db.machines.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const contacts =
+    useLiveQuery(() => db.contacts.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const allJobs =
+    useLiveQuery(() => db.jobs.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const materials =
+    useLiveQuery(() => db.materials.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const packages =
+    useLiveQuery(() => db.packages.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const referrers =
+    useLiveQuery(() => db.referrers.filter((x) => !x.deleted).toArray(), []) ?? [];
   const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
 
   const isEditing = Boolean(prefill?.jobId);
@@ -578,7 +586,7 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
   async function handleQuickAddReferrer() {
     if (!newRefName.trim()) return;
     const ref: Referrer = {
-      id: `ref_${Date.now()}`,
+      id: newUUID(),
       name: newRefName.trim(),
       phone: newRefPhone.replace(/\D/g, '') || undefined,
       customCommissionType: 'default',
@@ -620,7 +628,7 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
         const cleanPhone = normalizePhoneVN(newPhone) || undefined;
         const cleanUnit = newUnitCode.trim();
         const normUnit = normalizeUnitCode(cleanUnit);
-        contactId = `ct_${Date.now()}`;
+        contactId = newUUID();
         finalContactName = newCustomerName.trim() || newZaloName.trim() || 'Khách mới';
         finalContactPhone = cleanPhone;
         finalRole = newRole;
@@ -637,7 +645,7 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
           updatedAt: nowISO,
         };
 
-        aptId = `apt_${Date.now()}`;
+        aptId = newUUID();
         const newApt: Apartment = {
           id: aptId,
           project: newProject.trim() || 'Nhà riêng',
@@ -659,7 +667,7 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
           updatedAt: nowISO,
         };
 
-        machineId = `mac_${Date.now()}`;
+        machineId = newUUID();
         const newMac: Machine = {
           id: machineId,
           apartmentId: aptId,
@@ -680,7 +688,7 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
       } else {
         // Nếu căn chưa có máy nào -> tạo 1 máy mặc định
         if (!machineId) {
-          machineId = `mac_${Date.now()}`;
+          machineId = newUUID();
           await db.machines.put({
             id: machineId,
             apartmentId: aptId,
@@ -701,7 +709,7 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
         }
       }
 
-      const jobId = prefill?.jobId ?? `job_${Date.now()}`;
+      const jobId = prefill?.jobId ?? newUUID();
       const existingJob = prefill?.jobId ? await db.jobs.get(prefill.jobId) : undefined;
 
       const jobRecord: Job = {

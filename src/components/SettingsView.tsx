@@ -21,7 +21,7 @@ import {
   Upload,
   Wrench,
 } from 'lucide-react';
-import { db } from '../db/database';
+import { db, notifyLocalDataMutated } from '../db/database';
 import {
   DEFAULT_SERVICE_DURATIONS,
   DEFAULT_SETTINGS,
@@ -72,6 +72,20 @@ import {
   checkForPwaUpdate,
   usePwaUpdateState,
 } from '../utils/pwaUpdate';
+import { getLocalDeviceId } from '../utils/uuid';
+import {
+  DEFAULT_GOOGLE_CLIENT_ID,
+  formatGoogleAuthErrorVN,
+  getCurrentRedirectUri,
+  hasValidAccessToken,
+  isStandalonePwaMode,
+  loadStoredGoogleSession,
+  requestGoogleTokenPopup,
+  startGoogleRedirectLogin,
+  trySilentTokenRefresh,
+} from '../utils/googleAuth';
+import { fetchDriveUserInfo, listAppDataFiles } from '../utils/driveClient';
+import { GoogleSyncSection } from './GoogleSyncSection';
 
 interface SettingsViewProps {
   storageStatus: StorageProtectionStatus;
@@ -93,18 +107,21 @@ export function SettingsView({
   onNotify,
 }: SettingsViewProps) {
   const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
-  const materialCount = useLiveQuery(() => db.materials.count(), []) ?? 0;
-  const packageCount = useLiveQuery(() => db.packages.count(), []) ?? 0;
-  const jobCount = useLiveQuery(() => db.jobs.count(), []) ?? 0;
+  const materialCount =
+    useLiveQuery(() => db.materials.filter((x) => !x.deleted).count(), []) ?? 0;
+  const packageCount =
+    useLiveQuery(() => db.packages.filter((x) => !x.deleted).count(), []) ?? 0;
+  const jobCount =
+    useLiveQuery(() => db.jobs.filter((x) => !x.deleted).count(), []) ?? 0;
   const photoStats = useLiveQuery(async () => {
-    const all = await db.jobPhotos.toArray();
+    const all = await db.jobPhotos.filter((x) => !x.deleted).toArray();
     const totalBytes = all.reduce((s, p) => s + (p.sizeBytes || p.blob?.size || 0), 0);
     return { count: all.length, totalBytes };
   }, []) ?? { count: 0, totalBytes: 0 };
 
   // Lấy 1 khách thật có mã căn từ IndexedDB để xem trước Mẫu tên gợi nhớ Zalo
   const previewSample = useLiveQuery(async () => {
-    const apts = await db.apartments.toArray();
+    const apts = await db.apartments.filter((x) => !x.deleted).toArray();
     const withCode = apts.find((a) => a.unitCode || a.normalizedUnitCode);
     if (!withCode) return null;
     const cid =
@@ -125,6 +142,13 @@ export function SettingsView({
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showZaloTester, setShowZaloTester] = useState(false);
   const [showCalendarTester, setShowCalendarTester] = useState(false);
+  const [showGoogleTester, setShowGoogleTester] = useState(false);
+  const [googleTestOutput, setGoogleTestOutput] = useState<{
+    ok: boolean;
+    summary: string;
+    rawDetail: string;
+  } | null>(null);
+  const [googleTestBusy, setGoogleTestBusy] = useState(false);
   const [testPhone, setTestPhone] = useState('');
   const [busy, setBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -196,7 +220,10 @@ export function SettingsView({
       calendarRemindHoursSecondary: Math.max(0, Number(remindSecondary) || 0),
       calendarOpenMethod: 'K3',
       workingHours: workHours,
+      sharedSettingsUpdatedAt: new Date().toISOString(),
+      sharedSettingsDeviceId: getLocalDeviceId(),
     });
+    notifyLocalDataMutated('settings');
     setShowScheduleEditor(false);
     onNotify('Đã lưu cài đặt Lịch hẹn & Nhắc hẹn!');
   }
@@ -249,12 +276,23 @@ export function SettingsView({
       zaloOpenMethodNoPhone: ZaloOpenMethodNoPhone;
     }>
   ) {
+    const isSharedChange =
+      patch.zaloSearchTemplate !== undefined || patch.zaloUnitFormat !== undefined;
     await db.settings.put({
       ...DEFAULT_SETTINGS,
       ...settings,
       id: 'main',
       ...patch,
+      ...(isSharedChange
+        ? {
+            sharedSettingsUpdatedAt: new Date().toISOString(),
+            sharedSettingsDeviceId: getLocalDeviceId(),
+          }
+        : {}),
     });
+    if (isSharedChange) {
+      notifyLocalDataMutated('settings');
+    }
   }
 
   const previewKeyword = buildZaloAutoKeyword({
@@ -326,7 +364,10 @@ export function SettingsView({
       commissionMode: commMode,
       commissionFixedDefault: Math.max(0, Number(commFixed) || 45000),
       commissionPercentDefault: Math.max(0, Math.min(100, Number(commPercent) || 15)),
+      sharedSettingsUpdatedAt: new Date().toISOString(),
+      sharedSettingsDeviceId: getLocalDeviceId(),
     });
+    notifyLocalDataMutated('settings');
     setShowRulesEditor(false);
     onNotify('Đã lưu cài đặt mới.');
   }
@@ -371,10 +412,22 @@ export function SettingsView({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    const confirmed = window.confirm(
-      'Khôi phục từ file sao lưu sẽ THAY THẾ toàn bộ dữ liệu hiện đang có trên máy. Bạn có chắc muốn tiếp tục?'
-    );
-    if (!confirmed) return;
+
+    if (settings.syncEnabled) {
+      const step1 = window.confirm(
+        'BƯỚC 1/2 — CẢNH BÁO ĐỒNG BỘ 2 MÁY:\nApp đang bật Đồng bộ Google Drive! Khôi phục từ file sao lưu sẽ THAY THẾ dữ liệu máy này và đặt mốc thời gian mới để LAN SANG CẢ ĐIỆN THOẠI KIA. Bạn muốn tiếp tục?'
+      );
+      if (!step1) return;
+      const step2 = window.confirm(
+        `BƯỚC 2/2 — XÁC NHẬN LẦN CUỐI:\nChắc chắn khôi phục file "${file.name}" và ghi đè sang cả 2 máy?`
+      );
+      if (!step2) return;
+    } else {
+      const confirmed = window.confirm(
+        'Khôi phục từ file sao lưu sẽ THAY THẾ toàn bộ dữ liệu hiện đang có trên máy. Bạn có chắc muốn tiếp tục?'
+      );
+      if (!confirmed) return;
+    }
 
     setBusy(true);
     try {
@@ -387,6 +440,116 @@ export function SettingsView({
       onNotify(err instanceof Error ? err.message : 'File sao lưu không hợp lệ.');
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleRunGoogleTest(mode: 'popup' | 'redirect' | 'silent' | 'drive_ping') {
+    if (googleTestBusy) return;
+    const clientId = (settings.googleClientId || DEFAULT_GOOGLE_CLIENT_ID).trim();
+
+    if (mode === 'redirect') {
+      startGoogleRedirectLogin(clientId, 'select_account');
+      return;
+    }
+
+    setGoogleTestBusy(true);
+    setGoogleTestOutput(null);
+    try {
+      if (mode === 'popup') {
+        const session = await requestGoogleTokenPopup(clientId, { prompt: 'select_account' });
+        const user = await fetchDriveUserInfo(session.accessToken);
+        setGoogleTestOutput({
+          ok: true,
+          summary: `Popup GIS thành công! Tài khoản: ${user.emailAddress || '(không rõ)'}`,
+          rawDetail: JSON.stringify(
+            {
+              mode: 'GIS Popup',
+              email: user.emailAddress,
+              expiresAt: new Date(session.expiresAt).toLocaleString('vi-VN'),
+              origin: window.location.origin,
+              standalone: isStandalonePwaMode(),
+            },
+            null,
+            2
+          ),
+        });
+      } else if (mode === 'silent') {
+        const session = await trySilentTokenRefresh(clientId);
+        if (session) {
+          setGoogleTestOutput({
+            ok: true,
+            summary: 'Xin lại token im lặng thành công!',
+            rawDetail: JSON.stringify(
+              {
+                mode: 'Silent Refresh (prompt="")',
+                expiresAt: new Date(session.expiresAt).toLocaleString('vi-VN'),
+              },
+              null,
+              2
+            ),
+          });
+        } else {
+          setGoogleTestOutput({
+            ok: false,
+            summary: 'Không xin được token im lặng (cần bấm Đăng nhập lại bằng tay).',
+            rawDetail: 'silent_refresh_returned_null (Chrome/Google yêu cầu thao tác người dùng)',
+          });
+        }
+      } else {
+        const session = loadStoredGoogleSession();
+        if (!session || !hasValidAccessToken(session)) {
+          setGoogleTestOutput({
+            ok: false,
+            summary: 'Chưa có token hợp lệ — hãy bấm "1. Thử Popup GIS" trước.',
+            rawDetail: 'no_valid_access_token_in_localStorage',
+          });
+        } else {
+          const [user, files] = await Promise.all([
+            fetchDriveUserInfo(session.accessToken),
+            listAppDataFiles(session.accessToken),
+          ]);
+          setGoogleTestOutput({
+            ok: true,
+            summary: `Drive API OK! Email: ${user.emailAddress || '—'} • Có ${files.length} file trong appDataFolder.`,
+            rawDetail: JSON.stringify(
+              {
+                email: user.emailAddress,
+                filesCount: files.length,
+                files: files.map((f) => ({
+                  name: f.name,
+                  size: f.size,
+                  modifiedTime: f.modifiedTime,
+                })),
+              },
+              null,
+              2
+            ),
+          });
+        }
+      }
+    } catch (err) {
+      const info =
+        err && typeof err === 'object' && 'rawMessage' in err
+          ? (err as ReturnType<typeof formatGoogleAuthErrorVN>)
+          : formatGoogleAuthErrorVN('test_error', err instanceof Error ? err.message : String(err));
+      setGoogleTestOutput({
+        ok: false,
+        summary: `${info.friendlyMessage} — ${info.fixHint}`,
+        rawDetail: JSON.stringify(
+          {
+            code: info.code,
+            rawMessage: info.rawMessage,
+            origin: window.location.origin,
+            redirectUri: getCurrentRedirectUri(),
+            standalone: isStandalonePwaMode(),
+            clientId,
+          },
+          null,
+          2
+        ),
+      });
+    } finally {
+      setGoogleTestBusy(false);
     }
   }
 
@@ -405,6 +568,12 @@ export function SettingsView({
           </button>
         )}
       </div>
+
+      {/* Đồng bộ 2 máy qua Google Drive */}
+      <GoogleSyncSection
+        googleClientId={settings.googleClientId}
+        onNotify={onNotify}
+      />
 
       {/* Thẻ Bảo vệ dữ liệu & Sao lưu */}
       <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs">
@@ -1132,7 +1301,7 @@ export function SettingsView({
             <div>
               <div className="font-bold text-slate-900">Nâng cao</div>
               <div className="text-xs text-slate-500">
-                Thử mở Zalo (A–F) • Thử thêm vào lịch (K1–K3)
+                Thử mở Zalo (A–F) • Thử thêm vào lịch (K1–K3) • Thử đăng nhập Google
               </div>
             </div>
           </div>
@@ -1325,6 +1494,113 @@ export function SettingsView({
                     Google Calendar Android không mở trực tiếp file .ics tải về.
                   </div>
                 </button>
+              </div>
+            )}
+
+            {/* TRANG THỬ ĐĂNG NHẬP GOOGLE (Chẩn đoán lỗi gốc trên Android / PWA standalone) */}
+            <button
+              type="button"
+              onClick={() => setShowGoogleTester((v) => !v)}
+              className="flex w-full items-center justify-between rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-left text-sm font-bold text-slate-800"
+            >
+              <span>Thử đăng nhập Google (Chẩn đoán)</span>
+              <ChevronDown
+                className={`h-4 w-4 text-slate-500 transition-transform ${showGoogleTester ? 'rotate-180' : ''}`}
+              />
+            </button>
+
+            {showGoogleTester && (
+              <div className="space-y-2.5 pt-1 text-xs">
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3 space-y-1 font-mono text-[10px] text-slate-700 break-all">
+                  <div>
+                    <strong>Origin:</strong> {typeof window !== 'undefined' ? window.location.origin : ''}
+                  </div>
+                  <div>
+                    <strong>Redirect URI:</strong> {getCurrentRedirectUri()}
+                  </div>
+                  <div>
+                    <strong>PWA Standalone:</strong> {isStandalonePwaMode() ? 'Có (Màn hình chính)' : 'Không (Tab trình duyệt)'}
+                  </div>
+                  <div>
+                    <strong>Token hiện tại:</strong> {hasValidAccessToken() ? 'Còn hạn ✓' : 'Chưa có / Hết hạn'}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2">
+                  <button
+                    type="button"
+                    disabled={googleTestBusy}
+                    onClick={() => void handleRunGoogleTest('popup')}
+                    className="w-full rounded-2xl border border-sky-200 bg-sky-50 p-3 text-left active:bg-sky-100 disabled:opacity-60"
+                  >
+                    <div className="text-sm font-extrabold text-sky-900">
+                      1. Thử Popup GIS (Token Client — mặc định)
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-sky-800">
+                      Mở cửa sổ chọn tài khoản Google với scope drive.appdata
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={googleTestBusy}
+                    onClick={() => void handleRunGoogleTest('redirect')}
+                    className="w-full rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left active:bg-slate-100 disabled:opacity-60"
+                  >
+                    <div className="text-sm font-extrabold text-slate-900">
+                      2. Thử Redirect dự phòng (chuyển trang OAuth2)
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-slate-600">
+                      Dùng nếu PWA màn hình chính chặn popup (quay lại đúng URL hiện tại)
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={googleTestBusy}
+                    onClick={() => void handleRunGoogleTest('silent')}
+                    className="w-full rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left active:bg-slate-100 disabled:opacity-60"
+                  >
+                    <div className="text-sm font-extrabold text-slate-900">
+                      3. Thử xin lại token im lặng (prompt=&quot;&quot;)
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-slate-600">
+                      Kiểm tra trình duyệt có tự gia hạn token mà không hiện popup không
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={googleTestBusy}
+                    onClick={() => void handleRunGoogleTest('drive_ping')}
+                    className="w-full rounded-2xl border border-emerald-200 bg-emerald-50 p-3 text-left active:bg-emerald-100 disabled:opacity-60"
+                  >
+                    <div className="text-sm font-extrabold text-emerald-900">
+                      4. Thử gọi Google Drive API (about + appDataFolder)
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-emerald-800">
+                      Liệt kê các file device-*.json / photo-*.jpg hiện có trên Drive
+                    </div>
+                  </button>
+                </div>
+
+                {googleTestOutput && (
+                  <div
+                    className={`rounded-2xl border p-3 space-y-2 ${
+                      googleTestOutput.ok
+                        ? 'border-emerald-300 bg-emerald-50 text-emerald-950'
+                        : 'border-rose-300 bg-rose-50 text-rose-950'
+                    }`}
+                  >
+                    <div className="font-extrabold">
+                      {googleTestOutput.ok ? '✓ Kết quả thành công' : '✗ Có lỗi — gửi ảnh/mã bên dưới'}
+                    </div>
+                    <div className="text-xs leading-relaxed">{googleTestOutput.summary}</div>
+                    <pre className="max-h-48 overflow-auto rounded-xl bg-white/90 p-2.5 font-mono text-[10px] text-slate-800 whitespace-pre-wrap break-all border border-slate-200">
+                      {googleTestOutput.rawDetail}
+                    </pre>
+                  </div>
+                )}
               </div>
             )}
           </div>

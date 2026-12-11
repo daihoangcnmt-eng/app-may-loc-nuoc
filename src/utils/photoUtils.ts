@@ -105,9 +105,10 @@ export async function sharePhotosWithCustomer(
   photos: JobPhoto[],
   caption?: string
 ): Promise<{ shared: boolean; fallbackDownloaded: boolean }> {
-  if (photos.length === 0) return { shared: false, fallbackDownloaded: false };
+  const readyPhotos = photos.filter((p): p is JobPhoto & { blob: Blob } => Boolean(p.blob));
+  if (readyPhotos.length === 0) return { shared: false, fallbackDownloaded: false };
 
-  const files = photos.map((p, idx) => {
+  const files = readyPhotos.map((p, idx) => {
     const catSlug = p.category.replace(/_/g, '-');
     const dateSlug = (p.takenAt || '').slice(0, 10) || 'anh';
     return new File([p.blob], `${catSlug}_${dateSlug}_${idx + 1}.jpg`, {
