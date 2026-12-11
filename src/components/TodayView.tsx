@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { db } from '../db/database';
 import { DEFAULT_SETTINGS } from '../data/defaultCatalog';
-import type { Contact, Job } from '../types/models';
+import type { Apartment, Contact, Job } from '../types/models';
 import {
   computeTodayDashboard,
   formatOverdueLabel,
@@ -105,6 +105,7 @@ export function TodayView({ onOpenQuickJob, onOpenExcelImport, onNotify }: Today
   const [messageTarget, setMessageTarget] = useState<{
     dueItem?: EnrichedDueItem;
     contact?: Contact;
+    apartment?: Apartment;
     subtitle?: string;
     initialMessage?: string;
   } | null>(null);
@@ -427,6 +428,7 @@ export function TodayView({ onOpenQuickJob, onOpenExcelImport, onNotify }: Today
             onClick={() =>
               setMessageTarget({
                 contact,
+                apartment: apt,
                 subtitle: `${aptLabel} • ${STATUS_LABELS[job.status]}`,
                 initialMessage: `Chào anh/chị ${contact?.name || ''}, em bên dịch vụ máy lọc nước nhắn xác nhận lịch làm căn ${aptLabel} ạ.`,
               })
@@ -831,6 +833,7 @@ export function TodayView({ onOpenQuickJob, onOpenExcelImport, onNotify }: Today
         <MessageSheet
           dueItem={messageTarget.dueItem}
           contact={messageTarget.contact}
+          apartment={messageTarget.apartment}
           titleSubtitle={messageTarget.subtitle}
           initialMessage={messageTarget.initialMessage}
           templates={templates}

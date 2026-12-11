@@ -1,26 +1,37 @@
 import { useEffect, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
 import {
   CheckCircle2,
   ChevronRight,
   Copy,
   MessageCircle,
   Phone,
+  PhoneCall,
   Share2,
   SkipForward,
   X,
 } from 'lucide-react';
+import { db } from '../db/database';
+import { DEFAULT_SETTINGS } from '../data/defaultCatalog';
 import type { Material, MessageTemplate, ServicePackage } from '../types/models';
 import type { EnrichedDueItem } from '../utils/dueEngine';
 import { formatOverdueLabel } from '../utils/dueEngine';
 import { CORE_GROUP_LABELS, ROLE_LABELS } from '../utils/format';
 import {
   canNativeShare,
+  cleanMessageText,
   composeMessageForDueItem,
+  copyKeywordAndOpenZalo,
   copyToClipboard,
-  openZaloTwoTap,
+  openZaloChatWithPhone,
   shareMessageNative,
 } from '../utils/messaging';
 import { markReminderSent } from '../utils/reminderActions';
+import {
+  isAndroidDevice,
+  normalizePhoneVN,
+  resolveZaloSearchKeyword,
+} from '../utils/zalo';
 
 interface BatchReminderModalProps {
   queue: EnrichedDueItem[];
@@ -39,6 +50,8 @@ export function BatchReminderModal({
   onClose,
   onNotify,
 }: BatchReminderModalProps) {
+  const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
+
   // Cố định danh sách ngay khi mở để không bị nhảy vị trí khi ghi Dexie
   const [snapshot] = useState<EnrichedDueItem[]>(() => [...queue]);
   const [index, setIndex] = useState(0);
@@ -46,10 +59,18 @@ export function BatchReminderModal({
   const [skippedCount, setSkippedCount] = useState(0);
   const [message, setMessage] = useState('');
   const [step2Hint, setStep2Hint] = useState(false);
+  const [addingPhone, setAddingPhone] = useState(false);
+  const [phoneInput, setPhoneInput] = useState('');
   const [busy, setBusy] = useState(false);
 
   const current = snapshot[index];
   const isFinished = index >= snapshot.length;
+
+  const liveContact = useLiveQuery(
+    () => (current?.contact?.id ? db.contacts.get(current.contact.id) : undefined),
+    [current?.contact?.id]
+  );
+  const activeContact = liveContact ?? current?.contact;
 
   useEffect(() => {
     if (!current) return;
@@ -61,26 +82,68 @@ export function BatchReminderModal({
     });
     setMessage(composed.message);
     setStep2Hint(false);
+    setAddingPhone(false);
+    setPhoneInput('');
   }, [index, current, templates, packages, materials]);
 
-  async function handleOpenZalo() {
-    if (!current) return;
-    const { hadPhone } = await openZaloTwoTap({
-      contact: current.contact,
+  const normalizedPhone = normalizePhoneVN(activeContact?.phone);
+  const hasPhone = normalizedPhone.length >= 9;
+  const { keyword: searchKeyword } = resolveZaloSearchKeyword({
+    contact: activeContact,
+    apartment: current?.apartment,
+    settings,
+  });
+  const showAndroidSharePrimary = !hasPhone && (isAndroidDevice() || canNativeShare());
+
+  async function handleOpenChatWithPhone() {
+    await openZaloChatWithPhone({
+      phone: normalizedPhone,
       message,
+      settings,
       onNotify,
     });
-    if (!hadPhone) setStep2Hint(true);
+  }
+
+  async function handleCopyKeywordAndOpenZalo() {
+    if (!current) return;
+    await copyKeywordAndOpenZalo({
+      contact: activeContact,
+      apartment: current.apartment,
+      settings,
+      onNotify,
+    });
+    setStep2Hint(true);
   }
 
   async function handleCopy() {
-    const ok = await copyToClipboard(message);
+    const ok = await copyToClipboard(cleanMessageText(message));
     onNotify(ok ? 'Đã chép tin nhắn!' : 'Không thể chép tin nhắn.');
   }
 
   async function handleShare() {
-    const ok = await shareMessageNative(message);
-    if (!ok) await handleCopy();
+    const cleaned = cleanMessageText(message);
+    const ok = await shareMessageNative(cleaned);
+    if (!ok) {
+      await copyToClipboard(cleaned);
+      onNotify('Trình duyệt không hỗ trợ Chia sẻ trực tiếp — đã chép sẵn tin nhắn.');
+    }
+  }
+
+  async function handleSaveQuickPhone() {
+    if (!activeContact) return;
+    const cleaned = normalizePhoneVN(phoneInput);
+    if (cleaned.length < 9) {
+      onNotify('SĐT chưa hợp lệ (cần 9–11 chữ số).');
+      return;
+    }
+    await db.contacts.update(activeContact.id, {
+      phone: cleaned,
+      updatedAt: new Date().toISOString(),
+    });
+    setAddingPhone(false);
+    setPhoneInput('');
+    setStep2Hint(false);
+    onNotify(`Đã lưu SĐT ${cleaned} — chuyển sang mở chat Zalo!`);
   }
 
   async function handleMarkAndNext() {
@@ -100,7 +163,8 @@ export function BatchReminderModal({
     setIndex((i) => i + 1);
   }
 
-  const progressPct = snapshot.length > 0 ? Math.min(100, Math.round((index / snapshot.length) * 100)) : 100;
+  const progressPct =
+    snapshot.length > 0 ? Math.min(100, Math.round((index / snapshot.length) * 100)) : 100;
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-slate-50">
@@ -196,12 +260,12 @@ export function BatchReminderModal({
               </div>
 
               <div className="mt-2 text-lg font-extrabold text-slate-900">
-                {current.contact?.name || 'Khách chưa rõ tên'}
+                {activeContact?.name || 'Khách chưa rõ tên'}
               </div>
               <div className="mt-0.5 text-xs text-slate-600">
-                {current.contact?.phone
-                  ? `SĐT: ${current.contact.phone}`
-                  : `Tên Zalo: ${current.contact?.zaloName || current.contact?.name || '—'} (chưa có SĐT)`}
+                {hasPhone
+                  ? `SĐT: ${normalizedPhone}`
+                  : `Tìm Zalo: ${searchKeyword || '—'} (chưa có SĐT)`}
               </div>
 
               <div className="mt-2.5 flex flex-wrap items-center gap-2 rounded-xl bg-rose-50 px-3 py-2 text-xs font-bold text-rose-800">
@@ -216,7 +280,7 @@ export function BatchReminderModal({
               </div>
             </div>
 
-            {/* Tin nhắn soạn sẵn */}
+            {/* Tin nhắn soạn sẵn & Nhắn 2 chạm */}
             <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-2.5">
               <div className="text-xs font-bold text-slate-500">
                 Tin nhắn soạn sẵn (chạm để sửa nếu cần)
@@ -228,56 +292,132 @@ export function BatchReminderModal({
                 className="w-full rounded-2xl border border-slate-200 bg-slate-50 p-3 text-sm leading-relaxed text-slate-900 focus:border-sky-500 focus:bg-white focus:outline-none"
               />
 
-              {step2Hint && (
-                <div className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 border border-amber-200">
-                  Sau khi tìm khách trên Zalo, bấm <strong>"Chép tin nhắn"</strong> bên dưới rồi dán gửi, xong bấm <strong>"Đã nhắc ✓ → Khách tiếp theo"</strong>.
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={handleOpenZalo}
-                  className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-sky-600 text-sm font-extrabold text-white shadow-xs active:bg-sky-700"
-                >
-                  <MessageCircle className="h-5 w-5" />
-                  Nhắn Zalo
-                </button>
-                <button
-                  type="button"
-                  onClick={handleCopy}
-                  className={`flex h-12 items-center justify-center gap-2 rounded-2xl text-sm font-extrabold ${
-                    step2Hint
-                      ? 'bg-amber-500 text-white'
-                      : 'border border-sky-200 bg-sky-50 text-sky-800'
-                  }`}
-                >
-                  <Copy className="h-5 w-5" />
-                  Chép tin nhắn
-                </button>
-              </div>
-
-              <div className="flex gap-2">
-                {canNativeShare() && (
+              {hasPhone ? (
+                <div className="space-y-2">
                   <button
                     type="button"
-                    onClick={handleShare}
-                    className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700"
+                    onClick={handleOpenChatWithPhone}
+                    className="flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-sky-600 text-base font-extrabold text-white shadow-sm active:bg-sky-700"
                   >
-                    <Share2 className="h-4 w-4" />
-                    Chia sẻ
+                    <MessageCircle className="h-5 w-5" />
+                    Mở chat Zalo
                   </button>
-                )}
-                {current.contact?.phone && (
-                  <a
-                    href={`tel:${current.contact.phone}`}
-                    className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-bold text-emerald-800"
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={handleCopy}
+                      className="flex h-10 items-center justify-center gap-1 rounded-xl border border-sky-200 bg-sky-50 text-xs font-bold text-sky-800"
+                    >
+                      <Copy className="h-4 w-4" />
+                      Chép tin
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleShare}
+                      className="flex h-10 items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700"
+                    >
+                      <Share2 className="h-4 w-4" />
+                      Chia sẻ
+                    </button>
+                    <a
+                      href={`tel:${normalizedPhone}`}
+                      className="flex h-10 items-center justify-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-bold text-emerald-800"
+                    >
+                      <Phone className="h-4 w-4" />
+                      Gọi
+                    </a>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {showAndroidSharePrimary ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleShare}
+                        className="flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-sky-600 text-base font-extrabold text-white shadow-sm active:bg-sky-700"
+                      >
+                        <Share2 className="h-5 w-5" />
+                        Chia sẻ qua Zalo
+                      </button>
+                      <p className="text-center text-xs text-slate-500">
+                        Chọn khách trong danh sách gần đây hoặc dán tên để tìm.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleCopyKeywordAndOpenZalo}
+                        className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-sky-300 bg-sky-50 px-3 text-xs font-extrabold text-sky-900 active:bg-sky-100"
+                      >
+                        <MessageCircle className="h-4 w-4 shrink-0" />
+                        <span className="truncate">
+                          Chép "{searchKeyword || 'tên khách'}" & mở Zalo
+                        </span>
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleCopyKeywordAndOpenZalo}
+                      className="flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-sky-600 px-3 text-sm font-extrabold text-white shadow-sm active:bg-sky-700"
+                    >
+                      <MessageCircle className="h-5 w-5 shrink-0" />
+                      <span className="truncate">
+                        Chép "{searchKeyword || 'tên khách'}" & mở Zalo
+                      </span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={handleCopy}
+                    className={`flex h-11 w-full items-center justify-center gap-2 rounded-xl text-xs font-bold ${
+                      step2Hint
+                        ? 'bg-amber-500 text-white ring-2 ring-amber-200'
+                        : 'border border-slate-200 bg-white text-slate-700'
+                    }`}
                   >
-                    <Phone className="h-4 w-4" />
-                    Gọi điện
-                  </a>
-                )}
-              </div>
+                    <Copy className="h-4 w-4" />
+                    Chép tin nhắn
+                  </button>
+
+                  {activeContact && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-2.5 text-xs text-amber-950 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span>Xem SĐT trong Zalo rồi lưu để mở chat nhanh:</span>
+                        {!addingPhone && (
+                          <button
+                            type="button"
+                            onClick={() => setAddingPhone(true)}
+                            className="flex shrink-0 items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1.5 text-[11px] font-extrabold text-white"
+                          >
+                            <PhoneCall className="h-3 w-3" />
+                            Nhập SĐT ngay
+                          </button>
+                        )}
+                      </div>
+                      {addingPhone && (
+                        <div className="flex gap-2">
+                          <input
+                            type="tel"
+                            inputMode="tel"
+                            value={phoneInput}
+                            onChange={(e) => setPhoneInput(e.target.value)}
+                            placeholder="Nhập SĐT..."
+                            className="h-9 flex-1 rounded-lg border border-amber-300 bg-white px-2.5 text-sm font-bold"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleSaveQuickPhone}
+                            className="h-9 rounded-lg bg-emerald-600 px-3 text-xs font-extrabold text-white"
+                          >
+                            Lưu
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         )}

@@ -278,6 +278,10 @@ export interface MergeCandidate {
   resolved: boolean;
 }
 
+export type ZaloUnitFormat = 'normalized' | 'raw';
+export type ZaloOpenMethodWithPhone = 'C' | 'D' | 'E';
+export type ZaloOpenMethodNoPhone = 'A' | 'B' | 'E' | 'D';
+
 export interface AppSettings {
   id: 'main';
   coreMonths: Record<CoreGroup, number>;
@@ -290,4 +294,12 @@ export interface AppSettings {
   lastBackupAt?: string;
   lastImportAt?: string;
   apiKey?: string;
+  /** Mẫu từ khóa tìm kiếm Zalo khi chưa có SĐT, mặc định "{ten} {ma_can}" */
+  zaloSearchTemplate?: string;
+  /** Cách hiển thị mã căn trong từ khóa Zalo: chuẩn hóa A2.23.08 hoặc giữ nguyên */
+  zaloUnitFormat?: ZaloUnitFormat;
+  /** Cách mở Zalo khi có SĐT (C: Android intent, D: https://zalo.me, E: zalo://) */
+  zaloOpenMethodWithPhone?: ZaloOpenMethodWithPhone;
+  /** Cách mở app Zalo khi chưa có SĐT (A: MAIN/LAUNCHER intent, B: intent://, E: zalo://, D: web) */
+  zaloOpenMethodNoPhone?: ZaloOpenMethodNoPhone;
 }

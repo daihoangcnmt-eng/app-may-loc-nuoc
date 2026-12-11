@@ -41,8 +41,13 @@
 - Danh bạ người giới thiệu (tên, SĐT/Zalo, hoa hồng riêng hoặc mặc định 45.000đ / 15% giá thu). Trạng thái "Chưa trả"/"Đã trả" + ngày trả; tổng khách, doanh thu mang lại, tổng hoa hồng, còn nợ.
 - Lưu người giới thiệu vĩnh viễn trên hồ sơ; khách quay lại thì HỎI lại có tính hoa hồng không (không tự tính).
 ### 3.4 Zalo, SĐT & Nguồn khách
-- Ô riêng "Tên Zalo". Nút Mở Zalo: có SĐT → zalo.me/<SĐT>; chưa có → chép Tên Zalo, báo "Đã chép tên Zalo — dán vào ô tìm kiếm", mở app Zalo. Cạnh đó luôn có nút "Chép tin nhắn".
-- KHÔNG dùng công cụ auto Zalo cá nhân. Làm "Nhắn 2 chạm" (soạn tin cá nhân hóa + chép + mở chat) và "Nhắc hàng loạt" (lần lượt từng khách, nút "Đã nhắc ✓ → Khách tiếp theo", tự đánh dấu lần nhắc). Android thêm nút Chia sẻ (Web Share API). Zalo OA/ZNS để sau.
+- Logic mở Zalo tách riêng tại `src/utils/zalo.ts`, cách mở lưu trong Cài đặt (mặc định Android: cách C `intent://zalo.me/<SĐT>` khi có SĐT, cách A `MAIN/LAUNCHER` intent khi chưa có SĐT; iPhone: cách D `https://zalo.me/<SĐT>`). SĐT chuẩn hóa: bỏ khoảng trắng/dấu chấm/gạch, đổi `+84` thành `0`.
+- Ô riêng "Tên Zalo" (ghi chú "nên giống tên gợi nhớ trong Zalo", có nút "Dùng mẫu tự động"). Cài đặt có mục "Mẫu tên gợi nhớ Zalo" (mặc định `{ten} {ma_can}`, chọn nhanh `{ten} {ma_can}` / `{ma_can} {ten}` / `{ma_can}`, chọn chuẩn hóa `A2.23.08` hay giữ nguyên dữ liệu, có xem trước với 1 khách thật). Khi khách chưa có SĐT: nếu ô Tên Zalo trống tự dùng từ khóa theo mẫu, thông báo `"Đã chép '...' — dán vào ô tìm kiếm Zalo"`.
+- Trang "Thử mở Zalo" ở cuối Cài đặt cho thử trực tiếp 6 cách A–F (Intent A/B/C, web D, scheme `zalo://` E, Web Share API F) bằng `window.location.href` / `navigator.share`.
+- KHÔNG dùng công cụ auto Zalo cá nhân. Khung "Nhắn 2 chạm" & chế độ "Nhắc hàng loạt":
+  + Khách CÓ SĐT: nút to nhất **[Mở chat Zalo]** (tự chép tin trước), dưới là **[Chép tin]**, **[Chia sẻ]**, **[Gọi]**.
+  + Khách CHƯA có SĐT (Android): nút to nhất **[Chia sẻ qua Zalo]** (Web Share API) kèm gợi ý *"Chọn khách trong danh sách gần đây hoặc dán tên để tìm"*, dưới là **[Chép "tên + mã căn" & mở Zalo]** và **[Chép tin nhắn]**, kèm mẹo & nút **"Nhập SĐT ngay"** (lưu xong tự chuyển sang chế độ mở chat theo SĐT).
+- Làm sạch nội dung tin nhắn tự động: bỏ khoảng trắng thừa trước dấu phẩy/chấm (`"định hòa , TDM"` → `"Định Hòa, TDM"`), gộp khoảng trắng đôi, viết hoa chữ cái đầu địa danh viết thường.
 - Việc chuyển "Đã xong" mà khách chưa có SĐT → ô nhắc nhập SĐT (bỏ qua được).
 - Nguồn khách: Quảng cáo Zalo, Quảng cáo Facebook, Zalo tự nhắn, Facebook tự nhắn, Người giới thiệu, Zalo (chưa rõ quảng cáo), Facebook (chưa rõ quảng cáo), Khác.
 ### 3.5 Thống kê tháng

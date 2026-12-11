@@ -1,32 +1,49 @@
 import { useEffect, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Check,
   Copy,
   MessageCircle,
   Pencil,
   Phone,
+  PhoneCall,
   Share2,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { db } from '../db/database';
-import type { Contact, Material, MessageTemplate, ServicePackage } from '../types/models';
+import { DEFAULT_SETTINGS } from '../data/defaultCatalog';
+import type {
+  Apartment,
+  Contact,
+  Material,
+  MessageTemplate,
+  ServicePackage,
+} from '../types/models';
 import type { EnrichedDueItem } from '../utils/dueEngine';
 import { formatOverdueLabel } from '../utils/dueEngine';
 import { CORE_GROUP_LABELS, ROLE_LABELS } from '../utils/format';
 import {
   canNativeShare,
+  cleanMessageText,
   composeMessageForDueItem,
+  copyKeywordAndOpenZalo,
   copyToClipboard,
-  openZaloTwoTap,
+  openZaloChatWithPhone,
   pickDefaultTemplateKey,
   shareMessageNative,
 } from '../utils/messaging';
+import {
+  buildZaloAutoKeyword,
+  isAndroidDevice,
+  normalizePhoneVN,
+  resolveZaloSearchKeyword,
+} from '../utils/zalo';
 
 interface MessageSheetProps {
-  /** Dùng cho thẻ nhắc thay lõi */
   dueItem?: EnrichedDueItem;
-  /** Hoặc dùng cho nhắn nhanh 1 khách bất kỳ (ví dụ từ Đợi phản hồi / Lịch hẹn) */
   contact?: Contact;
+  apartment?: Apartment;
   titleSubtitle?: string;
   initialMessage?: string;
   templates: MessageTemplate[];
@@ -40,6 +57,7 @@ interface MessageSheetProps {
 export function MessageSheet({
   dueItem,
   contact: directContact,
+  apartment: directApartment,
   titleSubtitle,
   initialMessage,
   templates,
@@ -49,12 +67,21 @@ export function MessageSheet({
   onMarkedReminded,
   onNotify,
 }: MessageSheetProps) {
-  const activeContact = dueItem?.contact ?? directContact;
+  const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
+
+  const baseContact = dueItem?.contact ?? directContact;
+  const liveContact = useLiveQuery(
+    () => (baseContact?.id ? db.contacts.get(baseContact.id) : undefined),
+    [baseContact?.id]
+  );
+  const activeContact = liveContact ?? baseContact;
+  const activeApartment = dueItem?.apartment ?? directApartment;
+
   const defaultKey = dueItem ? pickDefaultTemplateKey(dueItem) : 'nhac_khach_thue';
 
   const [tplKey, setTplKey] = useState<MessageTemplate['key']>(defaultKey);
   const [message, setMessage] = useState<string>(() => {
-    if (initialMessage) return initialMessage;
+    if (initialMessage) return cleanMessageText(initialMessage);
     if (dueItem) {
       return composeMessageForDueItem({
         item: dueItem,
@@ -64,19 +91,34 @@ export function MessageSheet({
         templateKey: defaultKey,
       }).message;
     }
-    return `Chào anh/chị ${activeContact?.name || ''}, em bên dịch vụ máy lọc nước nhắn hỏi thăm mình ạ.`;
+    return cleanMessageText(
+      `Chào anh/chị ${activeContact?.name || ''}, em bên dịch vụ máy lọc nước nhắn hỏi thăm mình ạ.`
+    );
   });
 
   const [editingZalo, setEditingZalo] = useState(false);
-  const [zaloNameInput, setZaloNameInput] = useState(
-    activeContact?.zaloName || activeContact?.name || ''
-  );
+  const [zaloNameInput, setZaloNameInput] = useState(activeContact?.zaloName || '');
+
+  const [addingPhone, setAddingPhone] = useState(false);
+  const [phoneInput, setPhoneInput] = useState('');
+
   const [step2Hint, setStep2Hint] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    setZaloNameInput(activeContact?.zaloName || activeContact?.name || '');
-  }, [activeContact?.id, activeContact?.zaloName, activeContact?.name]);
+    setZaloNameInput(activeContact?.zaloName || '');
+  }, [activeContact?.id, activeContact?.zaloName]);
+
+  const normalizedPhone = normalizePhoneVN(activeContact?.phone);
+  const hasPhone = normalizedPhone.length >= 9;
+
+  const { keyword: searchKeyword, fromZaloName } = resolveZaloSearchKeyword({
+    contact: activeContact,
+    apartment: activeApartment,
+    settings,
+  });
+
+  const showAndroidSharePrimary = !hasPhone && (isAndroidDevice() || canNativeShare());
 
   function switchTemplate(nextKey: MessageTemplate['key']) {
     setTplKey(nextKey);
@@ -92,6 +134,16 @@ export function MessageSheet({
     }
   }
 
+  function applyAutoZaloTemplate() {
+    const auto = buildZaloAutoKeyword({
+      name: activeContact?.name,
+      apartment: activeApartment,
+      template: settings.zaloSearchTemplate,
+      unitFormat: settings.zaloUnitFormat,
+    });
+    setZaloNameInput(auto);
+  }
+
   async function saveZaloName() {
     if (!activeContact) return;
     const trimmed = zaloNameInput.trim();
@@ -100,32 +152,56 @@ export function MessageSheet({
       updatedAt: new Date().toISOString(),
     });
     setEditingZalo(false);
-    onNotify('Đã cập nhật Tên Zalo.');
+    onNotify('Đã lưu Tên Zalo.');
   }
 
-  async function handleOpenZalo() {
-    const contactToUse = activeContact
-      ? { ...activeContact, zaloName: zaloNameInput.trim() || activeContact.zaloName }
-      : undefined;
-    const { hadPhone } = await openZaloTwoTap({
-      contact: contactToUse,
+  async function handleSaveQuickPhone() {
+    if (!activeContact) return;
+    const cleaned = normalizePhoneVN(phoneInput);
+    if (cleaned.length < 9) {
+      onNotify('SĐT chưa hợp lệ (cần 9–11 chữ số).');
+      return;
+    }
+    await db.contacts.update(activeContact.id, {
+      phone: cleaned,
+      updatedAt: new Date().toISOString(),
+    });
+    setAddingPhone(false);
+    setPhoneInput('');
+    setStep2Hint(false);
+    onNotify(`Đã lưu SĐT ${cleaned} — chuyển sang mở thẳng chat Zalo!`);
+  }
+
+  async function handleOpenChatWithPhone() {
+    await openZaloChatWithPhone({
+      phone: normalizedPhone,
       message,
+      settings,
       onNotify,
     });
-    if (!hadPhone) {
-      setStep2Hint(true);
-    }
+  }
+
+  async function handleCopyKeywordAndOpenZalo() {
+    await copyKeywordAndOpenZalo({
+      contact: activeContact,
+      apartment: activeApartment,
+      settings,
+      onNotify,
+    });
+    setStep2Hint(true);
   }
 
   async function handleCopyMessage() {
-    const ok = await copyToClipboard(message);
+    const ok = await copyToClipboard(cleanMessageText(message));
     onNotify(ok ? 'Đã chép tin nhắn — dán vào Zalo gửi khách!' : 'Không thể sao chép tin nhắn.');
   }
 
   async function handleShare() {
-    const ok = await shareMessageNative(message);
+    const cleaned = cleanMessageText(message);
+    const ok = await shareMessageNative(cleaned);
     if (!ok) {
-      await handleCopyMessage();
+      await copyToClipboard(cleaned);
+      onNotify('Trình duyệt không hỗ trợ Chia sẻ trực tiếp — đã chép sẵn tin nhắn.');
     }
   }
 
@@ -172,20 +248,22 @@ export function MessageSheet({
         </div>
 
         {/* Thông tin Zalo / SĐT */}
-        <div className="mt-3 rounded-2xl bg-slate-50 p-3 text-sm">
+        <div className="mt-3 rounded-2xl bg-slate-50 p-3 text-sm space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="text-xs text-slate-500">
-                {activeContact?.phone ? (
-                  <span>
-                    SĐT: <strong className="text-slate-900">{activeContact.phone}</strong> (mở thẳng khung chat)
+            <div className="min-w-0 text-xs text-slate-600">
+              {hasPhone ? (
+                <span>
+                  SĐT: <strong className="text-emerald-700">{normalizedPhone}</strong> (mở thẳng khung chat)
+                </span>
+              ) : (
+                <span>
+                  Từ khóa tìm Zalo:{' '}
+                  <strong className="text-sky-700">{searchKeyword || 'Chưa có'}</strong>{' '}
+                  <span className="text-[11px] text-slate-400">
+                    ({fromZaloName ? 'Tên Zalo' : 'mẫu tự động'})
                   </span>
-                ) : (
-                  <span>
-                    Tên Zalo: <strong className="text-sky-700">{zaloNameInput || 'Chưa có'}</strong> (chưa có SĐT)
-                  </span>
-                )}
-              </div>
+                </span>
+              )}
             </div>
             {activeContact && (
               <button
@@ -194,27 +272,40 @@ export function MessageSheet({
                 className="flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700"
               >
                 <Pencil className="h-3 w-3" />
-                Sửa Zalo
+                Tên Zalo
               </button>
             )}
           </div>
 
           {editingZalo && (
-            <div className="mt-2 flex gap-2">
-              <input
-                type="text"
-                value={zaloNameInput}
-                onChange={(e) => setZaloNameInput(e.target.value)}
-                placeholder="Nhập đúng tên hiển thị trên Zalo..."
-                className="h-10 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-sm"
-              />
-              <button
-                type="button"
-                onClick={saveZaloName}
-                className="h-10 rounded-xl bg-sky-600 px-3.5 text-xs font-bold text-white"
-              >
-                Lưu
-              </button>
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-500">Nên giống tên gợi nhớ trong Zalo</span>
+                <button
+                  type="button"
+                  onClick={applyAutoZaloTemplate}
+                  className="inline-flex items-center gap-1 rounded-lg bg-sky-50 px-2 py-1 text-[11px] font-bold text-sky-700"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  Dùng mẫu tự động
+                </button>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={zaloNameInput}
+                  onChange={(e) => setZaloNameInput(e.target.value)}
+                  placeholder="Ví dụ: Trúc A2.23.08"
+                  className="h-10 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={saveZaloName}
+                  className="h-10 rounded-xl bg-sky-600 px-3.5 text-xs font-bold text-white"
+                >
+                  Lưu
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -239,7 +330,7 @@ export function MessageSheet({
           </div>
         )}
 
-        {/* Nội dung tin nhắn (chỉnh tay được trước khi gửi) */}
+        {/* Nội dung tin nhắn */}
         <div className="mt-2.5">
           <label className="mb-1 block text-xs font-semibold text-slate-500">
             Nội dung tin nhắn (có thể sửa nhanh trước khi gửi)
@@ -252,58 +343,139 @@ export function MessageSheet({
           />
         </div>
 
-        {step2Hint && (
-          <div className="mt-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-900">
-            Bước 2: Sau khi tìm được khách trong Zalo, quay lại bấm nút <strong>"Chép tin nhắn"</strong> ngay bên dưới rồi dán gửi nhé!
-          </div>
-        )}
-
-        {/* Nhóm nút 1 chạm: Mở Zalo + Chép tin nhắn + Chia sẻ / Gọi */}
-        <div className="mt-3 grid grid-cols-2 gap-2.5">
-          <button
-            type="button"
-            onClick={handleOpenZalo}
-            className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-sky-600 text-sm font-extrabold text-white shadow-sm active:bg-sky-700"
-          >
-            <MessageCircle className="h-5 w-5" />
-            Mở Zalo
-          </button>
-
-          <button
-            type="button"
-            onClick={handleCopyMessage}
-            className={`flex h-12 items-center justify-center gap-2 rounded-2xl text-sm font-extrabold active:opacity-90 ${
-              step2Hint
-                ? 'bg-amber-500 text-white shadow-sm ring-2 ring-amber-200'
-                : 'border border-sky-200 bg-sky-50 text-sky-800'
-            }`}
-          >
-            <Copy className="h-5 w-5" />
-            Chép tin nhắn
-          </button>
-        </div>
-
-        <div className="mt-2.5 flex gap-2">
-          {canNativeShare() && (
+        {/* NHÓM NÚT HÀNH ĐỘNG THEO TRẠNG THÁI CÓ SĐT / CHƯA SĐT */}
+        {hasPhone ? (
+          <div className="mt-3 space-y-2">
             <button
               type="button"
-              onClick={handleShare}
-              className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 active:bg-slate-50"
+              onClick={handleOpenChatWithPhone}
+              className="flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-sky-600 text-base font-extrabold text-white shadow-sm active:bg-sky-700"
             >
-              <Share2 className="h-4 w-4" />
-              Chia sẻ (Android)
+              <MessageCircle className="h-5 w-5" />
+              Mở chat Zalo
             </button>
-          )}
-          {activeContact?.phone && (
-            <a
-              href={`tel:${activeContact.phone}`}
-              className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-bold text-emerald-800 active:bg-emerald-100"
+
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={handleCopyMessage}
+                className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 text-xs font-bold text-sky-800 active:bg-sky-100"
+              >
+                <Copy className="h-4 w-4" />
+                Chép tin
+              </button>
+              <button
+                type="button"
+                onClick={handleShare}
+                className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 active:bg-slate-50"
+              >
+                <Share2 className="h-4 w-4" />
+                Chia sẻ
+              </button>
+              <a
+                href={`tel:${normalizedPhone}`}
+                className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-bold text-emerald-800 active:bg-emerald-100"
+              >
+                <Phone className="h-4 w-4" />
+                Gọi
+              </a>
+            </div>
+          </div>
+        ) : (
+          <div className="mt-3 space-y-2">
+            {showAndroidSharePrimary ? (
+              <>
+                <button
+                  type="button"
+                  onClick={handleShare}
+                  className="flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-sky-600 text-base font-extrabold text-white shadow-sm active:bg-sky-700"
+                >
+                  <Share2 className="h-5 w-5" />
+                  Chia sẻ qua Zalo
+                </button>
+                <p className="text-center text-xs text-slate-500">
+                  Chọn khách trong danh sách gần đây hoặc dán tên để tìm.
+                </p>
+
+                <button
+                  type="button"
+                  onClick={handleCopyKeywordAndOpenZalo}
+                  className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl border border-sky-300 bg-sky-50 px-3 text-sm font-extrabold text-sky-900 active:bg-sky-100"
+                >
+                  <MessageCircle className="h-4 w-4 shrink-0" />
+                  <span className="truncate">
+                    Chép "{searchKeyword || 'tên khách'}" & mở Zalo
+                  </span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={handleCopyKeywordAndOpenZalo}
+                className="flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-sky-600 px-3 text-base font-extrabold text-white shadow-sm active:bg-sky-700"
+              >
+                <MessageCircle className="h-5 w-5 shrink-0" />
+                <span className="truncate">
+                  Chép "{searchKeyword || 'tên khách'}" & mở Zalo
+                </span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleCopyMessage}
+              className={`flex h-11 w-full items-center justify-center gap-2 rounded-xl text-sm font-bold ${
+                step2Hint
+                  ? 'bg-amber-500 text-white shadow-sm ring-2 ring-amber-200'
+                  : 'border border-slate-200 bg-white text-slate-700 active:bg-slate-50'
+              }`}
             >
-              <Phone className="h-4 w-4" />
-              Gọi {activeContact.phone}
-            </a>
-          )}
-        </div>
+              <Copy className="h-4 w-4" />
+              Chép tin nhắn
+            </button>
+
+            {/* Mẹo lấy SĐT từ hồ sơ Zalo + nút Nhập SĐT ngay */}
+            {activeContact && (
+              <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-950 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="leading-snug">
+                    <strong>Mẹo:</strong> Xem SĐT trong hồ sơ Zalo của khách rồi lưu để lần sau mở thẳng khung chat.
+                  </span>
+                  {!addingPhone && (
+                    <button
+                      type="button"
+                      onClick={() => setAddingPhone(true)}
+                      className="flex shrink-0 items-center gap-1 rounded-xl bg-amber-600 px-3 py-2 text-xs font-extrabold text-white active:bg-amber-700"
+                    >
+                      <PhoneCall className="h-3.5 w-3.5" />
+                      Nhập SĐT ngay
+                    </button>
+                  )}
+                </div>
+
+                {addingPhone && (
+                  <div className="flex gap-2 pt-1">
+                    <input
+                      type="tel"
+                      inputMode="tel"
+                      value={phoneInput}
+                      onChange={(e) => setPhoneInput(e.target.value)}
+                      placeholder="Nhập SĐT (vd: 098...)"
+                      className="h-10 flex-1 rounded-xl border border-amber-300 bg-white px-3 text-sm font-bold text-slate-900"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSaveQuickPhone}
+                      className="h-10 rounded-xl bg-emerald-600 px-3.5 text-xs font-extrabold text-white"
+                    >
+                      Lưu SĐT
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Nút xác nhận đã nhắc */}
         {dueItem && onMarkedReminded && (

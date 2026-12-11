@@ -7,8 +7,11 @@ import {
   ChevronRight,
   Download,
   FileSpreadsheet,
+  FlaskConical,
+  MessageCircle,
   Package,
   RefreshCw,
+  Share2,
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
@@ -17,10 +20,24 @@ import {
 } from 'lucide-react';
 import { db } from '../db/database';
 import { DEFAULT_SETTINGS } from '../data/defaultCatalog';
+import type {
+  ZaloOpenMethodNoPhone,
+  ZaloOpenMethodWithPhone,
+  ZaloUnitFormat,
+} from '../types/models';
 import type { StorageProtectionStatus } from '../utils/storage';
 import { requestPersistentStorage } from '../utils/storage';
 import { downloadFullBackup, restoreFromBackupJSON } from '../utils/backup';
 import { formatDateTimeVN, formatMoney } from '../utils/format';
+import { canNativeShare, shareMessageNative } from '../utils/messaging';
+import {
+  buildZaloAutoKeyword,
+  buildZaloUrl,
+  launchZaloUrl,
+  normalizePhoneVN,
+  ZALO_SEARCH_PRESETS,
+  type ZaloTestMethod,
+} from '../utils/zalo';
 
 interface SettingsViewProps {
   storageStatus: StorageProtectionStatus;
@@ -42,10 +59,83 @@ export function SettingsView({
   const packageCount = useLiveQuery(() => db.packages.count(), []) ?? 0;
   const jobCount = useLiveQuery(() => db.jobs.count(), []) ?? 0;
 
+  // Lấy 1 khách thật có mã căn từ IndexedDB để xem trước Mẫu tên gợi nhớ Zalo
+  const previewSample = useLiveQuery(async () => {
+    const apts = await db.apartments.toArray();
+    const withCode = apts.find((a) => a.unitCode || a.normalizedUnitCode);
+    if (!withCode) return null;
+    const cid =
+      withCode.currentTenantContactId ||
+      withCode.ownerContactId ||
+      withCode.occupancyHistory?.[0]?.contactId;
+    const ct = cid ? await db.contacts.get(cid) : undefined;
+    return {
+      name: ct?.name || 'Trúc',
+      apartment: withCode,
+    };
+  }, []);
+
   const [showSafetyGuide, setShowSafetyGuide] = useState(false);
   const [showRulesEditor, setShowRulesEditor] = useState(false);
+  const [showZaloSettings, setShowZaloSettings] = useState(false);
+  const [showZaloTester, setShowZaloTester] = useState(false);
+  const [testPhone, setTestPhone] = useState('');
   const [busy, setBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const zaloTemplate = settings.zaloSearchTemplate || '{ten} {ma_can}';
+  const zaloUnitFormat: ZaloUnitFormat = settings.zaloUnitFormat || 'normalized';
+  const withPhoneMethod: ZaloOpenMethodWithPhone = settings.zaloOpenMethodWithPhone || 'C';
+  const noPhoneMethod: ZaloOpenMethodNoPhone = settings.zaloOpenMethodNoPhone || 'A';
+
+  async function updateZaloSetting(
+    patch: Partial<{
+      zaloSearchTemplate: string;
+      zaloUnitFormat: ZaloUnitFormat;
+      zaloOpenMethodWithPhone: ZaloOpenMethodWithPhone;
+      zaloOpenMethodNoPhone: ZaloOpenMethodNoPhone;
+    }>
+  ) {
+    await db.settings.put({
+      ...DEFAULT_SETTINGS,
+      ...settings,
+      id: 'main',
+      ...patch,
+    });
+  }
+
+  const previewKeyword = buildZaloAutoKeyword({
+    name: previewSample?.name || 'Trúc',
+    apartment: previewSample?.apartment ?? {
+      unitCode: 'a2 23 08',
+      normalizedUnitCode: 'A2.23.08',
+      detailAddress: 'a2 23 08',
+    },
+    template: zaloTemplate,
+    unitFormat: zaloUnitFormat,
+  });
+
+  const normalizedTestPhone = normalizePhoneVN(testPhone);
+
+  function handleRunZaloTest(method: ZaloTestMethod) {
+    if ((method === 'C' || method === 'D') && !normalizedTestPhone) {
+      onNotify('Hãy nhập SĐT thử trước khi bấm cách này!');
+      return;
+    }
+    const url = launchZaloUrl(method, normalizedTestPhone);
+    onNotify(`Đang thử cách ${method}: ${url.slice(0, 48)}...`);
+  }
+
+  async function handleTestShareAPI() {
+    if (!canNativeShare()) {
+      onNotify('Trình duyệt hiện tại không hỗ trợ Web Share API (navigator.share).');
+      return;
+    }
+    const ok = await shareMessageNative(
+      'Tin nhắn thử từ app Quản Lý Máy Lọc Nước — kiểm tra chia sẻ qua Zalo trên Samsung S20 FE.'
+    );
+    if (ok) onNotify('Đã mở hộp thoại Chia sẻ thành công!');
+  }
 
   // Editable rules state synced when opening editor
   const [thoMonths, setThoMonths] = useState(String(settings.coreMonths.loi_tho));
@@ -468,6 +558,276 @@ export function SettingsView({
               <CheckCircle2 className="h-5 w-5" />
               Lưu cài đặt
             </button>
+          </div>
+        )}
+      </section>
+
+      {/* Cài đặt Mẫu tên gợi nhớ Zalo & Cách mở Zalo */}
+      <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs">
+        <button
+          type="button"
+          onClick={() => setShowZaloSettings((v) => !v)}
+          className="flex w-full items-center justify-between text-left"
+        >
+          <div className="flex items-center gap-3">
+            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-sky-50 text-sky-700">
+              <MessageCircle className="h-5 w-5" />
+            </span>
+            <div>
+              <div className="font-bold text-slate-900">Mẫu tên gợi nhớ & Cách mở Zalo</div>
+              <div className="text-xs text-slate-500">
+                Mẫu: "{zaloTemplate}" • Mở Zalo: {withPhoneMethod}/{noPhoneMethod}
+              </div>
+            </div>
+          </div>
+          <ChevronDown
+            className={`h-5 w-5 text-slate-400 transition-transform ${showZaloSettings ? 'rotate-180' : ''}`}
+          />
+        </button>
+
+        {showZaloSettings && (
+          <div className="mt-4 space-y-4 border-t border-slate-100 pt-4">
+            {/* Mẫu tên gợi nhớ */}
+            <div className="space-y-2">
+              <div className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                Mẫu tên gợi nhớ Zalo (khi khách chưa có SĐT)
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {ZALO_SEARCH_PRESETS.map((p) => (
+                  <button
+                    key={p.value}
+                    type="button"
+                    onClick={() => updateZaloSetting({ zaloSearchTemplate: p.value })}
+                    className={`rounded-xl px-3 py-2 text-xs font-bold ${
+                      zaloTemplate === p.value
+                        ? 'bg-sky-600 text-white'
+                        : 'border border-slate-200 bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="text"
+                value={zaloTemplate}
+                onChange={(e) => updateZaloSetting({ zaloSearchTemplate: e.target.value })}
+                placeholder="{ten} {ma_can}"
+                className="h-11 w-full rounded-xl border border-slate-300 px-3 text-sm font-semibold"
+              />
+            </div>
+
+            {/* Cách viết mã căn trong mẫu */}
+            <div className="space-y-1.5">
+              <div className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                Cách viết mã căn trong mẫu
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => updateZaloSetting({ zaloUnitFormat: 'normalized' })}
+                  className={`h-11 rounded-xl border text-xs font-bold ${
+                    zaloUnitFormat === 'normalized'
+                      ? 'border-sky-600 bg-sky-50 text-sky-800'
+                      : 'border-slate-200 bg-white text-slate-600'
+                  }`}
+                >
+                  Chuẩn hóa (A2.23.08)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateZaloSetting({ zaloUnitFormat: 'raw' })}
+                  className={`h-11 rounded-xl border text-xs font-bold ${
+                    zaloUnitFormat === 'raw'
+                      ? 'border-sky-600 bg-sky-50 text-sky-800'
+                      : 'border-slate-200 bg-white text-slate-600'
+                  }`}
+                >
+                  Giữ nguyên dữ liệu
+                </button>
+              </div>
+            </div>
+
+            {/* Ô xem trước với 1 khách thật */}
+            <div className="rounded-2xl border border-sky-200 bg-sky-50/70 p-3 text-xs">
+              <div className="text-slate-500">
+                Xem trước {previewSample ? '(từ 1 khách thật trong app)' : '(mẫu ví dụ)'}:
+              </div>
+              <div className="mt-1 text-base font-extrabold text-sky-900">"{previewKeyword}"</div>
+            </div>
+
+            {/* Chọn cách mở Zalo lưu trong Cài đặt */}
+            <div className="space-y-2 border-t border-slate-100 pt-3">
+              <div className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                Cách mở Zalo trên Android (iPhone tự dùng cách D)
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="mb-1 block text-xs text-slate-600">Khi CÓ SĐT</label>
+                  <select
+                    value={withPhoneMethod}
+                    onChange={(e) =>
+                      updateZaloSetting({
+                        zaloOpenMethodWithPhone: e.target.value as ZaloOpenMethodWithPhone,
+                      })
+                    }
+                    className="h-11 w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-bold"
+                  >
+                    <option value="C">Cách C (Intent app — mặc định)</option>
+                    <option value="D">Cách D (https://zalo.me)</option>
+                    <option value="E">Cách E (zalo://)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-slate-600">Khi CHƯA có SĐT</label>
+                  <select
+                    value={noPhoneMethod}
+                    onChange={(e) =>
+                      updateZaloSetting({
+                        zaloOpenMethodNoPhone: e.target.value as ZaloOpenMethodNoPhone,
+                      })
+                    }
+                    className="h-11 w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-bold"
+                  >
+                    <option value="A">Cách A (Intent LAUNCHER — mặc định)</option>
+                    <option value="B">Cách B (Intent package)</option>
+                    <option value="E">Cách E (zalo://)</option>
+                    <option value="D">Cách D (https://zalo.me)</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Trang THỬ MỞ ZALO (dưới cùng trong Cài đặt) */}
+      <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs">
+        <button
+          type="button"
+          onClick={() => setShowZaloTester((v) => !v)}
+          className="flex w-full items-center justify-between text-left"
+        >
+          <div className="flex items-center gap-3">
+            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-amber-50 text-amber-700">
+              <FlaskConical className="h-5 w-5" />
+            </span>
+            <div>
+              <div className="font-bold text-slate-900">Thử mở Zalo (chọn cách tốt nhất)</div>
+              <div className="text-xs text-slate-500">
+                Thử trực tiếp 6 cách A–F trên Samsung S20 FE để chọn cách mở app mượt nhất
+              </div>
+            </div>
+          </div>
+          <ChevronDown
+            className={`h-5 w-5 text-slate-400 transition-transform ${showZaloTester ? 'rotate-180' : ''}`}
+          />
+        </button>
+
+        {showZaloTester && (
+          <div className="mt-4 space-y-3 border-t border-slate-100 pt-4">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">
+                Nhập SĐT thử (tự bỏ dấu/khoảng trắng, đổi +84 → 0)
+              </label>
+              <input
+                type="tel"
+                inputMode="tel"
+                value={testPhone}
+                onChange={(e) => setTestPhone(e.target.value)}
+                placeholder="Ví dụ: +84 983.700.089 hoặc 0983700089"
+                className="h-12 w-full rounded-xl border border-slate-300 px-3.5 text-base font-bold"
+              />
+              {testPhone.trim() && (
+                <div className="mt-1 text-xs text-slate-500">
+                  SĐT sau chuẩn hóa:{' '}
+                  <strong className="text-sky-700">{normalizedTestPhone || 'Chưa hợp lệ'}</strong>
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => handleRunZaloTest('A')}
+                className="w-full rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left active:bg-sky-50"
+              >
+                <div className="text-sm font-extrabold text-slate-900">
+                  A. Mở app Zalo (không SĐT — MAIN/LAUNCHER)
+                </div>
+                <div className="mt-0.5 break-all text-[11px] text-slate-500">
+                  {buildZaloUrl('A')}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleRunZaloTest('B')}
+                className="w-full rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left active:bg-sky-50"
+              >
+                <div className="text-sm font-extrabold text-slate-900">
+                  B. Mở app Zalo (không SĐT — intent:// package)
+                </div>
+                <div className="mt-0.5 break-all text-[11px] text-slate-500">
+                  {buildZaloUrl('B')}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleRunZaloTest('C')}
+                className="w-full rounded-2xl border border-sky-200 bg-sky-50/70 p-3 text-left active:bg-sky-100"
+              >
+                <div className="text-sm font-extrabold text-sky-900">
+                  C. Chat theo SĐT (Android Intent + fallback web)
+                </div>
+                <div className="mt-0.5 break-all text-[11px] text-sky-800/80">
+                  {buildZaloUrl('C', normalizedTestPhone || '0900000000')}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleRunZaloTest('D')}
+                className="w-full rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left active:bg-sky-50"
+              >
+                <div className="text-sm font-extrabold text-slate-900">
+                  D. Chat theo SĐT (https://zalo.me — cách cũ)
+                </div>
+                <div className="mt-0.5 break-all text-[11px] text-slate-500">
+                  {buildZaloUrl('D', normalizedTestPhone || '0900000000')}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleRunZaloTest('E')}
+                className="w-full rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left active:bg-sky-50"
+              >
+                <div className="text-sm font-extrabold text-slate-900">
+                  E. Scheme zalo:// (mở trực tiếp nếu máy hỗ trợ)
+                </div>
+                <div className="mt-0.5 break-all text-[11px] text-slate-500">
+                  {buildZaloUrl('E', normalizedTestPhone)}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleTestShareAPI}
+                className="flex w-full items-center justify-between rounded-2xl border border-emerald-200 bg-emerald-50 p-3 text-left active:bg-emerald-100"
+              >
+                <div>
+                  <div className="text-sm font-extrabold text-emerald-900">
+                    F. Chia sẻ tin nhắn qua Web Share API (navigator.share)
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-emerald-800">
+                    Mở bảng Chia sẻ Android → chạm Zalo → chọn khách trong danh sách
+                  </div>
+                </div>
+                <Share2 className="h-5 w-5 shrink-0 text-emerald-700" />
+              </button>
+            </div>
           </div>
         )}
       </section>

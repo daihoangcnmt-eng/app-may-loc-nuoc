@@ -29,6 +29,7 @@ import type {
   ServiceType,
 } from '../types/models';
 import { normalizeUnitCode } from '../utils/excelImporter';
+import { buildZaloAutoKeyword, normalizePhoneVN } from '../utils/zalo';
 import {
   CORE_GROUP_LABELS,
   formatMoney,
@@ -483,7 +484,7 @@ export function QuickJobForm({ prefill, onDone, onNotify }: QuickJobFormProps) {
       let finalRole: ContactRole = effectiveRole;
 
       if (aptMode === 'new') {
-        const cleanPhone = newPhone.replace(/\D/g, '') || undefined;
+        const cleanPhone = normalizePhoneVN(newPhone) || undefined;
         const cleanUnit = newUnitCode.trim();
         const normUnit = normalizeUnitCode(cleanUnit);
         contactId = `ct_${Date.now()}`;
@@ -638,7 +639,7 @@ export function QuickJobForm({ prefill, onDone, onNotify }: QuickJobFormProps) {
   async function handleSavePostDone() {
     if (!postDonePrompt) return;
     const nowISO = new Date().toISOString();
-    const cleanPhone = postDonePrompt.phoneValue.replace(/\D/g, '');
+    const cleanPhone = normalizePhoneVN(postDonePrompt.phoneValue);
     const updates: Partial<Contact> = { updatedAt: nowISO };
     if (cleanPhone.length >= 9) updates.phone = cleanPhone;
     if (postDonePrompt.roleValue !== 'chua_ro') updates.role = postDonePrompt.roleValue;
@@ -886,14 +887,39 @@ export function QuickJobForm({ prefill, onDone, onNotify }: QuickJobFormProps) {
 
             <div className="grid grid-cols-2 gap-2.5">
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">Tên Zalo</label>
+                <div className="mb-1 flex items-center justify-between gap-1">
+                  <label className="text-xs font-semibold text-slate-600">Tên Zalo</label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setNewZaloName(
+                        buildZaloAutoKeyword({
+                          name: newCustomerName,
+                          apartment: {
+                            unitCode: newUnitCode.trim(),
+                            normalizedUnitCode: normalizeUnitCode(newUnitCode),
+                            detailAddress: newDetailAddr.trim(),
+                          },
+                          template: settings.zaloSearchTemplate,
+                          unitFormat: settings.zaloUnitFormat,
+                        })
+                      )
+                    }
+                    className="text-[10px] font-bold text-sky-700"
+                  >
+                    Dùng mẫu tự động
+                  </button>
+                </div>
                 <input
                   type="text"
                   value={newZaloName}
                   onChange={(e) => setNewZaloName(e.target.value)}
-                  placeholder="Đúng tên trên Zalo"
+                  placeholder="Ví dụ: Trúc A2.23.08"
                   className="h-11 w-full rounded-xl border border-slate-300 px-3"
                 />
+                <div className="mt-0.5 text-[10px] text-slate-400">
+                  Nên giống tên gợi nhớ trong Zalo
+                </div>
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-600">Vai trò</label>

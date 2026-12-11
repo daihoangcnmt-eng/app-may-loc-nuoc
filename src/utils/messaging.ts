@@ -1,5 +1,6 @@
 import type {
   Apartment,
+  AppSettings,
   Contact,
   Material,
   MessageTemplate,
@@ -8,6 +9,13 @@ import type {
 import type { EnrichedDueItem } from './dueEngine';
 import { formatOverdueLabel } from './dueEngine';
 import { CORE_GROUP_LABELS, formatMoney } from './format';
+import {
+  getEffectiveNoPhoneMethod,
+  getEffectiveWithPhoneMethod,
+  launchZaloUrl,
+  normalizePhoneVN,
+  resolveZaloSearchKeyword,
+} from './zalo';
 
 export async function copyToClipboard(text: string): Promise<boolean> {
   if (!text) return false;
@@ -40,7 +48,10 @@ export function canNativeShare(): boolean {
   return typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 }
 
-export async function shareMessageNative(text: string, title = 'Tin nhắn máy lọc nước'): Promise<boolean> {
+export async function shareMessageNative(
+  text: string,
+  title = 'Tin nhắn máy lọc nước'
+): Promise<boolean> {
   if (!canNativeShare()) return false;
   try {
     await navigator.share({ title, text });
@@ -48,6 +59,68 @@ export async function shareMessageNative(text: string, title = 'Tin nhắn máy 
   } catch {
     return false;
   }
+}
+
+/**
+ * Làm sạch chuỗi nội dung tin nhắn:
+ * - Bỏ khoảng trắng thừa trước dấu câu (, . ! ? : ;)
+ * - Gộp khoảng trắng đôi thành 1 khoảng trắng (giữ nguyên xuống dòng)
+ * - Đảm bảo có khoảng trắng gọn sau dấu phẩy khi không đứng trước số/kết thúc
+ */
+export function cleanMessageText(text: string): string {
+  return text
+    .split('\n')
+    .map((line) =>
+      line
+        .replace(/[ \t]+([,.;:!?])/g, '$1')
+        .replace(/([,;:])([^\s\d\n])/g, '$1 $2')
+        .replace(/\(\s+/g, '(')
+        .replace(/\s+\)/g, ')')
+        .replace(/[ \t]{2,}/g, ' ')
+        .trim()
+    )
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+const UPPER_ACRONYMS = new Set(['tdm', 'noxh', 'kdc', 'vsip', 'cc', 'q', 'p', 'tp', 'hcm', 'bd']);
+
+/**
+ * Chuẩn hóa tên địa danh/dự án/địa chỉ trong tin nhắn:
+ * - Bỏ khoảng trắng thừa trước dấu phẩy/chấm ("định hòa , TDM" -> "Định Hòa, TDM")
+ * - Viết hoa chữ cái đầu từng từ khi dữ liệu gốc viết thường, giữ nguyên chữ viết tắt (TDM, KDC, A2.23.08...)
+ */
+export function formatPlaceName(raw?: string): string {
+  const cleaned = cleanMessageText(raw || '');
+  if (!cleaned) return '';
+
+  // Nếu chuỗi giống mã căn (ví dụ A2.23.08, B.05.03) -> giữ nguyên
+  if (/^[A-Z]{1,2}\d?\.\d{2}\.\d{2}$/i.test(cleaned)) {
+    return cleaned.toUpperCase();
+  }
+
+  return cleaned
+    .split(/(\s+|,\s*)/)
+    .map((token) => {
+      if (!token || /^\s+$/.test(token) || /^,\s*$/.test(token)) return token;
+      const lower = token.toLowerCase();
+      // Giữ nguyên từ viết tắt toàn chữ hoa sẵn có (TDM, NOXH, KDC...)
+      if (token === token.toUpperCase() && /[A-ZÀ-Ỹ]/.test(token)) {
+        return token;
+      }
+      if (UPPER_ACRONYMS.has(lower)) {
+        return lower === 'cc' || lower === 'tdm' || lower === 'noxh' || lower === 'kdc' || lower === 'vsip'
+          ? token.toUpperCase()
+          : token.charAt(0).toUpperCase() + token.slice(1);
+      }
+      // Nếu từ viết hoàn toàn bằng chữ thường (ví dụ "quận", "định", "hòa", "tân", "phú") -> viết hoa chữ cái đầu
+      if (token === lower && /^[a-zà-ỹ]/.test(token)) {
+        return token.charAt(0).toUpperCase() + token.slice(1);
+      }
+      return token;
+    })
+    .join('');
 }
 
 export function buildGoogleMapsUrl(apartment: Apartment): string {
@@ -73,13 +146,11 @@ export function suggestPackageForDueItem(
   let pkg: ServicePackage | undefined;
 
   if (item.isNeedOwnerContact || item.effectiveRole === 'chu_nha') {
-    // Chủ nhà: ưu tiên gợi ý gói thay toàn bộ khớp hãng máy
     const fullPkgs = activePkgs.filter((p) => p.isFullSet);
     pkg =
       fullPkgs.find((p) => brandLower && p.name.toLowerCase().includes(brandLower)) ??
       fullPkgs[0];
   } else {
-    // Khách thuê / Chưa rõ: gợi ý gói 3 lõi thô
     if (brandLower.includes('mutoshi') || modelLower.includes('đúc')) {
       pkg = activePkgs.find((p) => p.id === 'pkg_3_loi_tho_mutoshi_duc');
     }
@@ -121,7 +192,7 @@ export function renderTemplateString(
     danh_sach_vat_tu?: string;
   }
 ): string {
-  return templateBody
+  const rendered = templateBody
     .replace(/\{ten\}/g, vars.ten || 'anh/chị')
     .replace(/\{ma_can\}/g, vars.ma_can || 'nhà mình')
     .replace(/\{du_an\}/g, vars.du_an || 'khu vực mình')
@@ -130,6 +201,7 @@ export function renderTemplateString(
     .replace(/\{gia_tham_khao\}/g, vars.gia_tham_khao || '—')
     .replace(/\{qua_han\}/g, vars.qua_han || 'đến hạn')
     .replace(/\{danh_sach_vat_tu\}/g, vars.danh_sach_vat_tu || '- Theo thực tế máy');
+  return cleanMessageText(rendered);
 }
 
 export function composeMessageForDueItem(params: {
@@ -150,53 +222,75 @@ export function composeMessageForDueItem(params: {
   const { pkg, refPrice } = suggestPackageForDueItem(item, packages, materials);
   const overdueText = formatOverdueLabel(item).toLowerCase();
 
+  const rawLocation =
+    item.apartment.normalizedUnitCode ||
+    item.apartment.unitCode ||
+    item.apartment.detailAddress ||
+    'nhà mình';
+  const formattedLocation = formatPlaceName(rawLocation);
+  const formattedProject = formatPlaceName(item.apartment.project || '');
+
   let message = renderTemplateString(tpl.body, {
-    ten: item.contact?.name || 'anh/chị',
-    ma_can: item.apartment.normalizedUnitCode || item.apartment.unitCode || item.apartment.detailAddress || 'nhà mình',
-    du_an: item.apartment.project || '',
+    ten: cleanMessageText(item.contact?.name || 'anh/chị'),
+    ma_can: formattedLocation,
+    du_an: formattedProject,
     nhom_loi: CORE_GROUP_LABELS[item.coreGroup],
     gia_goi: formatMoney(pkg?.price ?? 300000),
     gia_tham_khao: refPrice > 0 ? formatMoney(refPrice) : formatMoney(pkg?.price ?? 300000),
     qua_han: overdueText,
-    danh_sach_vat_tu: pkg ? `- ${pkg.name}: ${formatMoney(pkg.price)}` : `- Thay ${CORE_GROUP_LABELS[item.coreGroup]}`,
+    danh_sach_vat_tu: pkg
+      ? `- ${pkg.name}: ${formatMoney(pkg.price)}`
+      : `- Thay ${CORE_GROUP_LABELS[item.coreGroup]}`,
   });
 
-  // Nếu mẫu tin chưa chứa {qua_han} và máy đang quá hạn, chèn gọn thông tin quá hạn tự nhiên vào cuối câu đầu tiên nếu cần
   if (!tpl.body.includes('{qua_han}') && item.overdueDays > 0) {
-    message = message.replace('rồi ạ.', `(${overdueText}) rồi ạ.`);
+    message = cleanMessageText(message.replace('rồi ạ.', `(${overdueText}) rồi ạ.`));
   }
 
   return { message, templateKey: key, suggestedPkg: pkg };
 }
 
 /**
- * Nhắn 2 chạm qua Zalo:
- * - Có SĐT: chép tin nhắn + mở thẳng zalo.me/<SĐT>
- * - Chưa có SĐT: chép Tên Zalo + báo "Đã chép tên Zalo — dán vào ô tìm kiếm" + mở Zalo
+ * Mở khung chat Zalo khi khách CÓ SĐT:
+ * - Tự chép nội dung tin nhắn trước
+ * - Mở bằng cách lưu trong Cài đặt (Android mặc định C: Intent; iPhone mặc định D: zalo.me)
  */
-export async function openZaloTwoTap(params: {
-  contact?: Contact;
+export async function openZaloChatWithPhone(params: {
+  phone: string;
   message: string;
+  settings?: Pick<AppSettings, 'zaloOpenMethodWithPhone'>;
   onNotify: (msg: string) => void;
-}): Promise<{ hadPhone: boolean }> {
-  const { contact, message, onNotify } = params;
-  const phone = contact?.phone?.replace(/\D/g, '');
+}): Promise<void> {
+  const cleanPhone = normalizePhoneVN(params.phone);
+  await copyToClipboard(cleanMessageText(params.message));
+  params.onNotify('Đã chép tin nhắn & mở chat Zalo!');
+  const method = getEffectiveWithPhoneMethod(params.settings);
+  launchZaloUrl(method, cleanPhone);
+}
 
-  if (phone && phone.length >= 9) {
-    await copyToClipboard(message);
-    onNotify('Đã chép tin nhắn & mở khung chat Zalo!');
-    window.open(`https://zalo.me/${phone}`, '_blank', 'noopener,noreferrer');
-    return { hadPhone: true };
-  }
+/**
+ * Chép từ khóa tìm Zalo (Tên Zalo hoặc Mẫu tự động) & mở app Zalo khi khách CHƯA có SĐT
+ */
+export async function copyKeywordAndOpenZalo(params: {
+  contact?: Pick<Contact, 'name' | 'zaloName'>;
+  apartment?: Pick<Apartment, 'unitCode' | 'normalizedUnitCode' | 'detailAddress'>;
+  settings?: Pick<AppSettings, 'zaloSearchTemplate' | 'zaloUnitFormat' | 'zaloOpenMethodNoPhone'>;
+  onNotify: (msg: string) => void;
+}): Promise<{ keyword: string }> {
+  const { keyword } = resolveZaloSearchKeyword({
+    contact: params.contact,
+    apartment: params.apartment,
+    settings: params.settings,
+  });
 
-  const searchName = (contact?.zaloName || contact?.name || '').trim();
-  if (searchName) {
-    await copyToClipboard(searchName);
-    onNotify('Đã chép tên Zalo — dán vào ô tìm kiếm');
+  if (keyword) {
+    await copyToClipboard(keyword);
+    params.onNotify(`Đã chép '${keyword}' — dán vào ô tìm kiếm Zalo`);
   } else {
-    await copyToClipboard(message);
-    onNotify('Chưa có tên Zalo — đã chép tin nhắn sẵn');
+    params.onNotify('Mở app Zalo — hãy chọn khách trong danh sách gần đây');
   }
-  window.open('https://zalo.me/', '_blank', 'noopener,noreferrer');
-  return { hadPhone: false };
+
+  const method = getEffectiveNoPhoneMethod(params.settings);
+  launchZaloUrl(method);
+  return { keyword };
 }

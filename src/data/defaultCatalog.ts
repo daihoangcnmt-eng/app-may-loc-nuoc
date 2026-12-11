@@ -13,6 +13,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   commissionFixedDefault: 45000,
   commissionPercentDefault: 15,
   backupRemindDays: 7,
+  zaloSearchTemplate: '{ten} {ma_can}',
+  zaloUnitFormat: 'normalized',
+  zaloOpenMethodWithPhone: 'C',
+  zaloOpenMethodNoPhone: 'A',
 };
 
 /**
