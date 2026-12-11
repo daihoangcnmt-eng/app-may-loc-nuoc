@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
+  FileSpreadsheet,
   Package,
   RefreshCw,
   ShieldAlert,
@@ -25,6 +26,7 @@ interface SettingsViewProps {
   storageStatus: StorageProtectionStatus;
   onStorageStatusChange: (status: StorageProtectionStatus) => void;
   onOpenCatalog: (section: 'materials' | 'packages') => void;
+  onOpenExcelImport: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -32,11 +34,13 @@ export function SettingsView({
   storageStatus,
   onStorageStatusChange,
   onOpenCatalog,
+  onOpenExcelImport,
   onNotify,
 }: SettingsViewProps) {
   const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
   const materialCount = useLiveQuery(() => db.materials.count(), []) ?? 0;
   const packageCount = useLiveQuery(() => db.packages.count(), []) ?? 0;
+  const jobCount = useLiveQuery(() => db.jobs.count(), []) ?? 0;
 
   const [showSafetyGuide, setShowSafetyGuide] = useState(false);
   const [showRulesEditor, setShowRulesEditor] = useState(false);
@@ -249,8 +253,29 @@ export function SettingsView({
         )}
       </section>
 
-      {/* Danh mục Bảng giá & Gói mẫu */}
+      {/* Danh mục Nhập Excel, Bảng giá & Gói mẫu */}
       <section className="rounded-3xl border border-slate-200 bg-white divide-y divide-slate-100 overflow-hidden shadow-xs">
+        <button
+          type="button"
+          onClick={onOpenExcelImport}
+          className="flex min-h-[64px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
+        >
+          <div className="flex items-center gap-3">
+            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700">
+              <FileSpreadsheet className="h-5 w-5" />
+            </span>
+            <div>
+              <div className="font-bold text-slate-900">Nhập dữ liệu từ file Excel</div>
+              <div className="text-xs text-slate-500">
+                {jobCount > 0
+                  ? `Đang có ${jobCount} việc • Có xem trước & chống nhập trùng`
+                  : 'Nhập nhật ký việc, Sổ tay & Tồn kho đầu kỳ (.xlsx)'}
+              </div>
+            </div>
+          </div>
+          <ChevronRight className="h-5 w-5 text-slate-400" />
+        </button>
+
         <button
           type="button"
           onClick={() => onOpenCatalog('materials')}

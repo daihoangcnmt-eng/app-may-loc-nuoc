@@ -152,6 +152,7 @@ export interface Job {
   totalRefPrice: number;
   collectedAmount: number;
   referrerId?: string;
+  suggestedReferrerName?: string;
   commissionAmount: number;
   commissionStatus?: 'chua_tra' | 'da_tra';
   commissionPaidDate?: string;
@@ -161,6 +162,7 @@ export interface Job {
   notes?: string;
   reviewFlags?: ReviewFlag[];
   sourceRowNumber?: number;
+  importedFromExcel?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -220,10 +222,26 @@ export interface NotebookEntry {
 
 export interface InventoryItem {
   id: string;
+  materialId?: string;
   name: string;
   quantity: number;
   unit: string;
+  minStock?: number;
   recordedDate?: string;
+}
+
+export type StockMovementType = 'dau-ky' | 'nhap' | 'xuat' | 'dieu-chinh';
+
+export interface StockMovement {
+  id: string;
+  materialId: string;
+  type: StockMovementType;
+  quantity: number;
+  unitCost: number;
+  date: string; // ISO YYYY-MM-DD
+  jobId?: string;
+  receiptId?: string;
+  note?: string;
 }
 
 export interface MergeCandidate {
@@ -245,4 +263,5 @@ export interface AppSettings {
   backupRemindDays: number;
   lastBackupAt?: string;
   lastImportAt?: string;
+  apiKey?: string;
 }

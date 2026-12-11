@@ -12,6 +12,7 @@ import type {
   NotebookEntry,
   Referrer,
   ServicePackage,
+  StockMovement,
 } from '../types/models';
 import {
   DEFAULT_MATERIALS,
@@ -31,6 +32,7 @@ export class WaterPurifierDB extends Dexie {
   templates!: EntityTable<MessageTemplate, 'id'>;
   notebook!: EntityTable<NotebookEntry, 'id'>;
   inventory!: EntityTable<InventoryItem, 'id'>;
+  stockMovements!: EntityTable<StockMovement, 'id'>;
   mergeCandidates!: EntityTable<MergeCandidate, 'id'>;
   settings!: EntityTable<AppSettings, 'id'>;
 
@@ -47,6 +49,23 @@ export class WaterPurifierDB extends Dexie {
       templates: 'id, key',
       notebook: 'id, updatedAt',
       inventory: 'id, name',
+      mergeCandidates: 'id, normalizedKey, resolved',
+      settings: 'id',
+    });
+
+    // Version 2: giữ nguyên toàn bộ dữ liệu cũ, mở rộng inventory & thêm stockMovements
+    this.version(2).stores({
+      apartments: 'id, project, normalizedUnitCode, ownerContactId, currentTenantContactId, updatedAt',
+      machines: 'id, apartmentId, brand, updatedAt',
+      contacts: 'id, name, phone, zaloName, role, source, referrerId',
+      jobs: 'id, apartmentId, machineId, contactId, status, contactDate, executionDate, scheduledDate, referrerId, commissionStatus',
+      materials: 'id, name, group, active',
+      packages: 'id, name, targetRole, isFullSet, active',
+      referrers: 'id, name, phone',
+      templates: 'id, key',
+      notebook: 'id, updatedAt',
+      inventory: 'id, name, materialId',
+      stockMovements: 'id, materialId, type, date, jobId, receiptId',
       mergeCandidates: 'id, normalizedKey, resolved',
       settings: 'id',
     });
@@ -85,14 +104,16 @@ export function ensureInitialized(): Promise<void> {
 }
 
 export async function getDataCounts() {
-  const [apartments, machines, contacts, jobs, materials, packages, referrers] = await Promise.all([
-    db.apartments.count(),
-    db.machines.count(),
-    db.contacts.count(),
-    db.jobs.count(),
-    db.materials.count(),
-    db.packages.count(),
-    db.referrers.count(),
-  ]);
-  return { apartments, machines, contacts, jobs, materials, packages, referrers };
+  const [apartments, machines, contacts, jobs, materials, packages, referrers, stockMovements] =
+    await Promise.all([
+      db.apartments.count(),
+      db.machines.count(),
+      db.contacts.count(),
+      db.jobs.count(),
+      db.materials.count(),
+      db.packages.count(),
+      db.referrers.count(),
+      db.stockMovements.count(),
+    ]);
+  return { apartments, machines, contacts, jobs, materials, packages, referrers, stockMovements };
 }

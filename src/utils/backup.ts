@@ -1,8 +1,9 @@
 import { db } from '../db/database';
+import type { AppSettings } from '../types/models';
 
 export interface FullBackupPayload {
   app: 'app-may-loc-nuoc';
-  version: 1;
+  version: 1 | 2;
   exportedAt: string;
   tables: {
     apartments: unknown[];
@@ -15,16 +16,27 @@ export interface FullBackupPayload {
     templates: unknown[];
     notebook: unknown[];
     inventory: unknown[];
+    stockMovements?: unknown[];
     mergeCandidates: unknown[];
     settings: unknown[];
   };
 }
 
+function sanitizeSettingsForExport(rows: AppSettings[]): Omit<AppSettings, 'apiKey'>[] {
+  return rows.map((row) => {
+    const clone = { ...row } as Record<string, unknown>;
+    delete clone.apiKey;
+    delete clone.geminiApiKey;
+    return clone as Omit<AppSettings, 'apiKey'>;
+  });
+}
+
 export async function createFullBackupJSON(): Promise<{ filename: string; json: string; exportedAt: string }> {
   const exportedAt = new Date().toISOString();
+  const rawSettings = await db.settings.toArray();
   const payload: FullBackupPayload = {
     app: 'app-may-loc-nuoc',
-    version: 1,
+    version: 2,
     exportedAt,
     tables: {
       apartments: await db.apartments.toArray(),
@@ -37,8 +49,9 @@ export async function createFullBackupJSON(): Promise<{ filename: string; json: 
       templates: await db.templates.toArray(),
       notebook: await db.notebook.toArray(),
       inventory: await db.inventory.toArray(),
+      stockMovements: await db.stockMovements.toArray(),
       mergeCandidates: await db.mergeCandidates.toArray(),
-      settings: await db.settings.toArray(),
+      settings: sanitizeSettingsForExport(rawSettings),
     },
   };
 
@@ -73,6 +86,10 @@ export async function restoreFromBackupJSON(text: string): Promise<{ jobsCount: 
     throw new Error('File này không phải file sao lưu hợp lệ của app Quản Lý Máy Lọc Nước.');
   }
 
+  // Giữ lại khóa API cục bộ hiện đang lưu trên thiết bị (nếu có)
+  const existingMainSettings = await db.settings.get('main');
+  const existingApiKey = existingMainSettings?.apiKey;
+
   await db.transaction(
     'rw',
     [
@@ -86,6 +103,7 @@ export async function restoreFromBackupJSON(text: string): Promise<{ jobsCount: 
       db.templates,
       db.notebook,
       db.inventory,
+      db.stockMovements,
       db.mergeCandidates,
       db.settings,
     ],
@@ -101,6 +119,7 @@ export async function restoreFromBackupJSON(text: string): Promise<{ jobsCount: 
         db.templates.clear(),
         db.notebook.clear(),
         db.inventory.clear(),
+        db.stockMovements.clear(),
         db.mergeCandidates.clear(),
         db.settings.clear(),
       ]);
@@ -116,8 +135,20 @@ export async function restoreFromBackupJSON(text: string): Promise<{ jobsCount: 
       if (t.templates?.length) await db.templates.bulkPut(t.templates as never[]);
       if (t.notebook?.length) await db.notebook.bulkPut(t.notebook as never[]);
       if (t.inventory?.length) await db.inventory.bulkPut(t.inventory as never[]);
+      // File sao lưu v1 cũ không có stockMovements -> vẫn khôi phục bình thường
+      if (t.stockMovements?.length) await db.stockMovements.bulkPut(t.stockMovements as never[]);
       if (t.mergeCandidates?.length) await db.mergeCandidates.bulkPut(t.mergeCandidates as never[]);
-      if (t.settings?.length) await db.settings.bulkPut(t.settings as never[]);
+      if (t.settings?.length) {
+        const restoredSettings = (t.settings as AppSettings[]).map((s) => {
+          const clean = { ...s };
+          delete clean.apiKey;
+          if (clean.id === 'main' && existingApiKey) {
+            clean.apiKey = existingApiKey;
+          }
+          return clean;
+        });
+        await db.settings.bulkPut(restoredSettings);
+      }
     }
   );
 

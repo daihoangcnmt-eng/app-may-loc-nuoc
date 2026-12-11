@@ -1,12 +1,12 @@
 # APP QUẢN LÝ DỊCH VỤ MÁY LỌC NƯỚC (PWA OFFLINE)
 
 ## QUY TẮC BẮT BUỘC CHO AI LẬP TRÌNH
-- Đọc file này trước mỗi nhiệm vụ. Mỗi lần chỉ làm 1 chặng; trình bày kế hoạch ngắn để chủ app duyệt trước khi viết code; xong thì dừng để chủ app kiểm tra.
-- KHÔNG BAO GIỜ ghi khóa API vào mã nguồn, .env hay bất kỳ file nào. Khóa chỉ nhập qua màn hình Cài đặt, lưu IndexedDB, loại khỏi file sao lưu JSON.
-- KHÔNG in dữ liệu khách hàng (tên, SĐT, địa chỉ, mã căn) ra chat, log, terminal. Kiểm thử với file Excel thật chỉ in số tổng hợp.
-- KHÔNG commit *.xlsx, *.xls, *.csv, *sao-luu*.json, *backup*.json, .env*. Trước mỗi lần push chạy `git status` và báo lại danh sách file.
-- Giao diện tiếng Việt, chữ to, nút lớn, dùng 1 tay, tối ưu màn hình dọc Samsung S20 FE, chạy tốt trên iPhone.
-- Sau mỗi chặng: `npm run build` không lỗi, rồi cập nhật mục "Tiến độ" trong file này.
+- Đọc file này trước mỗi nhiệm vụ. Làm trọn từng chặng, tự quyết các chi tiết kỹ thuật hợp lý, chỉ hỏi khi thật sự cần chủ app quyết định nghiệp vụ.
+- ĐƯỢC đọc trực tiếp file Excel thật và hiển thị dữ liệu khi cần để làm đúng.
+- AI trong app (Gemini) ĐƯỢC gửi đầy đủ thông tin khách (tên, mã căn, lịch sử) để viết tin nhắn và xử lý chính xác. Bỏ cơ chế che/ẩn danh.
+- Chỉ giữ 2 điều: (a) không commit *.xlsx, *.xls, *.csv, file sao lưu .json, .env* lên GitHub; (b) khóa API chỉ nhập qua Cài đặt, không ghi vào mã nguồn.
+- Giao diện tiếng Việt, chữ to, nút lớn, dùng 1 tay, tối ưu Samsung S20 FE.
+- Xong mỗi chặng: npm run build không lỗi, cập nhật mục Tiến độ, commit, push main, deploy gh-pages.
 
 ## 1. Thông tin chung
 - Mục tiêu: PWA cho người làm dịch vụ máy lọc nước tại nhà (thay lõi, sửa chữa, lắp đặt, tư vấn bán máy).
@@ -61,7 +61,7 @@
 - Nhắc sắp hết = ngưỡng tối thiểu + dự báo (tốc độ dùng 90 ngày + việc đã hẹn + máy đến hạn 30 ngày tới), hiện trên Hôm nay. Nút "Tạo danh sách đi mua" (chép gửi Zalo NCC).
 - Báo cáo tháng: Nhập–Xuất–Tồn (SL & tiền), top dùng nhiều, hàng tồn >90 ngày, kiểm kho & chênh lệch. Ngày 1 hàng tháng hiện nhắc khi mở app.
 ### 3.8 AI (Google Gemini)
-- Gọi thẳng Gemini API từ trình duyệt bằng khóa MIỄN PHÍ do chủ app nhập trong Cài đặt (IndexedDB, không vào GitHub, không vào sao lưu). Bản miễn phí có thể dùng dữ liệu để huấn luyện nên: chỉ gửi ảnh bill nhà cung cấp và dữ liệu ẩn danh; KHÔNG gửi tên/SĐT/địa chỉ/mã căn; giọng nói phải che mã căn & tên trước khi gửi rồi điền lại trên máy.
+- Gọi thẳng Gemini API từ trình duyệt bằng khóa MIỄN PHÍ do chủ app nhập trong Cài đặt (IndexedDB, không vào GitHub, không vào sao lưu). Được gửi đầy đủ thông tin khách (tên, mã căn, lịch sử), bill nhà cung cấp và giọng nói để AI viết tin nhắn và xử lý chính xác.
 - Không gắn cứng tên mô hình: tải danh sách mô hình theo khóa, mặc định mô hình nhẹ, nút "Đọc lại kỹ hơn" dùng mô hình Pro. Đầu ra JSON theo schema.
 - Lỗi vượt hạn mức (429) hoặc offline → hàng chờ "Chờ nhận diện", tự thử lại.
 - Dự phòng không cần khóa: "Đọc bill bằng app Gemini" (chép câu lệnh → dùng app Gemini → dán JSON vào ô "Dán kết quả").
@@ -71,7 +71,7 @@
 
 ## 4. Tiến độ
 - [x] Chặng 1: PWA offline, IndexedDB 12 bảng, Persistent Storage, 32 vật tư + 6 gói, Cài đặt, Sao lưu/Khôi phục, khung 5 tab. Đã lên GitHub Pages.
-- [ ] Chặng 2: Nhập Excel thông minh (Xem trước, chống nhập trùng, tồn đầu kỳ từ Trang tính 3, Sổ tay từ Trang tính 2, script kiểm thử khớp 100% chỉ in số tổng hợp).
+- [x] Chặng 2: Nhập Excel thông minh (Xem trước, chống nhập trùng, tồn đầu kỳ từ Trang tính 3, Sổ tay từ Trang tính 2, script kiểm thử khớp 100% chỉ in số tổng hợp). Đã lên GitHub Pages.
 - [ ] Chặng 3: Hôm nay (quá hạn/7/30 ngày, nhắc 2 lần, Cần liên hệ chủ nhà, lịch thi công, đợi phản hồi) + Tạo/sửa việc nhanh (chọn vật tư) + Zalo/Gọi/Bản đồ/Chép tin + Nhắn 2 chạm + Nhắc hàng loạt.
 - [ ] Chặng 4: Khách & Căn hộ, Người giới thiệu & Hoa hồng, Thống kê tháng, Tin nhắn mẫu, Sổ tay, Cần kiểm tra, Xuất Excel sao lưu, nhắc sao lưu hàng tuần.
 - [ ] Chặng 5: Kho (nhập tay, thành phần gói, tự trừ/hoàn kho, giá bình quân, nhắc sắp hết, báo cáo tháng, kiểm kho).

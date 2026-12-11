@@ -4,23 +4,26 @@ import {
   CheckCircle2,
   Droplets,
   FileSpreadsheet,
-  ShieldCheck,
   ShieldAlert,
+  ShieldCheck,
   WifiOff,
 } from 'lucide-react';
 import { db, ensureInitialized } from './db/database';
 import { BottomNav, type TabKey } from './components/BottomNav';
 import { CatalogManager } from './components/CatalogManager';
 import { SettingsView } from './components/SettingsView';
+import { ExcelImportView } from './components/ExcelImportView';
 import {
   requestPersistentStorage,
   type StorageProtectionStatus,
 } from './utils/storage';
 
+type MoreSubView = null | 'materials' | 'packages' | 'excel_import';
+
 export default function App() {
   const [ready, setReady] = useState(false);
   const [activeTab, setActiveTab] = useState<TabKey>('today');
-  const [catalogSection, setCatalogSection] = useState<'materials' | 'packages' | null>(null);
+  const [moreSubView, setMoreSubView] = useState<MoreSubView>(null);
   const [storageStatus, setStorageStatus] = useState<StorageProtectionStatus>({
     supported: true,
     persisted: false,
@@ -31,13 +34,29 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
 
   const counts = useLiveQuery(async () => {
-    const [apartments, jobs, materials, packages] = await Promise.all([
-      db.apartments.count(),
-      db.jobs.count(),
-      db.materials.count(),
-      db.packages.count(),
-    ]);
-    return { apartments, jobs, materials, packages };
+    const [apartments, machines, contacts, jobs, materials, packages, stockMovements, mergeCandidates] =
+      await Promise.all([
+        db.apartments.count(),
+        db.machines.count(),
+        db.contacts.count(),
+        db.jobs.count(),
+        db.materials.count(),
+        db.packages.count(),
+        db.stockMovements.count(),
+        db.mergeCandidates.where('resolved').equals(0).count().catch(() => 0),
+      ]);
+    const unresolvedMerges =
+      mergeCandidates || (await db.mergeCandidates.toArray()).filter((m) => !m.resolved).length;
+    return {
+      apartments,
+      machines,
+      contacts,
+      jobs,
+      materials,
+      packages,
+      stockMovements,
+      unresolvedMerges,
+    };
   }, []);
 
   useEffect(() => {
@@ -70,8 +89,13 @@ export default function App() {
   }
 
   function handleTabChange(tab: TabKey) {
-    setCatalogSection(null);
+    setMoreSubView(null);
     setActiveTab(tab);
+  }
+
+  function openMoreSubView(sub: MoreSubView) {
+    setActiveTab('more');
+    setMoreSubView(sub);
   }
 
   if (!ready) {
@@ -93,6 +117,13 @@ export default function App() {
     more: 'Quản lý & Cài đặt',
   };
 
+  const headerTitle =
+    activeTab === 'more' && moreSubView === 'excel_import'
+      ? 'Nhập file Excel'
+      : activeTab === 'more' && (moreSubView === 'materials' || moreSubView === 'packages')
+        ? 'Bảng giá & Gói mẫu'
+        : pageTitle[activeTab];
+
   return (
     <div className="min-h-screen bg-slate-50 pb-24">
       {/* Header gọn gàng cho màn hình dọc */}
@@ -103,9 +134,7 @@ export default function App() {
               <Droplets className="h-5 w-5 text-white" />
             </span>
             <div>
-              <h1 className="text-lg font-extrabold leading-tight">
-                {catalogSection ? 'Bảng giá & Gói mẫu' : pageTitle[activeTab]}
-              </h1>
+              <h1 className="text-lg font-extrabold leading-tight">{headerTitle}</h1>
               <p className="text-[11px] text-sky-100">Quản lý dịch vụ máy lọc nước</p>
             </div>
           </div>
@@ -140,42 +169,77 @@ export default function App() {
 
       {/* Nội dung chính */}
       <main className="mx-auto max-w-md px-4 pt-4">
-        {activeTab === 'more' && catalogSection ? (
+        {activeTab === 'more' && (moreSubView === 'materials' || moreSubView === 'packages') ? (
           <CatalogManager
-            initialSection={catalogSection}
-            onBack={() => setCatalogSection(null)}
+            initialSection={moreSubView}
+            onBack={() => setMoreSubView(null)}
+          />
+        ) : activeTab === 'more' && moreSubView === 'excel_import' ? (
+          <ExcelImportView
+            onBack={() => setMoreSubView(null)}
+            onNotify={notify}
           />
         ) : activeTab === 'more' ? (
           <SettingsView
             storageStatus={storageStatus}
             onStorageStatusChange={setStorageStatus}
-            onOpenCatalog={(sec) => setCatalogSection(sec)}
+            onOpenCatalog={(sec) => setMoreSubView(sec)}
+            onOpenExcelImport={() => setMoreSubView('excel_import')}
             onNotify={notify}
           />
         ) : activeTab === 'today' ? (
           <div className="space-y-4">
-            {/* Banner trạng thái Chặng 1 */}
+            {/* Banner trạng thái Chặng 2 */}
             <div className="rounded-3xl bg-gradient-to-br from-sky-600 to-sky-700 p-5 text-white shadow-md">
               <div className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-bold">
                 <CheckCircle2 className="h-4 w-4" />
-                Bản Chặng 1 đã sẵn sàng offline
+                Chặng 2: Đã có Nhập Excel & Tồn đầu kỳ
               </div>
               <h2 className="mt-2.5 text-xl font-extrabold leading-snug">
-                Nền tảng dữ liệu & Bảng giá đã sẵn sàng trên điện thoại
+                {(counts?.jobs ?? 0) > 0
+                  ? `Đã nạp ${counts?.jobs} việc & ${counts?.apartments} căn hộ trên máy`
+                  : 'Sẵn sàng nhập dữ liệu từ file Excel thật'}
               </h2>
               <p className="mt-1.5 text-sm text-sky-100 leading-relaxed">
-                Toàn bộ dữ liệu lưu riêng trên máy bạn, không gửi đi đâu. Hãy cài app ra Màn hình chính rồi qua Chặng 2 để nhập file Excel thật!
+                {(counts?.jobs ?? 0) > 0
+                  ? 'Dữ liệu khách hàng đang lưu offline trên điện thoại. Chặng 3 sẽ mở màn hình Nhắc thay lõi Hôm nay & Tạo việc nhanh.'
+                  : 'Bấm nút bên dưới để chọn file Excel trên điện thoại, xem trước số liệu khớp 100% rồi bấm xác nhận nhập.'}
               </p>
-            </div>
-
-            {/* Số liệu nền hiện có */}
-            <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
-                onClick={() => {
-                  setActiveTab('more');
-                  setCatalogSection('materials');
-                }}
+                onClick={() => openMoreSubView('excel_import')}
+                className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-white text-sm font-extrabold text-sky-700 shadow-sm active:bg-sky-50"
+              >
+                <FileSpreadsheet className="h-5 w-5" />
+                {(counts?.jobs ?? 0) > 0 ? 'Xem / Nhập lại file Excel' : 'Nhập file Excel ngay'}
+              </button>
+            </div>
+
+            {/* Số liệu hiện có trong IndexedDB */}
+            <div className="grid grid-cols-2 gap-3">
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+                <div className="text-xs font-semibold text-slate-500">Căn hộ / Địa điểm</div>
+                <div className="mt-1 text-2xl font-extrabold text-slate-900">
+                  {counts?.apartments ?? 0}
+                </div>
+                <div className="mt-1 text-xs text-slate-500">
+                  {counts?.machines ?? 0} máy • {counts?.contacts ?? 0} khách
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+                <div className="text-xs font-semibold text-slate-500">Công việc đã lưu</div>
+                <div className="mt-1 text-2xl font-extrabold text-sky-700">
+                  {counts?.jobs ?? 0}
+                </div>
+                <div className="mt-1 text-xs text-slate-500">
+                  {counts?.stockMovements ?? 0} dòng tồn đầu kỳ
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => openMoreSubView('materials')}
                 className="rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-xs active:bg-slate-50"
               >
                 <div className="text-xs font-semibold text-slate-500">Bảng giá vật tư</div>
@@ -187,10 +251,7 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={() => {
-                  setActiveTab('more');
-                  setCatalogSection('packages');
-                }}
+                onClick={() => openMoreSubView('packages')}
                 className="rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-xs active:bg-slate-50"
               >
                 <div className="text-xs font-semibold text-slate-500">Gói dịch vụ mẫu</div>
@@ -199,66 +260,38 @@ export default function App() {
                 </div>
                 <div className="mt-1 text-xs font-medium text-emerald-600">Gồm 3 gói Chủ nhà →</div>
               </button>
-
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-                <div className="text-xs font-semibold text-slate-500">Căn hộ / Địa điểm</div>
-                <div className="mt-1 text-2xl font-extrabold text-slate-800">
-                  {counts?.apartments ?? 0}
-                </div>
-                <div className="mt-1 text-xs text-slate-400">Chờ nhập ở Chặng 2</div>
-              </div>
-
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-                <div className="text-xs font-semibold text-slate-500">Công việc đã lưu</div>
-                <div className="mt-1 text-2xl font-extrabold text-slate-800">
-                  {counts?.jobs ?? 0}
-                </div>
-                <div className="mt-1 text-xs text-slate-400">Chờ nhập ở Chặng 2</div>
-              </div>
-            </div>
-
-            {/* Thẻ giới thiệu Chặng tiếp theo */}
-            <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-2.5">
-              <div className="flex items-center gap-2.5">
-                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
-                  <FileSpreadsheet className="h-5 w-5" />
-                </span>
-                <div>
-                  <div className="font-bold text-slate-900">Sắp có ở Chặng 2: Nhập Excel</div>
-                  <div className="text-xs text-slate-500">
-                    Đọc file thật, xem trước, chống nhập trùng, đối chiếu khớp 100%
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => handleTabChange('more')}
-                className="flex h-12 w-full items-center justify-center rounded-xl border border-sky-200 bg-sky-50 text-sm font-bold text-sky-700 active:bg-sky-100"
-              >
-                Kiểm tra Bảo vệ dữ liệu & Cài đặt ngay
-              </button>
             </div>
           </div>
         ) : (
-          <div className="rounded-3xl border border-slate-200 bg-white p-6 text-center shadow-xs">
+          <div className="rounded-3xl border border-slate-200 bg-white p-6 text-center shadow-xs space-y-3">
             <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-sky-50 text-sky-600">
               <Droplets className="h-7 w-7" />
             </div>
-            <h2 className="mt-3 text-lg font-bold text-slate-900">{pageTitle[activeTab]}</h2>
-            <p className="mt-1.5 text-sm text-slate-500 leading-relaxed">
+            <h2 className="text-lg font-bold text-slate-900">{pageTitle[activeTab]}</h2>
+            <p className="text-sm text-slate-500 leading-relaxed">
               {activeTab === 'new_job'
-                ? 'Chức năng Tạo/Sửa việc nhanh (gợi ý gói Chủ nhà/Khách thuê, tự tính lợi nhuận & hoa hồng) sẽ mở ở Chặng 3.'
+                ? 'Chặng 3: Tạo/sửa việc nhanh (chọn vật tư, gợi ý gói Chủ nhà/Khách thuê, tự tính lợi nhuận & hoa hồng) cùng màn hình Hôm nay, Nhắn 2 chạm và Nhắc hàng loạt.'
                 : activeTab === 'apartments'
-                  ? 'Danh sách Căn hộ, Chủ nhà / Khách thuê & Lịch sử thay lõi sẽ hiển thị sau khi nhập Excel ở Chặng 2 và hoàn thiện ở Chặng 4.'
-                  : 'Thống kê doanh thu, lợi nhuận, nguồn quảng cáo & hoa hồng người giới thiệu sẽ hoàn thiện ở Chặng 4.'}
+                  ? 'Chặng 4: Quản lý Khách & Căn hộ (Chủ nhà / Khách thuê, đổi người thuê, lịch sử), Người giới thiệu & Hoa hồng, Sổ tay và mục Cần kiểm tra.'
+                  : 'Chặng 4–6: Thống kê tháng theo vai trò & nguồn (Chặng 4), Báo cáo Kho Nhập–Xuất–Tồn (Chặng 5), và Trợ lý AI Gemini phân tích báo cáo & đọc bill (Chặng 6).'}
             </p>
-            <button
-              type="button"
-              onClick={() => handleTabChange('more')}
-              className="mt-4 inline-flex h-11 items-center justify-center rounded-xl bg-sky-600 px-5 text-sm font-bold text-white active:bg-sky-700"
-            >
-              Mở Bảng giá & Cài đặt
-            </button>
+            <div className="flex flex-col gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => openMoreSubView('excel_import')}
+                className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 text-sm font-bold text-white active:bg-emerald-700"
+              >
+                <FileSpreadsheet className="h-4 w-4" />
+                Mở Nhập dữ liệu Excel (Chặng 2)
+              </button>
+              <button
+                type="button"
+                onClick={() => handleTabChange('more')}
+                className="flex h-11 w-full items-center justify-center rounded-xl border border-slate-200 bg-white px-5 text-sm font-bold text-slate-700 active:bg-slate-50"
+              >
+                Mở Bảng giá & Cài đặt
+              </button>
+            </div>
           </div>
         )}
       </main>
@@ -271,7 +304,11 @@ export default function App() {
       )}
 
       {/* Thanh điều hướng 5 nút ở đáy màn hình */}
-      <BottomNav activeTab={activeTab} onChange={handleTabChange} />
+      <BottomNav
+        activeTab={activeTab}
+        onChange={handleTabChange}
+        reviewBadge={counts?.unresolvedMerges ?? 0}
+      />
     </div>
   );
 }
