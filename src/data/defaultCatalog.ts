@@ -1,4 +1,30 @@
-import type { AppSettings, Material, MessageTemplate, ServicePackage } from '../types/models';
+import type {
+  AppSettings,
+  DayOfWeekKey,
+  DayWorkingHours,
+  Material,
+  MessageTemplate,
+  ServicePackage,
+  ServiceType,
+} from '../types/models';
+
+export const DEFAULT_SERVICE_DURATIONS: Record<ServiceType, number> = {
+  thay_loi: 45,
+  sua_chua: 60,
+  lap_dat: 90,
+  tu_van: 30,
+  bao_hanh: 45,
+};
+
+export const DEFAULT_WORKING_HOURS: Record<DayOfWeekKey, DayWorkingHours> = {
+  mon: { enabled: true, start: '08:00', end: '20:00' },
+  tue: { enabled: true, start: '08:00', end: '20:00' },
+  wed: { enabled: true, start: '08:00', end: '20:00' },
+  thu: { enabled: true, start: '08:00', end: '20:00' },
+  fri: { enabled: true, start: '08:00', end: '20:00' },
+  sat: { enabled: true, start: '08:00', end: '20:00' },
+  sun: { enabled: true, start: '08:00', end: '20:00' },
+};
 
 export const DEFAULT_SETTINGS: AppSettings = {
   id: 'main',
@@ -17,6 +43,21 @@ export const DEFAULT_SETTINGS: AppSettings = {
   zaloUnitFormat: 'normalized',
   zaloOpenMethodWithPhone: 'C',
   zaloOpenMethodNoPhone: 'E',
+  defaultDurations: { ...DEFAULT_SERVICE_DURATIONS },
+  workingHours: {
+    mon: { ...DEFAULT_WORKING_HOURS.mon },
+    tue: { ...DEFAULT_WORKING_HOURS.tue },
+    wed: { ...DEFAULT_WORKING_HOURS.wed },
+    thu: { ...DEFAULT_WORKING_HOURS.thu },
+    fri: { ...DEFAULT_WORKING_HOURS.fri },
+    sat: { ...DEFAULT_WORKING_HOURS.sat },
+    sun: { ...DEFAULT_WORKING_HOURS.sun },
+  },
+  travelMinutesDefault: 30,
+  travelMinutesSameBuilding: 5,
+  calendarRemindHoursPrimary: 6,
+  calendarRemindHoursSecondary: 1,
+  calendarOpenMethod: 'K1',
 };
 
 /**
@@ -163,5 +204,12 @@ export const DEFAULT_TEMPLATES: MessageTemplate[] = [
     title: 'Chào người thuê mới / Chủ nhà khi đổi người ở',
     description: 'Dùng khi có khách thuê mới chuyển vào căn hộ.',
     body: 'Chào anh/chị {ten}, em chuyên bảo trì máy lọc nước tại {du_an} và trước đây hay chăm sóc máy căn {ma_can}. Anh/chị mới dọn vào nếu cần kiểm tra nước hoặc thay bộ 3 lõi thô mới cho yên tâm sử dụng (trọn gói {gia_goi}) thì nhắn em ghé hỗ trợ nhanh nhé!',
+  },
+  {
+    id: 'tpl_xac_nhan_lich_hen',
+    key: 'xac_nhan_lich_hen',
+    title: 'Xác nhận lịch hẹn',
+    description: 'Nhắn khách trước giờ hẹn để xác nhận lịch qua làm.',
+    body: 'Chào anh/chị {ten}, em xin phép xác nhận lịch hẹn qua làm máy lọc nước căn {ma_can} vào lúc {gio} ngày {ngay} ạ. Anh/chị xác nhận giúp em để em chuẩn bị đầy đủ lõi qua đúng giờ nhé!',
   },
 ];

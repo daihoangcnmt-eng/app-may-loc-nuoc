@@ -164,6 +164,10 @@ export interface Job {
   contactDate?: string; // ISO YYYY-MM-DD
   executionDate?: string; // ISO YYYY-MM-DD
   scheduledDate?: string; // ISO YYYY-MM-DD
+  /** Giờ bắt đầu hẹn dạng HH:mm (ví dụ "09:00") */
+  scheduledTime?: string;
+  /** Thời lượng dự kiến (phút) */
+  durationMinutes?: number;
   apartmentId: string;
   machineId?: string;
   contactId: string;
@@ -234,11 +238,39 @@ export interface MessageTemplate {
     | 'nhac_khach_thue'
     | 'nhac_chu_nha_can_cho_thue'
     | 'bao_gia'
-    | 'khach_moi_chuyen_den';
+    | 'khach_moi_chuyen_den'
+    | 'xac_nhan_lich_hen';
   title: string;
   description: string;
   body: string;
 }
+
+export type JobPhotoCategory = 'truoc' | 'sau' | 'loi_cu' | 'tem_may' | 'khac';
+
+export interface JobPhoto {
+  id: string;
+  jobId?: string;
+  machineId?: string;
+  apartmentId: string;
+  category: JobPhotoCategory;
+  blob: Blob;
+  mimeType: string;
+  sizeBytes: number;
+  width?: number;
+  height?: number;
+  takenAt: string; // ISO datetime
+  note?: string;
+}
+
+export type DayOfWeekKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
+
+export interface DayWorkingHours {
+  enabled: boolean;
+  start: string; // HH:mm
+  end: string; // HH:mm
+}
+
+export type CalendarOpenMethod = 'K1' | 'K2' | 'K3';
 
 export interface NotebookEntry {
   id: string;
@@ -305,4 +337,20 @@ export interface AppSettings {
   zaloOpenMethodWithPhone?: ZaloOpenMethodWithPhone;
   /** Cách mở app Zalo khi chưa có SĐT (A: MAIN/LAUNCHER intent, B: intent://, E: zalo://, D: web) */
   zaloOpenMethodNoPhone?: ZaloOpenMethodNoPhone;
+  /** Thời lượng mặc định theo loại việc (phút): thay lõi 45, sửa 60, lắp 90, tư vấn 30, bảo hành 45 */
+  defaultDurations?: Record<ServiceType, number>;
+  /** Giờ làm việc theo từng ngày trong tuần (mặc định T2–CN 08:00–20:00) */
+  workingHours?: Record<DayOfWeekKey, DayWorkingHours>;
+  /** Thời gian di chuyển mặc định giữa 2 lịch hẹn (phút), mặc định 30 */
+  travelMinutesDefault?: number;
+  /** Thời gian di chuyển khi cùng tòa/cùng địa chỉ (phút), mặc định 5 */
+  travelMinutesSameBuilding?: number;
+  /** Nhắc trước lịch hẹn mốc 1 (giờ), mặc định 6 */
+  calendarRemindHoursPrimary?: number;
+  /** Nhắc trước lịch hẹn mốc 2 (giờ), mặc định 1 (0 = tắt) */
+  calendarRemindHoursSecondary?: number;
+  /** Cách thêm vào lịch điện thoại mặc định (K1 Android Intent -> fallback K3 sau 1.5s) */
+  calendarOpenMethod?: CalendarOpenMethod;
+  /** Đã đóng hướng dẫn 1 lần về Thông báo mặc định Google Calendar */
+  calendarHintDismissed?: boolean;
 }

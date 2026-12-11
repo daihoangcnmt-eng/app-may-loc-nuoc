@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertTriangle,
+  CalendarClock,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -9,6 +10,7 @@ import {
   Download,
   FileSpreadsheet,
   FlaskConical,
+  Image as ImageIcon,
   MessageCircle,
   Package,
   RefreshCw,
@@ -20,17 +22,42 @@ import {
   Wrench,
 } from 'lucide-react';
 import { db } from '../db/database';
-import { DEFAULT_SETTINGS } from '../data/defaultCatalog';
+import {
+  DEFAULT_SERVICE_DURATIONS,
+  DEFAULT_SETTINGS,
+  DEFAULT_WORKING_HOURS,
+} from '../data/defaultCatalog';
 import type {
+  CalendarOpenMethod,
+  DayOfWeekKey,
+  DayWorkingHours,
+  ServiceType,
   ZaloOpenMethodNoPhone,
   ZaloOpenMethodWithPhone,
   ZaloUnitFormat,
 } from '../types/models';
 import type { StorageProtectionStatus } from '../utils/storage';
 import { requestPersistentStorage } from '../utils/storage';
-import { downloadFullBackup, restoreFromBackupJSON } from '../utils/backup';
-import { formatDateTimeVN, formatMoney } from '../utils/format';
+import {
+  downloadFullBackup,
+  downloadFullBackupWithPhotos,
+  restoreFromBackupJSON,
+} from '../utils/backup';
+import {
+  ALL_DAYS_ORDER,
+  DAY_OF_WEEK_LABELS,
+  formatBytesVN,
+  formatDateTimeVN,
+  formatMoney,
+  SERVICE_LABELS,
+} from '../utils/format';
 import { canNativeShare, shareMessageNative } from '../utils/messaging';
+import {
+  buildAndroidCalendarIntentUrl,
+  buildGoogleCalendarUrl,
+  launchAddToCalendar,
+  type CalendarEventData,
+} from '../utils/calendar';
 import {
   buildZaloAutoKeyword,
   buildZaloUrl,
@@ -63,6 +90,11 @@ export function SettingsView({
   const materialCount = useLiveQuery(() => db.materials.count(), []) ?? 0;
   const packageCount = useLiveQuery(() => db.packages.count(), []) ?? 0;
   const jobCount = useLiveQuery(() => db.jobs.count(), []) ?? 0;
+  const photoStats = useLiveQuery(async () => {
+    const all = await db.jobPhotos.toArray();
+    const totalBytes = all.reduce((s, p) => s + (p.sizeBytes || p.blob?.size || 0), 0);
+    return { count: all.length, totalBytes };
+  }, []) ?? { count: 0, totalBytes: 0 };
 
   // Lấy 1 khách thật có mã căn từ IndexedDB để xem trước Mẫu tên gợi nhớ Zalo
   const previewSample = useLiveQuery(async () => {
@@ -82,12 +114,102 @@ export function SettingsView({
 
   const [showSafetyGuide, setShowSafetyGuide] = useState(false);
   const [showRulesEditor, setShowRulesEditor] = useState(false);
+  const [showScheduleEditor, setShowScheduleEditor] = useState(false);
   const [showZaloSettings, setShowZaloSettings] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showZaloTester, setShowZaloTester] = useState(false);
+  const [showCalendarTester, setShowCalendarTester] = useState(false);
   const [testPhone, setTestPhone] = useState('');
   const [busy, setBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // State sửa cấu hình Lịch hẹn, Giờ làm việc & Nhắc hẹn
+  const [durState, setDurState] = useState<Record<ServiceType, string>>(() => ({
+    thay_loi: String(settings.defaultDurations?.thay_loi ?? DEFAULT_SERVICE_DURATIONS.thay_loi),
+    sua_chua: String(settings.defaultDurations?.sua_chua ?? DEFAULT_SERVICE_DURATIONS.sua_chua),
+    lap_dat: String(settings.defaultDurations?.lap_dat ?? DEFAULT_SERVICE_DURATIONS.lap_dat),
+    tu_van: String(settings.defaultDurations?.tu_van ?? DEFAULT_SERVICE_DURATIONS.tu_van),
+    bao_hanh: String(settings.defaultDurations?.bao_hanh ?? DEFAULT_SERVICE_DURATIONS.bao_hanh),
+  }));
+  const [travelDefault, setTravelDefault] = useState(String(settings.travelMinutesDefault ?? 30));
+  const [travelSameBldg, setTravelSameBldg] = useState(String(settings.travelMinutesSameBuilding ?? 5));
+  const [remindPrimary, setRemindPrimary] = useState(String(settings.calendarRemindHoursPrimary ?? 6));
+  const [remindSecondary, setRemindSecondary] = useState(String(settings.calendarRemindHoursSecondary ?? 1));
+  const [calMethod, setCalMethod] = useState<CalendarOpenMethod>(settings.calendarOpenMethod ?? 'K1');
+  const [workHours, setWorkHours] = useState<Record<DayOfWeekKey, DayWorkingHours>>(
+    () => settings.workingHours ?? DEFAULT_WORKING_HOURS
+  );
+
+  function openScheduleEditor() {
+    setDurState({
+      thay_loi: String(settings.defaultDurations?.thay_loi ?? DEFAULT_SERVICE_DURATIONS.thay_loi),
+      sua_chua: String(settings.defaultDurations?.sua_chua ?? DEFAULT_SERVICE_DURATIONS.sua_chua),
+      lap_dat: String(settings.defaultDurations?.lap_dat ?? DEFAULT_SERVICE_DURATIONS.lap_dat),
+      tu_van: String(settings.defaultDurations?.tu_van ?? DEFAULT_SERVICE_DURATIONS.tu_van),
+      bao_hanh: String(settings.defaultDurations?.bao_hanh ?? DEFAULT_SERVICE_DURATIONS.bao_hanh),
+    });
+    setTravelDefault(String(settings.travelMinutesDefault ?? 30));
+    setTravelSameBldg(String(settings.travelMinutesSameBuilding ?? 5));
+    setRemindPrimary(String(settings.calendarRemindHoursPrimary ?? 6));
+    setRemindSecondary(String(settings.calendarRemindHoursSecondary ?? 1));
+    setCalMethod(settings.calendarOpenMethod ?? 'K1');
+    setWorkHours({
+      ...DEFAULT_WORKING_HOURS,
+      ...(settings.workingHours ?? {}),
+    });
+    setShowScheduleEditor((v) => !v);
+  }
+
+  async function saveScheduleSettings() {
+    await db.settings.put({
+      ...DEFAULT_SETTINGS,
+      ...settings,
+      id: 'main',
+      defaultDurations: {
+        thay_loi: Math.max(10, Number(durState.thay_loi) || 45),
+        sua_chua: Math.max(10, Number(durState.sua_chua) || 60),
+        lap_dat: Math.max(10, Number(durState.lap_dat) || 90),
+        tu_van: Math.max(10, Number(durState.tu_van) || 30),
+        bao_hanh: Math.max(10, Number(durState.bao_hanh) || 45),
+      },
+      travelMinutesDefault: Math.max(0, Number(travelDefault) || 30),
+      travelMinutesSameBuilding: Math.max(0, Number(travelSameBldg) || 5),
+      calendarRemindHoursPrimary: Math.max(1, Number(remindPrimary) || 6),
+      calendarRemindHoursSecondary: Math.max(0, Number(remindSecondary) || 0),
+      calendarOpenMethod: calMethod,
+      workingHours: workHours,
+    });
+    setShowScheduleEditor(false);
+    onNotify('Đã lưu cài đặt Lịch hẹn & Nhắc hẹn!');
+  }
+
+  function buildSampleCalendarEvent(): CalendarEventData {
+    const start = new Date(Date.now() + 2 * 60 * 60 * 1000);
+    start.setMinutes(0, 0, 0);
+    const end = new Date(start.getTime() + 45 * 60 * 1000);
+    return {
+      title: 'Hẹn Thay lõi lọc – A2.23.08 Chị Trúc (Thử)',
+      location: 'A2.23.08, Rivana',
+      description: 'SĐT: 0983700089\nGói: Thay 3 lõi thô máy thường\nGiá dự kiến: 300.000đ\nSự kiện thử từ app Quản Lý Máy Lọc Nước.',
+      startDate: start,
+      endDate: end,
+      remindHoursPrimary: settings.calendarRemindHoursPrimary ?? 6,
+      remindHoursSecondary: settings.calendarRemindHoursSecondary ?? 1,
+    };
+  }
+
+  function handleRunCalendarTest(method: CalendarOpenMethod) {
+    const ev = buildSampleCalendarEvent();
+    const res = launchAddToCalendar(ev, {
+      method,
+      enableFallbackToK3: false, // Trong trang thử: chạy đúng cách đang bấm để kiểm chứng từng cách!
+    });
+    onNotify(
+      res.usedMethod === 'K2'
+        ? `Đã tải file .ics (VALARM -PT${ev.remindHoursPrimary}H${ev.remindHoursSecondary > 0 ? ` & -PT${ev.remindHoursSecondary}H` : ''})`
+        : `Đang thử cách ${method}...`
+    );
+  }
 
   const zaloTemplate = settings.zaloSearchTemplate || '{ten} {ma_can}';
   const zaloUnitFormat: ZaloUnitFormat = settings.zaloUnitFormat || 'normalized';
@@ -201,9 +323,21 @@ export function SettingsView({
     setBusy(true);
     try {
       await downloadFullBackup();
-      onNotify('Đã tải file sao lưu đầy đủ về máy!');
+      onNotify('Đã tải file sao lưu JSON (không kèm ảnh) về máy!');
     } catch {
       onNotify('Không thể tạo file sao lưu. Vui lòng thử lại.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleBackupWithPhotos() {
+    setBusy(true);
+    try {
+      const res = await downloadFullBackupWithPhotos();
+      onNotify(`Đã tải file sao lưu kèm ${res.photoCount} ảnh về máy!`);
+    } catch {
+      onNotify('Không thể tạo file sao lưu kèm ảnh. Vui lòng thử lại.');
     } finally {
       setBusy(false);
     }
@@ -222,7 +356,9 @@ export function SettingsView({
     try {
       const text = await file.text();
       const result = await restoreFromBackupJSON(text);
-      onNotify(`Khôi phục thành công (${result.apartmentsCount} căn hộ, ${result.jobsCount} việc).`);
+      onNotify(
+        `Khôi phục thành công (${result.apartmentsCount} căn hộ, ${result.jobsCount} việc${result.includedPhotos ? `, ${result.photosCount} ảnh` : ''}).`
+      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'File sao lưu không hợp lệ.');
     } finally {
@@ -281,6 +417,12 @@ export function SettingsView({
               <strong className="text-slate-900">{storageStatus.usageMB} MB</strong>
             </div>
           )}
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-slate-500">Ảnh hiện trạng đã lưu:</span>
+            <strong className="text-slate-900">
+              {photoStats.count} ảnh ({formatBytesVN(photoStats.totalBytes)})
+            </strong>
+          </div>
         </div>
 
         <div className="mt-3 grid grid-cols-2 gap-2.5">
@@ -291,7 +433,7 @@ export function SettingsView({
             className="flex h-12 items-center justify-center gap-2 rounded-xl bg-sky-600 text-sm font-bold text-white shadow-xs active:bg-sky-700"
           >
             <Download className="h-4 w-4" />
-            Sao lưu ngay
+            Sao lưu JSON
           </button>
           <button
             type="button"
@@ -310,6 +452,16 @@ export function SettingsView({
             className="hidden"
           />
         </div>
+
+        <button
+          type="button"
+          disabled={busy}
+          onClick={handleBackupWithPhotos}
+          className="mt-2 flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-sky-200 bg-sky-50 text-xs font-extrabold text-sky-800 active:bg-sky-100"
+        >
+          <ImageIcon className="h-4 w-4" />
+          Sao lưu kèm ảnh ({photoStats.count} ảnh • file riêng)
+        </button>
 
         {/* Hướng dẫn thao tác cần tránh để không mất dữ liệu */}
         <button
@@ -607,6 +759,201 @@ export function SettingsView({
         )}
       </section>
 
+      {/* Cài đặt Lịch hẹn, Giờ làm việc & Nhắc hẹn */}
+      <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs">
+        <button
+          type="button"
+          onClick={openScheduleEditor}
+          className="flex w-full items-center justify-between text-left"
+        >
+          <div className="flex items-center gap-3">
+            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-sky-50 text-sky-700">
+              <CalendarClock className="h-5 w-5" />
+            </span>
+            <div>
+              <div className="font-bold text-slate-900">Lịch hẹn, Giờ làm việc & Nhắc hẹn</div>
+              <div className="text-xs text-slate-500">
+                Di chuyển {settings.travelMinutesDefault ?? 30}p / cùng tòa {settings.travelMinutesSameBuilding ?? 5}p • Nhắc {settings.calendarRemindHoursPrimary ?? 6}h trước
+              </div>
+            </div>
+          </div>
+          <ChevronDown
+            className={`h-5 w-5 text-slate-400 transition-transform ${showScheduleEditor ? 'rotate-180' : ''}`}
+          />
+        </button>
+
+        {showScheduleEditor && (
+          <div className="mt-4 space-y-4 border-t border-slate-100 pt-4">
+            {/* Thời lượng mặc định theo loại việc */}
+            <div>
+              <div className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">
+                Thời lượng mặc định theo loại việc (phút)
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {(['thay_loi', 'sua_chua', 'lap_dat', 'tu_van', 'bao_hanh'] as ServiceType[]).map(
+                  (st) => (
+                    <div key={st}>
+                      <label className="mb-1 block text-xs text-slate-600">
+                        {SERVICE_LABELS[st]}
+                      </label>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        value={durState[st]}
+                        onChange={(e) => setDurState((prev) => ({ ...prev, [st]: e.target.value }))}
+                        className="h-10 w-full rounded-xl border border-slate-300 px-3 text-center font-bold"
+                      />
+                    </div>
+                  )
+                )}
+              </div>
+            </div>
+
+            {/* Thời gian di chuyển */}
+            <div>
+              <div className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">
+                Thời gian di chuyển giữa 2 lịch (phút)
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="mb-1 block text-xs text-slate-600">Mặc định (khác tòa)</label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    value={travelDefault}
+                    onChange={(e) => setTravelDefault(e.target.value)}
+                    className="h-10 w-full rounded-xl border border-slate-300 px-3 text-center font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-slate-600">Cùng tòa / cùng địa chỉ</label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    value={travelSameBldg}
+                    onChange={(e) => setTravelSameBldg(e.target.value)}
+                    className="h-10 w-full rounded-xl border border-slate-300 px-3 text-center font-bold"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Giờ làm việc theo từng ngày trong tuần */}
+            <div>
+              <div className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">
+                Giờ làm việc theo ngày trong tuần
+              </div>
+              <div className="space-y-1.5">
+                {ALL_DAYS_ORDER.map((day) => {
+                  const cfg = workHours[day] ?? DEFAULT_WORKING_HOURS[day];
+                  return (
+                    <div
+                      key={day}
+                      className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5"
+                    >
+                      <label className="flex w-20 shrink-0 items-center gap-1.5 text-xs font-bold text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={cfg.enabled}
+                          onChange={(e) =>
+                            setWorkHours((prev) => ({
+                              ...prev,
+                              [day]: { ...cfg, enabled: e.target.checked },
+                            }))
+                          }
+                          className="h-4 w-4 rounded accent-sky-600"
+                        />
+                        {DAY_OF_WEEK_LABELS[day]}
+                      </label>
+                      <input
+                        type="time"
+                        disabled={!cfg.enabled}
+                        value={cfg.start}
+                        onChange={(e) =>
+                          setWorkHours((prev) => ({
+                            ...prev,
+                            [day]: { ...cfg, start: e.target.value },
+                          }))
+                        }
+                        className="h-9 flex-1 rounded-lg border border-slate-300 bg-white px-2 text-xs font-bold disabled:opacity-40"
+                      />
+                      <span className="text-xs text-slate-400">–</span>
+                      <input
+                        type="time"
+                        disabled={!cfg.enabled}
+                        value={cfg.end}
+                        onChange={(e) =>
+                          setWorkHours((prev) => ({
+                            ...prev,
+                            [day]: { ...cfg, end: e.target.value },
+                          }))
+                        }
+                        className="h-9 flex-1 rounded-lg border border-slate-300 bg-white px-2 text-xs font-bold disabled:opacity-40"
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Nhắc hẹn & Cách mở lịch */}
+            <div className="space-y-2">
+              <div className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                Nhắc trước lịch hẹn (giờ) & Cách thêm lịch
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="mb-1 block text-xs text-slate-600">Mốc nhắc 1 (giờ)</label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    value={remindPrimary}
+                    onChange={(e) => setRemindPrimary(e.target.value)}
+                    className="h-10 w-full rounded-xl border border-slate-300 px-3 text-center font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-slate-600">Mốc nhắc 2 (0 = tắt)</label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    value={remindSecondary}
+                    onChange={(e) => setRemindSecondary(e.target.value)}
+                    className="h-10 w-full rounded-xl border border-slate-300 px-3 text-center font-bold"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-slate-600">
+                  Cách mở Lịch mặc định (Android)
+                </label>
+                <select
+                  value={calMethod}
+                  onChange={(e) => setCalMethod(e.target.value as CalendarOpenMethod)}
+                  className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold"
+                >
+                  <option value="K1">K1 — Android Intent INSERT (tự sang K3 sau 1,5s)</option>
+                  <option value="K3">K3 — Link Google Calendar</option>
+                  <option value="K2">K2 — Tải file .ics có VALARM</option>
+                </select>
+              </div>
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-950">
+                <strong>Hướng dẫn Google Calendar:</strong> Vào Google Calendar &gt; Cài đặt &gt; Thông báo mặc định &gt; thêm <strong>{remindPrimary || 6} giờ trước</strong>.
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={saveScheduleSettings}
+              className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-sky-600 text-base font-bold text-white active:bg-sky-700"
+            >
+              <CheckCircle2 className="h-5 w-5" />
+              Lưu cài đặt lịch hẹn
+            </button>
+          </div>
+        )}
+      </section>
+
       {/* Cài đặt Mẫu tên gợi nhớ Zalo & Cách mở Zalo */}
       <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs">
         <button
@@ -758,7 +1105,7 @@ export function SettingsView({
             <div>
               <div className="font-bold text-slate-900">Nâng cao</div>
               <div className="text-xs text-slate-500">
-                Thử mở Zalo (A–F) • Ghi chú tương thích thiết bị
+                Thử mở Zalo (A–F) • Thử thêm vào lịch (K1–K3)
               </div>
             </div>
           </div>
@@ -888,6 +1235,69 @@ export function SettingsView({
                     <Share2 className="h-5 w-5 shrink-0 text-emerald-700" />
                   </button>
                 </div>
+              </div>
+            )}
+
+            {/* TRANG THỬ THÊM VÀO LỊCH (K1, K2, K3) */}
+            <button
+              type="button"
+              onClick={() => setShowCalendarTester((v) => !v)}
+              className="flex w-full items-center justify-between rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-left text-sm font-bold text-slate-800"
+            >
+              <span>Thử thêm vào lịch (K1–K3)</span>
+              <ChevronDown
+                className={`h-4 w-4 text-slate-500 transition-transform ${showCalendarTester ? 'rotate-180' : ''}`}
+              />
+            </button>
+
+            {showCalendarTester && (
+              <div className="space-y-2.5 pt-1">
+                <div className="rounded-2xl border border-amber-200 bg-amber-50/70 px-3 py-2.5 text-xs text-amber-950">
+                  Mặc định Android: <strong>K1</strong> (nếu không mở được trong 1,5 giây tự chuyển sang <strong>K3</strong>). Để có nhắc 6h trên Google Calendar: vào <em>Google Calendar &gt; Cài đặt &gt; Thông báo mặc định &gt; thêm 6 giờ trước</em>.
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleRunCalendarTest('K1')}
+                  className="w-full rounded-2xl border border-sky-200 bg-sky-50/70 p-3 text-left active:bg-sky-100"
+                >
+                  <div className="text-sm font-extrabold text-sky-900">
+                    K1. Android Intent INSERT (mặc định Android)
+                  </div>
+                  <div className="mt-0.5 break-all text-[11px] text-sky-800/80">
+                    {buildAndroidCalendarIntentUrl(buildSampleCalendarEvent()).slice(0, 140)}...
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleRunCalendarTest('K2')}
+                  className="w-full rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left active:bg-sky-50"
+                >
+                  <div className="text-sm font-extrabold text-slate-900">
+                    K2. Tải file .ics có VALARM (-PT{settings.calendarRemindHoursPrimary ?? 6}H
+                    {(settings.calendarRemindHoursSecondary ?? 1) > 0
+                      ? ` & -PT${settings.calendarRemindHoursSecondary ?? 1}H`
+                      : ''}
+                    )
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-500">
+                    Tải file .ics rồi mở bằng app Lịch (lưu ý Google Calendar Android thường không mở trực tiếp .ics).
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleRunCalendarTest('K3')}
+                  className="w-full rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3 text-left active:bg-emerald-100"
+                >
+                  <div className="text-sm font-extrabold text-emerald-900">
+                    K3. Link Google Calendar (TEMPLATE — fallback cho K1)
+                  </div>
+                  <div className="mt-0.5 break-all text-[11px] text-emerald-800/80">
+                    {buildGoogleCalendarUrl(buildSampleCalendarEvent()).slice(0, 130)}...
+                  </div>
+                </button>
               </div>
             )}
           </div>

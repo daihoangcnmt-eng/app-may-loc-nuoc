@@ -14,6 +14,7 @@ import { CatalogManager } from './components/CatalogManager';
 import { SettingsView } from './components/SettingsView';
 import { ExcelImportView } from './components/ExcelImportView';
 import { TodayView, type QuickJobPrefill } from './components/TodayView';
+import { ScheduleView } from './components/ScheduleView';
 import { QuickJobForm } from './components/QuickJobForm';
 import { ApartmentsView } from './components/ApartmentsView';
 import { ApartmentDetailView } from './components/ApartmentDetailView';
@@ -30,11 +31,13 @@ interface ReturnDestination {
   tab: TabKey;
   moreSubView?: MoreSubView;
   apartmentId?: string | null;
+  scheduleView?: boolean;
 }
 
 export default function App() {
   const [ready, setReady] = useState(false);
   const [activeTab, setActiveTab] = useState<TabKey>('today');
+  const [showScheduleView, setShowScheduleView] = useState(false);
   const [moreSubView, setMoreSubView] = useState<MoreSubView>(null);
   const [selectedApartmentId, setSelectedApartmentId] = useState<string | null>(null);
   const [apartmentsFilterSeed, setApartmentsFilterSeed] = useState<{
@@ -105,6 +108,7 @@ export default function App() {
 
   function handleTabChange(tab: TabKey) {
     setMoreSubView(null);
+    setShowScheduleView(false);
     if (tab === 'apartments') {
       setSelectedApartmentId(null);
     }
@@ -144,6 +148,7 @@ export default function App() {
     if (returnAfterJob) {
       setActiveTab(returnAfterJob.tab);
       setMoreSubView(returnAfterJob.moreSubView ?? null);
+      setShowScheduleView(Boolean(returnAfterJob.scheduleView));
       if (returnAfterJob.apartmentId !== undefined) {
         setSelectedApartmentId(returnAfterJob.apartmentId);
       }
@@ -166,7 +171,7 @@ export default function App() {
   }
 
   const pageTitle: Record<TabKey, string> = {
-    today: 'Hôm nay',
+    today: showScheduleView ? 'Lịch hẹn' : 'Hôm nay',
     apartments: selectedApartmentId ? 'Chi tiết căn hộ' : 'Khách & Căn hộ',
     new_job: jobPrefill?.jobId ? 'Cập nhật công việc' : 'Tạo việc nhanh',
     stats: 'Thống kê',
@@ -263,11 +268,25 @@ export default function App() {
             onNotify={notify}
           />
         ) : activeTab === 'today' ? (
-          <TodayView
-            onOpenQuickJob={(prefill) => openQuickJob(prefill, { tab: 'today' })}
-            onOpenExcelImport={() => openMoreSubView('excel_import')}
-            onNotify={notify}
-          />
+          showScheduleView ? (
+            <ScheduleView
+              onBack={() => setShowScheduleView(false)}
+              onOpenQuickJob={(prefill) =>
+                openQuickJob(prefill, { tab: 'today', scheduleView: true })
+              }
+              onNotify={notify}
+            />
+          ) : (
+            <TodayView
+              onOpenQuickJob={(prefill) => openQuickJob(prefill, { tab: 'today' })}
+              onOpenSchedule={() => {
+                setShowScheduleView(true);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onOpenExcelImport={() => openMoreSubView('excel_import')}
+              onNotify={notify}
+            />
+          )
         ) : activeTab === 'apartments' ? (
           selectedApartmentId ? (
             <ApartmentDetailView

@@ -5,6 +5,7 @@ import type {
   Contact,
   InventoryItem,
   Job,
+  JobPhoto,
   Machine,
   Material,
   MergeCandidate,
@@ -27,6 +28,7 @@ export class WaterPurifierDB extends Dexie {
   machines!: EntityTable<Machine, 'id'>;
   contacts!: EntityTable<Contact, 'id'>;
   jobs!: EntityTable<Job, 'id'>;
+  jobPhotos!: EntityTable<JobPhoto, 'id'>;
   materials!: EntityTable<Material, 'id'>;
   packages!: EntityTable<ServicePackage, 'id'>;
   referrers!: EntityTable<Referrer, 'id'>;
@@ -89,6 +91,25 @@ export class WaterPurifierDB extends Dexie {
       mergeCandidates: 'id, normalizedKey, resolved',
       settings: 'id',
     });
+
+    // Version 4: giữ nguyên toàn bộ dữ liệu cũ, thêm bảng jobPhotos lưu ảnh hiện trạng (Blob nén)
+    this.version(4).stores({
+      apartments: 'id, project, normalizedUnitCode, ownerContactId, currentTenantContactId, updatedAt',
+      machines: 'id, apartmentId, brand, updatedAt',
+      contacts: 'id, name, phone, zaloName, role, source, referrerId',
+      jobs: 'id, apartmentId, machineId, contactId, status, contactDate, executionDate, scheduledDate, referrerId, commissionStatus',
+      jobPhotos: 'id, jobId, machineId, apartmentId, category, takenAt',
+      materials: 'id, name, group, active',
+      packages: 'id, name, targetRole, isFullSet, active',
+      referrers: 'id, name, phone',
+      templates: 'id, key',
+      notebook: 'id, updatedAt',
+      inventory: 'id, name, materialId',
+      stockMovements: 'id, materialId, type, date, jobId, receiptId',
+      reminderCycles: 'id, machineId, apartmentId, coreGroup, forDueDate, updatedAt',
+      mergeCandidates: 'id, normalizedKey, resolved',
+      settings: 'id',
+    });
   }
 }
 
@@ -118,6 +139,14 @@ export function ensureInitialized(): Promise<void> {
     const tplCount = await db.templates.count();
     if (tplCount === 0) {
       await db.templates.bulkPut(DEFAULT_TEMPLATES);
+    } else {
+      // Bổ sung các mẫu tin mới (ví dụ "Xác nhận lịch hẹn" ở Chặng 4D) mà không ghi đè mẫu người dùng đã sửa
+      for (const tpl of DEFAULT_TEMPLATES) {
+        const exists = await db.templates.where('key').equals(tpl.key).first();
+        if (!exists) {
+          await db.templates.put(tpl);
+        }
+      }
     }
   })();
   return initPromise;

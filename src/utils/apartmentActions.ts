@@ -117,16 +117,18 @@ export async function transitionApartmentTenant(params: {
 export async function deleteApartmentCascade(apartmentId: string): Promise<void> {
   await db.transaction(
     'rw',
-    [db.apartments, db.machines, db.jobs, db.reminderCycles, db.mergeCandidates],
+    [db.apartments, db.machines, db.jobs, db.jobPhotos, db.reminderCycles, db.mergeCandidates],
     async () => {
       const aptMachines = await db.machines.where('apartmentId').equals(apartmentId).toArray();
       const machineIds = aptMachines.map((m) => m.id);
       const aptJobs = await db.jobs.where('apartmentId').equals(apartmentId).toArray();
+      const aptPhotos = await db.jobPhotos.where('apartmentId').equals(apartmentId).toArray();
       const aptCycles = await db.reminderCycles.where('apartmentId').equals(apartmentId).toArray();
 
       await db.apartments.delete(apartmentId);
       if (machineIds.length) await db.machines.bulkDelete(machineIds);
       if (aptJobs.length) await db.jobs.bulkDelete(aptJobs.map((j) => j.id));
+      if (aptPhotos.length) await db.jobPhotos.bulkDelete(aptPhotos.map((p) => p.id));
       if (aptCycles.length) await db.reminderCycles.bulkDelete(aptCycles.map((c) => c.id));
 
       const candidates = await db.mergeCandidates.toArray();
@@ -190,12 +192,18 @@ export async function mergeApartmentsWithBackup(params: {
 
   await db.transaction(
     'rw',
-    [db.apartments, db.machines, db.jobs, db.reminderCycles, db.mergeCandidates],
+    [db.apartments, db.machines, db.jobs, db.jobPhotos, db.reminderCycles, db.mergeCandidates],
     async () => {
       await db.apartments.put(plan.updatedKeepApt);
       if (plan.machinesToPut.length) await db.machines.bulkPut(plan.machinesToPut);
       if (plan.machineIdsToDelete.length) await db.machines.bulkDelete(plan.machineIdsToDelete);
       if (plan.jobsToPut.length) await db.jobs.bulkPut(plan.jobsToPut);
+      // Chuyển ảnh hiện trạng thuộc căn bị gộp sang căn giữ lại
+      const allPhotos = await db.jobPhotos.toArray();
+      const photosToMove = allPhotos
+        .filter((p) => removeSet.has(p.apartmentId))
+        .map((p) => ({ ...p, apartmentId: keepApt.id }));
+      if (photosToMove.length) await db.jobPhotos.bulkPut(photosToMove);
       if (plan.cyclesToPut.length) await db.reminderCycles.bulkPut(plan.cyclesToPut);
       if (plan.cycleIdsToDelete.length) await db.reminderCycles.bulkDelete(plan.cycleIdsToDelete);
       if (plan.apartmentIdsToDelete.length) {

@@ -3,7 +3,10 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertCircle,
   BellOff,
+  BellRing,
   CalendarClock,
+  CalendarDays,
+  CalendarPlus,
   Check,
   ChevronDown,
   Clock,
@@ -31,14 +34,23 @@ import {
   formatDateVN,
   formatMoney,
   ROLE_LABELS,
+  SERVICE_LABELS,
   STATUS_LABELS,
   todayISO,
 } from '../utils/format';
 import {
   buildGoogleMapsUrl,
+  composeAppointmentConfirmMessage,
   composeMessageForDueItem,
   copyToClipboard,
 } from '../utils/messaging';
+import { buildCalendarEventFromJob, launchAddToCalendar } from '../utils/calendar';
+import {
+  findUpcomingAppointmentsWithinHours,
+  formatCountdownVN,
+  getApartmentShortLabel,
+} from '../utils/scheduler';
+import { normalizePhoneVN } from '../utils/zalo';
 import {
   markReminderSent,
   reopenStoppedReminder,
@@ -55,17 +67,25 @@ export interface QuickJobPrefill {
   contactId?: string;
   coreGroup?: 'loi_tho' | 'cum_chuc_nang' | 'loi_ro';
   status?: Job['status'];
+  scheduledDate?: string;
+  scheduledTime?: string;
 }
 
 interface TodayViewProps {
   onOpenQuickJob: (prefill?: QuickJobPrefill) => void;
+  onOpenSchedule: () => void;
   onOpenExcelImport: () => void;
   onNotify: (msg: string) => void;
 }
 
 type DueTab = 'qua_han' | 'trong_7_ngay' | 'trong_30_ngay';
 
-export function TodayView({ onOpenQuickJob, onOpenExcelImport, onNotify }: TodayViewProps) {
+export function TodayView({
+  onOpenQuickJob,
+  onOpenSchedule,
+  onOpenExcelImport,
+  onNotify,
+}: TodayViewProps) {
   const apartments = useLiveQuery(() => db.apartments.toArray(), []) ?? [];
   const machines = useLiveQuery(() => db.machines.toArray(), []) ?? [];
   const contacts = useLiveQuery(() => db.contacts.toArray(), []) ?? [];
@@ -94,6 +114,36 @@ export function TodayView({ onOpenQuickJob, onOpenExcelImport, onNotify }: Today
 
   const aptMap = useMemo(() => new Map(apartments.map((a) => [a.id, a])), [apartments]);
   const contactMap = useMemo(() => new Map(contacts.map((c) => [c.id, c])), [contacts]);
+  const pkgMap = useMemo(() => new Map(packages.map((p) => [p.id, p])), [packages]);
+
+  const upcomingSoon = useMemo(
+    () =>
+      findUpcomingAppointmentsWithinHours({
+        jobs,
+        now: new Date(),
+        withinHours: settings.calendarRemindHoursPrimary ?? 6,
+      }),
+    [jobs, settings.calendarRemindHoursPrimary]
+  );
+
+  function handleAddToCalendar(job: Job) {
+    const apt = aptMap.get(job.apartmentId);
+    const contact = contactMap.get(job.contactId);
+    const pkgName = job.packageId ? pkgMap.get(job.packageId)?.name : undefined;
+    const ev = buildCalendarEventFromJob({
+      job,
+      apartment: apt,
+      contact,
+      packageName: pkgName,
+      settings,
+    });
+    const res = launchAddToCalendar(ev, { method: settings.calendarOpenMethod ?? 'K1' });
+    onNotify(
+      res.usedMethod === 'K2'
+        ? 'Đã tải file .ics lịch hẹn!'
+        : 'Đang mở ứng dụng Lịch điện thoại...'
+    );
+  }
 
   const [dueTab, setDueTab] = useState<DueTab>('qua_han');
   const [visibleLimit, setVisibleLimit] = useState(20);
@@ -413,13 +463,26 @@ export function TodayView({ onOpenQuickJob, onOpenExcelImport, onNotify }: Today
               {contact?.name || 'Khách hàng'}
             </div>
             <div className="mt-0.5 text-xs text-slate-500">
-              {job.scheduledDate ? `Hẹn: ${formatDateVN(job.scheduledDate)}` : `Liên hệ: ${formatDateVN(job.contactDate)}`}
+              {job.scheduledDate
+                ? `Hẹn: ${job.scheduledTime ? `${job.scheduledTime} • ` : ''}${formatDateVN(job.scheduledDate)}`
+                : `Liên hệ: ${formatDateVN(job.contactDate)}`}
               {job.collectedAmount > 0 ? ` • ${formatMoney(job.collectedAmount)}` : job.quotedPrice ? ` • Báo giá ${formatMoney(job.quotedPrice)}` : ''}
             </div>
             {job.notes && (
               <p className="mt-1 line-clamp-2 text-xs text-slate-600">{job.notes}</p>
             )}
           </button>
+          {job.status === 'hen' && (
+            <button
+              type="button"
+              onClick={() => handleAddToCalendar(job)}
+              className="flex h-9 shrink-0 items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-2.5 text-[11px] font-bold text-sky-800 active:bg-sky-100"
+              title="Thêm vào lịch điện thoại"
+            >
+              <CalendarPlus className="h-3.5 w-3.5" />
+              Lịch
+            </button>
+          )}
         </div>
 
         <div className="grid grid-cols-4 gap-1.5">
@@ -430,7 +493,16 @@ export function TodayView({ onOpenQuickJob, onOpenExcelImport, onNotify }: Today
                 contact,
                 apartment: apt,
                 subtitle: `${aptLabel} • ${STATUS_LABELS[job.status]}`,
-                initialMessage: `Chào anh/chị ${contact?.name || ''}, em bên dịch vụ máy lọc nước nhắn xác nhận lịch làm căn ${aptLabel} ạ.`,
+                initialMessage:
+                  job.status === 'hen'
+                    ? composeAppointmentConfirmMessage({
+                        contact,
+                        apartment: apt,
+                        scheduledDate: job.scheduledDate,
+                        scheduledTime: job.scheduledTime,
+                        templates,
+                      })
+                    : `Chào anh/chị ${contact?.name || ''}, em bên dịch vụ máy lọc nước nhắn hỏi thăm căn ${aptLabel} ạ.`,
               })
             }
             className="flex h-10 items-center justify-center gap-1 rounded-xl bg-sky-600 text-xs font-bold text-white"
@@ -485,6 +557,123 @@ export function TodayView({ onOpenQuickJob, onOpenExcelImport, onNotify }: Today
 
   return (
     <div className="space-y-5 pb-6">
+      {/* THẺ ĐỎ ĐẦU MÀN HÔM NAY: SẮP ĐẾN HẸN (còn ≤ 6 tiếng tới giờ hẹn) */}
+      {upcomingSoon.length > 0 && (
+        <section className="rounded-3xl border-2 border-rose-500 bg-rose-600 p-4 text-white shadow-lg space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <BellRing className="h-5 w-5 animate-pulse" />
+              <h2 className="text-base font-black">Sắp đến hẹn ({upcomingSoon.length})</h2>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenSchedule}
+              className="rounded-xl bg-white/20 px-2.5 py-1 text-xs font-extrabold text-white active:bg-white/30"
+            >
+              Xem Lịch
+            </button>
+          </div>
+
+          <div className="space-y-2.5">
+            {upcomingSoon.map((up) => {
+              const apt = aptMap.get(up.job.apartmentId);
+              const contact = contactMap.get(up.job.contactId);
+              const unitLabel = getApartmentShortLabel(apt);
+              const phone = normalizePhoneVN(contact?.phone);
+              const mapsUrl = apt ? buildGoogleMapsUrl(apt) : undefined;
+              const serviceText =
+                up.job.serviceTypes.map((s) => SERVICE_LABELS[s]).join(', ') || 'Thay lõi lọc';
+
+              return (
+                <div
+                  key={up.job.id}
+                  className="rounded-2xl bg-white p-3 text-slate-900 shadow-xs space-y-2.5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onOpenQuickJob({ jobId: up.job.id })}
+                    className="w-full text-left"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="rounded-lg bg-rose-100 px-2 py-0.5 text-xs font-black text-rose-800">
+                        {up.scheduledTime} • {formatCountdownVN(up.minutesUntilStart)}
+                      </span>
+                      <span className="text-xs font-bold text-slate-500">
+                        {formatDateVN(up.scheduledDate)}
+                      </span>
+                    </div>
+                    <div className="mt-1 text-base font-extrabold text-slate-900">
+                      {unitLabel} • {contact?.name || 'Khách hàng'}
+                    </div>
+                    <div className="text-xs text-slate-600">
+                      {apt?.project} • {serviceText}
+                      {up.job.collectedAmount > 0 ? ` • ${formatMoney(up.job.collectedAmount)}` : ''}
+                    </div>
+                  </button>
+
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setMessageTarget({
+                          contact,
+                          apartment: apt,
+                          subtitle: `Xác nhận hẹn ${up.scheduledTime} • ${unitLabel}`,
+                          initialMessage: composeAppointmentConfirmMessage({
+                            contact,
+                            apartment: apt,
+                            scheduledDate: up.scheduledDate,
+                            scheduledTime: up.scheduledTime,
+                            templates,
+                          }),
+                        })
+                      }
+                      className="flex h-10 items-center justify-center gap-1 rounded-xl bg-rose-600 text-xs font-extrabold text-white active:bg-rose-700"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      Xác nhận
+                    </button>
+
+                    {mapsUrl ? (
+                      <a
+                        href={mapsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex h-10 items-center justify-center gap-1 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700"
+                      >
+                        <MapPin className="h-3.5 w-3.5 text-rose-500" />
+                        Bản đồ
+                      </a>
+                    ) : (
+                      <span />
+                    )}
+
+                    {phone ? (
+                      <a
+                        href={`tel:${phone}`}
+                        className="flex h-10 items-center justify-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-extrabold text-emerald-800"
+                      >
+                        <Phone className="h-3.5 w-3.5" />
+                        Gọi
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleAddToCalendar(up.job)}
+                        className="flex h-10 items-center justify-center gap-1 rounded-xl border border-sky-200 bg-sky-50 text-xs font-bold text-sky-800"
+                      >
+                        <CalendarPlus className="h-3.5 w-3.5" />
+                        Lịch
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* Nếu chưa có dữ liệu khách nào -> gợi ý nhập Excel nhanh */}
       {isEmptyDB && (
         <div className="rounded-3xl bg-gradient-to-br from-sky-600 to-sky-700 p-5 text-white shadow-md space-y-3">
@@ -540,14 +729,19 @@ export function TodayView({ onOpenQuickJob, onOpenExcelImport, onNotify }: Today
 
       {/* PHẦN 1: LỊCH THI CÔNG HÔM NAY & NGÀY MAI */}
       <section className="space-y-2.5">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-base font-extrabold text-slate-900">
             <CalendarClock className="h-5 w-5 text-sky-600" />
             1. Lịch thi công hôm nay & ngày mai
           </h2>
-          <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-extrabold text-sky-800">
-            {dashboard.scheduledToday.length + dashboard.scheduledTomorrow.length}
-          </span>
+          <button
+            type="button"
+            onClick={onOpenSchedule}
+            className="flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-sky-100 px-3 text-xs font-extrabold text-sky-800 active:bg-sky-200"
+          >
+            <CalendarDays className="h-4 w-4" />
+            Lịch ({dashboard.scheduledToday.length + dashboard.scheduledTomorrow.length + dashboard.scheduledOther.length})
+          </button>
         </div>
 
         {dashboard.scheduledToday.length === 0 && dashboard.scheduledTomorrow.length === 0 ? (

@@ -1,4 +1,13 @@
-import type { ContactRole, CoreGroup, CustomerSource, JobStatus, MaterialGroup, ServiceType } from '../types/models';
+import type {
+  ContactRole,
+  CoreGroup,
+  CustomerSource,
+  DayOfWeekKey,
+  JobPhotoCategory,
+  JobStatus,
+  MaterialGroup,
+  ServiceType,
+} from '../types/models';
 
 export function formatMoney(amount: number | undefined | null): string {
   const n = Math.round(Number(amount) || 0);
@@ -82,3 +91,31 @@ export const CORE_GROUP_LABELS: Record<CoreGroup, string> = {
   cum_chuc_nang: 'Cụm chức năng 5-10',
   loi_ro: 'Lõi RO',
 };
+
+export const JOB_PHOTO_CATEGORY_LABELS: Record<JobPhotoCategory, string> = {
+  truoc: 'Trước khi làm',
+  sau: 'Sau khi làm',
+  loi_cu: 'Lõi cũ',
+  tem_may: 'Tem máy',
+  khac: 'Khác',
+};
+
+export const DAY_OF_WEEK_LABELS: Record<DayOfWeekKey, string> = {
+  mon: 'Thứ 2',
+  tue: 'Thứ 3',
+  wed: 'Thứ 4',
+  thu: 'Thứ 5',
+  fri: 'Thứ 6',
+  sat: 'Thứ 7',
+  sun: 'Chủ nhật',
+};
+
+export const ALL_DAYS_ORDER: DayOfWeekKey[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+
+export function formatBytesVN(bytes: number): string {
+  if (!bytes || bytes <= 0) return '0 KB';
+  if (bytes < 1024 * 1024) {
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(2).replace('.', ',')} MB`;
+}

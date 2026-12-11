@@ -1,10 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
+  AlertTriangle,
   ArrowLeft,
+  CalendarPlus,
   Check,
   CheckCircle2,
+  Clock,
+  Info,
   Minus,
+  Navigation,
   Plus,
   Search,
   Sparkles,
@@ -33,6 +38,7 @@ import { normalizeUnitCode } from '../utils/excelImporter';
 import { buildZaloAutoKeyword, normalizePhoneVN } from '../utils/zalo';
 import {
   CORE_GROUP_LABELS,
+  formatDateVN,
   formatMoney,
   MATERIAL_GROUP_LABELS,
   ROLE_LABELS,
@@ -43,6 +49,15 @@ import {
 } from '../utils/format';
 import { finishReminderCyclesForJob } from '../utils/reminderActions';
 import { cleanResolvedReviewFlags } from '../utils/reviewEngine';
+import {
+  checkScheduleConflicts,
+  getDefaultDurationForServices,
+  QUICK_TIME_GROUPS,
+  suggestAvailableSlots,
+} from '../utils/scheduler';
+import { buildCalendarEventFromJob, launchAddToCalendar } from '../utils/calendar';
+import { PhotoCaptureModal } from './PhotoCaptureModal';
+import { PhotoGallery } from './PhotoGallery';
 import type { QuickJobPrefill } from './TodayView';
 
 interface QuickJobFormProps {
@@ -97,6 +112,7 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
   const apartments = useLiveQuery(() => db.apartments.toArray(), []) ?? [];
   const machines = useLiveQuery(() => db.machines.toArray(), []) ?? [];
   const contacts = useLiveQuery(() => db.contacts.toArray(), []) ?? [];
+  const allJobs = useLiveQuery(() => db.jobs.toArray(), []) ?? [];
   const materials = useLiveQuery(() => db.materials.toArray(), []) ?? [];
   const packages = useLiveQuery(() => db.packages.toArray(), []) ?? [];
   const referrers = useLiveQuery(() => db.referrers.toArray(), []) ?? [];
@@ -145,7 +161,10 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
 
   const [status, setStatus] = useState<JobStatus>(prefill?.status ?? 'hen');
   const [contactDate, setContactDate] = useState(todayISO());
-  const [scheduledDate, setScheduledDate] = useState(todayISO());
+  const [scheduledDate, setScheduledDate] = useState(prefill?.scheduledDate ?? todayISO());
+  const [scheduledTime, setScheduledTime] = useState(prefill?.scheduledTime ?? '09:00');
+  const [durationInput, setDurationInput] = useState('45');
+  const [durationTouched, setDurationTouched] = useState(false);
   const [executionDate, setExecutionDate] = useState(todayISO());
   const [notes, setNotes] = useState('');
 
@@ -155,13 +174,30 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
 
   // Hộp thoại hỏi bổ sung SĐT / Vai trò sau khi chuyển "Đã xong"
   const [postDonePrompt, setPostDonePrompt] = useState<{
+    jobId: string;
     contactId: string;
     apartmentId: string;
+    machineId?: string;
     contactName: string;
     needPhone: boolean;
     needRole: boolean;
     phoneValue: string;
     roleValue: ContactRole;
+  } | null>(null);
+
+  // Màn hình chụp ảnh hiện trạng sau khi chuyển "Đã xong"
+  const [postDonePhotoModal, setPostDonePhotoModal] = useState<{
+    jobId: string;
+    apartmentId: string;
+    machineId?: string;
+  } | null>(null);
+
+  // Hộp thoại "Thêm vào lịch điện thoại" sau khi lưu việc Hẹn
+  const [postScheduledModal, setPostScheduledModal] = useState<{
+    job: Job;
+    apartment?: Apartment;
+    contact?: Contact;
+    packageName?: string;
   } | null>(null);
 
   const [saving, setSaving] = useState(false);
@@ -191,6 +227,14 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
       setStatus(existing.status);
       setContactDate(existing.contactDate || todayISO());
       setScheduledDate(existing.scheduledDate || todayISO());
+      setScheduledTime(existing.scheduledTime || '09:00');
+      setDurationInput(
+        String(
+          existing.durationMinutes ||
+            getDefaultDurationForServices(existing.serviceTypes ?? [], settings)
+        )
+      );
+      setDurationTouched(Boolean(existing.durationMinutes));
       setExecutionDate(existing.executionDate || todayISO());
       setNotes(existing.notes ?? '');
 
@@ -200,7 +244,82 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
   }, [prefill?.jobId, loadedJobId]);
 
   const contactById = useMemo(() => new Map(contacts.map((c) => [c.id, c])), [contacts]);
+  const aptById = useMemo(() => new Map(apartments.map((a) => [a.id, a])), [apartments]);
   const referrerById = useMemo(() => new Map(referrers.map((r) => [r.id, r])), [referrers]);
+
+  // Tự cập nhật thời lượng mặc định theo loại việc khi người dùng chưa sửa tay
+  const effectiveDurationMinutes = useMemo(() => {
+    if (durationTouched) {
+      return Math.max(10, Number(durationInput.replace(/[^\d]/g, '')) || 45);
+    }
+    return getDefaultDurationForServices(serviceTypes, settings);
+  }, [durationTouched, durationInput, serviceTypes, settings]);
+
+  // Căn hộ đang chọn (hoặc căn hộ tạm khi tạo mới) để tính trùng lịch & gộp tuyến
+  const candidateApartmentForSchedule = useMemo(() => {
+    if (aptMode === 'existing') return selectedAptId ? aptById.get(selectedAptId) : undefined;
+    if (!newProject.trim() && !newUnitCode.trim() && !newDetailAddr.trim()) return undefined;
+    return {
+      id: '__new__',
+      project: newProject.trim() || 'Nhà riêng',
+      unitCode: newUnitCode.trim(),
+      normalizedUnitCode: normalizeUnitCode(newUnitCode.trim()),
+      detailAddress: newDetailAddr.trim() || newUnitCode.trim(),
+    };
+  }, [aptMode, selectedAptId, aptById, newProject, newUnitCode, newDetailAddr]);
+
+  const scheduleConflicts = useMemo(() => {
+    if (status !== 'hen' || !scheduledDate || !scheduledTime) return [];
+    return checkScheduleConflicts({
+      date: scheduledDate,
+      startTime: scheduledTime,
+      durationMinutes: effectiveDurationMinutes,
+      apartment: candidateApartmentForSchedule,
+      existingJobs: allJobs,
+      apartmentsById: aptById,
+      contactsById: contactById,
+      settings,
+      excludeJobId: prefill?.jobId,
+    });
+  }, [
+    status,
+    scheduledDate,
+    scheduledTime,
+    effectiveDurationMinutes,
+    candidateApartmentForSchedule,
+    allJobs,
+    aptById,
+    contactById,
+    settings,
+    prefill?.jobId,
+  ]);
+
+  const slotSuggestions = useMemo(() => {
+    if (status !== 'hen' || !scheduledDate) return [];
+    return suggestAvailableSlots({
+      date: scheduledDate,
+      preferredTime: scheduledTime,
+      durationMinutes: effectiveDurationMinutes,
+      apartment: candidateApartmentForSchedule,
+      existingJobs: allJobs,
+      apartmentsById: aptById,
+      contactsById: contactById,
+      settings,
+      excludeJobId: prefill?.jobId,
+      maxSuggestions: 3,
+    });
+  }, [
+    status,
+    scheduledDate,
+    scheduledTime,
+    effectiveDurationMinutes,
+    candidateApartmentForSchedule,
+    allJobs,
+    aptById,
+    contactById,
+    settings,
+    prefill?.jobId,
+  ]);
   const selectedApt = useMemo(
     () => apartments.find((a) => a.id === selectedAptId),
     [apartments, selectedAptId]
@@ -579,6 +698,8 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
         id: jobId,
         contactDate,
         scheduledDate: status === 'hen' ? scheduledDate : existingJob?.scheduledDate,
+        scheduledTime: status === 'hen' ? scheduledTime || undefined : existingJob?.scheduledTime,
+        durationMinutes: status === 'hen' ? effectiveDurationMinutes : existingJob?.durationMinutes,
         executionDate: status === 'da_xong' ? executionDate : existingJob?.executionDate,
         apartmentId: aptId,
         machineId,
@@ -616,14 +737,38 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
         status,
       });
 
-      // Nếu chuyển "Đã xong" mà thiếu SĐT hoặc căn chưa rõ vai trò Chủ/Thuê -> hiện hộp thoại hỏi nhanh!
+      // Luồng sau khi lưu:
+      // 1) Trạng thái "Hẹn" -> hiện hộp thoại "Thêm vào lịch điện thoại"
+      if (status === 'hen') {
+        const [savedApt, savedCt] = await Promise.all([
+          db.apartments.get(aptId),
+          contactId ? db.contacts.get(contactId) : Promise.resolve(undefined),
+        ]);
+        const pkgName = selectedPackageId
+          ? packages.find((p) => p.id === selectedPackageId)?.name
+          : undefined;
+        setPostScheduledModal({
+          job: jobRecord,
+          apartment: savedApt,
+          contact: savedCt,
+          packageName: pkgName,
+        });
+        onNotify(isEditing ? 'Đã cập nhật lịch hẹn!' : 'Đã lưu lịch hẹn mới!');
+        return;
+      }
+
+      // 2) Trạng thái "Đã xong" -> hỏi SĐT/Vai trò nếu thiếu, rồi mở màn hình "Chụp ảnh hiện trạng" (bỏ qua được)
+      const transitionedToDone =
+        status === 'da_xong' && (!existingJob || existingJob.status !== 'da_xong');
       const needPhone = status === 'da_xong' && !finalContactPhone;
       const needRole = status === 'da_xong' && finalRole === 'chua_ro';
 
       if ((needPhone || needRole) && contactId) {
         setPostDonePrompt({
+          jobId,
           contactId,
           apartmentId: aptId,
+          machineId,
           contactName: finalContactName || 'Khách hàng',
           needPhone,
           needRole,
@@ -631,6 +776,9 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
           roleValue: 'chua_ro',
         });
         onNotify('Đã lưu việc "Đã xong"!');
+      } else if (transitionedToDone) {
+        setPostDonePhotoModal({ jobId, apartmentId: aptId, machineId });
+        onNotify('Đã lưu việc "Đã xong"! Bạn có thể chụp ảnh hiện trạng hoặc bỏ qua.');
       } else {
         onNotify(isEditing ? 'Đã cập nhật công việc!' : 'Đã lưu công việc mới!');
         onDone();
@@ -662,9 +810,53 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
       });
     }
 
+    const nextPhotoPrompt = {
+      jobId: postDonePrompt.jobId,
+      apartmentId: postDonePrompt.apartmentId,
+      machineId: postDonePrompt.machineId,
+    };
     setPostDonePrompt(null);
     onNotify('Đã bổ sung thông tin khách hàng!');
-    onDone();
+    setPostDonePhotoModal(nextPhotoPrompt);
+  }
+
+  function handleAddCurrentToCalendar() {
+    const pkgName = selectedPackageId
+      ? packages.find((p) => p.id === selectedPackageId)?.name
+      : undefined;
+    const tempJob: Job = {
+      id: prefill?.jobId || 'temp',
+      apartmentId: selectedAptId || '',
+      contactId: selectedContactId || '',
+      serviceTypes,
+      items,
+      totalCost: effectiveCost,
+      totalRefPrice: itemsRefSum,
+      collectedAmount: collectedNum,
+      commissionAmount: effectiveCommission,
+      profit,
+      status: 'hen',
+      coreGroupsReplaced: coreGroups,
+      scheduledDate,
+      scheduledTime,
+      durationMinutes: effectiveDurationMinutes,
+      notes: notes.trim() || undefined,
+      createdAt: '',
+      updatedAt: '',
+    };
+    const ev = buildCalendarEventFromJob({
+      job: tempJob,
+      apartment: selectedApt,
+      contact: activeContact,
+      packageName: pkgName,
+      settings,
+    });
+    const res = launchAddToCalendar(ev, { method: settings.calendarOpenMethod ?? 'K1' });
+    onNotify(
+      res.usedMethod === 'K2'
+        ? 'Đã tải file .ics lịch hẹn về máy!'
+        : 'Đang mở ứng dụng Lịch điện thoại...'
+    );
   }
 
   const normalizedPreview = newUnitCode.trim() ? normalizeUnitCode(newUnitCode) : '';
@@ -1363,6 +1555,152 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
           )}
         </div>
 
+        {/* GIỜ HẸN, THỜI LƯỢNG, BÁO TRÙNG & GỢI Ý GIỜ TRỐNG (khi trạng thái Hẹn) */}
+        {status === 'hen' && (
+          <div className="space-y-3 rounded-2xl border border-sky-200 bg-sky-50/50 p-3">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="mb-1 flex items-center gap-1 text-xs font-bold text-sky-900">
+                  <Clock className="h-3.5 w-3.5" />
+                  Giờ bắt đầu
+                </label>
+                <input
+                  type="time"
+                  value={scheduledTime}
+                  onChange={(e) => setScheduledTime(e.target.value)}
+                  className="h-11 w-full rounded-xl border border-sky-300 bg-white px-3 text-base font-extrabold text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-sky-900">
+                  Thời lượng (phút)
+                </label>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={10}
+                  max={480}
+                  value={durationTouched ? durationInput : String(effectiveDurationMinutes)}
+                  onChange={(e) => {
+                    setDurationTouched(true);
+                    setDurationInput(e.target.value);
+                  }}
+                  className="h-11 w-full rounded-xl border border-sky-300 bg-white px-3 text-base font-extrabold text-slate-900"
+                />
+              </div>
+            </div>
+
+            {/* Nút chọn nhanh giờ Sáng / Chiều / Tối */}
+            <div className="space-y-1.5">
+              {QUICK_TIME_GROUPS.map((grp) => (
+                <div key={grp.label} className="flex items-center gap-1.5">
+                  <span className="w-11 shrink-0 text-[11px] font-bold text-slate-500">
+                    {grp.label}
+                  </span>
+                  <div className="flex flex-1 flex-wrap gap-1.5">
+                    {grp.times.map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => setScheduledTime(t)}
+                        className={`h-8 rounded-lg px-2.5 text-xs font-extrabold ${
+                          scheduledTime === t
+                            ? 'bg-sky-600 text-white shadow-2xs'
+                            : 'border border-slate-200 bg-white text-slate-700'
+                        }`}
+                      >
+                        {t.replace(':00', 'h')}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* CẢNH BÁO TRÙNG LỊCH (KHUNG ĐỎ) */}
+            {scheduleConflicts.length > 0 && (
+              <div className="rounded-xl border-2 border-rose-400 bg-rose-50 p-3 space-y-1.5">
+                <div className="flex items-center gap-1.5 text-xs font-extrabold text-rose-800">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
+                  Cảnh báo trùng lịch (đã tính thời lượng + di chuyển)!
+                </div>
+                {scheduleConflicts.map((c) => (
+                  <div
+                    key={c.job.id}
+                    className="rounded-lg bg-white/90 px-2.5 py-1.5 text-xs font-bold text-rose-900 border border-rose-200"
+                  >
+                    Trùng lịch với {c.unitLabel} – {c.contactName} – {c.timeRange}
+                    <span className="block text-[11px] font-medium text-rose-700">
+                      {c.isDirectOverlap
+                        ? 'Chồng giờ trực tiếp'
+                        : `Cần ${c.travelMinutes} phút di chuyển (${c.sameBuilding ? 'cùng tòa' : 'khác khu vực'})`}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* GỢI Ý 3 GIỜ TRỐNG GẦN NHẤT (ưu tiên Gộp tuyến) */}
+            {slotSuggestions.length > 0 && (
+              <div className="space-y-1.5 pt-0.5">
+                <div className="flex items-center gap-1 text-[11px] font-bold text-slate-600">
+                  <Navigation className="h-3.5 w-3.5 text-emerald-600" />
+                  Gợi ý giờ trống gần nhất (bấm để chọn nhanh):
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  {slotSuggestions.map((slot) => (
+                    <button
+                      key={`${slot.date}-${slot.startTime}`}
+                      type="button"
+                      onClick={() => {
+                        setScheduledDate(slot.date);
+                        setScheduledTime(slot.startTime);
+                        onNotify(
+                          `Đã chọn ${slot.startTime} ngày ${formatDateVN(slot.date)}${slot.reason ? ` (${slot.reason})` : ''}`
+                        );
+                      }}
+                      className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs font-bold active:scale-[0.99] ${
+                        slot.isRouteGrouped
+                          ? 'border-emerald-300 bg-emerald-50 text-emerald-950'
+                          : 'border-slate-200 bg-white text-slate-800'
+                      }`}
+                    >
+                      <div>
+                        <span className="font-extrabold">
+                          {slot.startTime}–{slot.endTime}
+                        </span>{' '}
+                        <span className="text-slate-500">
+                          {slot.isSameDay ? '(cùng ngày)' : `(${formatDateVN(slot.date)})`}
+                        </span>
+                        {slot.reason && (
+                          <span className="ml-1.5 inline-block rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
+                            {slot.reason}
+                          </span>
+                        )}
+                      </div>
+                      <span className="shrink-0 text-[11px] font-extrabold text-sky-700">
+                        Chọn
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Nút Thêm vào lịch điện thoại trực tiếp khi đang xem/sửa việc Hẹn */}
+            {isEditing && (
+              <button
+                type="button"
+                onClick={handleAddCurrentToCalendar}
+                className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-sky-300 bg-white text-xs font-extrabold text-sky-800 active:bg-sky-50"
+              >
+                <CalendarPlus className="h-4 w-4" />
+                Thêm vào lịch điện thoại
+              </button>
+            )}
+          </div>
+        )}
+
         <div>
           <label className="mb-1 block text-xs font-semibold text-slate-600">Ghi chú</label>
           <textarea
@@ -1374,6 +1712,18 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
           />
         </div>
       </section>
+
+      {/* Thư viện Ảnh hiện trạng khi đang xem/sửa 1 công việc */}
+      {isEditing && prefill?.jobId && selectedAptId && (
+        <PhotoGallery
+          apartmentId={selectedAptId}
+          jobId={prefill.jobId}
+          machineId={selectedMachineId || undefined}
+          title="Ảnh hiện trạng công việc"
+          shareCaption={`Ảnh máy lọc nước ${selectedApt?.normalizedUnitCode || selectedApt?.unitCode || ''}`}
+          onNotify={onNotify}
+        />
+      )}
 
       {/* Nút Lưu lớn 1 tay */}
       <button
@@ -1520,8 +1870,13 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
               <button
                 type="button"
                 onClick={() => {
+                  const nextPhoto = {
+                    jobId: postDonePrompt.jobId,
+                    apartmentId: postDonePrompt.apartmentId,
+                    machineId: postDonePrompt.machineId,
+                  };
                   setPostDonePrompt(null);
-                  onDone();
+                  setPostDonePhotoModal(nextPhoto);
                 }}
                 className="h-12 rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-600"
               >
@@ -1537,6 +1892,113 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
             </div>
           </div>
         </div>
+      )}
+
+      {/* Hộp thoại "Thêm vào lịch điện thoại" ngay sau khi lưu việc trạng thái Hẹn */}
+      {postScheduledModal && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-3 sm:items-center">
+          <div className="w-full max-w-md rounded-3xl bg-white p-5 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-sky-100 text-sky-700">
+                <CalendarPlus className="h-6 w-6" />
+              </span>
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">
+                  Đã lưu lịch hẹn!
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  {postScheduledModal.job.scheduledTime || '09:00'} •{' '}
+                  {formatDateVN(postScheduledModal.job.scheduledDate)} •{' '}
+                  {postScheduledModal.apartment?.normalizedUnitCode ||
+                    postScheduledModal.apartment?.unitCode ||
+                    postScheduledModal.apartment?.project}{' '}
+                  ({postScheduledModal.contact?.name || 'Khách'})
+                </p>
+              </div>
+            </div>
+
+            {!settings.calendarHintDismissed && (
+              <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 space-y-1.5">
+                <div className="flex items-start gap-1.5 font-bold">
+                  <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                  <span>Mẹo nhắc trước 6 giờ trên Google Calendar (chỉ hiện 1 lần):</span>
+                </div>
+                <p className="leading-relaxed">
+                  Vào <strong>Google Calendar &gt; Cài đặt &gt; Thông báo mặc định &gt; thêm 6 giờ trước</strong> để điện thoại luôn báo nhắc đúng giờ.
+                </p>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await db.settings.put({
+                      ...DEFAULT_SETTINGS,
+                      ...settings,
+                      id: 'main',
+                      calendarHintDismissed: true,
+                    });
+                  }}
+                  className="text-[11px] font-extrabold text-amber-800 underline"
+                >
+                  Đã hiểu, không hiện lại
+                </button>
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const ev = buildCalendarEventFromJob({
+                    job: postScheduledModal.job,
+                    apartment: postScheduledModal.apartment,
+                    contact: postScheduledModal.contact,
+                    packageName: postScheduledModal.packageName,
+                    settings,
+                  });
+                  const res = launchAddToCalendar(ev, {
+                    method: settings.calendarOpenMethod ?? 'K1',
+                  });
+                  onNotify(
+                    res.usedMethod === 'K2'
+                      ? 'Đã tải file .ics lịch hẹn về máy!'
+                      : 'Đang mở ứng dụng Lịch điện thoại...'
+                  );
+                }}
+                className="flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-sky-600 text-base font-extrabold text-white shadow-sm active:bg-sky-700"
+              >
+                <CalendarPlus className="h-5 w-5" />
+                Thêm vào lịch điện thoại
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setPostScheduledModal(null);
+                  onDone();
+                }}
+                className="h-11 w-full rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-700"
+              >
+                Xong, quay lại
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Màn hình Chụp ảnh hiện trạng sau khi chuyển việc sang "Đã xong" (bỏ qua được) */}
+      {postDonePhotoModal && (
+        <PhotoCaptureModal
+          apartmentId={postDonePhotoModal.apartmentId}
+          jobId={postDonePhotoModal.jobId}
+          machineId={postDonePhotoModal.machineId}
+          title="Chụp ảnh hiện trạng"
+          subtitle="Chụp ảnh Trước/Sau/Lõi cũ/Tem máy để gửi khách qua Zalo hoặc lưu hồ sơ (có thể Bỏ qua)."
+          showSkip={true}
+          onClose={() => {
+            setPostDonePhotoModal(null);
+            onDone();
+          }}
+          onNotify={onNotify}
+        />
       )}
     </div>
   );

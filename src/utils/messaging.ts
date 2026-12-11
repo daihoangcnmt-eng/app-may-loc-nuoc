@@ -8,7 +8,7 @@ import type {
 } from '../types/models';
 import type { EnrichedDueItem } from './dueEngine';
 import { formatOverdueLabel } from './dueEngine';
-import { CORE_GROUP_LABELS, formatMoney } from './format';
+import { CORE_GROUP_LABELS, formatDateVN, formatMoney } from './format';
 import {
   getEffectiveNoPhoneMethod,
   getEffectiveWithPhoneMethod,
@@ -131,6 +131,8 @@ export function renderTemplateString(
     gia_tham_khao?: string;
     qua_han?: string;
     danh_sach_vat_tu?: string;
+    ngay?: string;
+    gio?: string;
   }
 ): string {
   const rendered = templateBody
@@ -141,8 +143,37 @@ export function renderTemplateString(
     .replace(/\{gia_goi\}/g, vars.gia_goi || '300.000đ')
     .replace(/\{gia_tham_khao\}/g, vars.gia_tham_khao || '—')
     .replace(/\{qua_han\}/g, vars.qua_han || 'đến hạn')
-    .replace(/\{danh_sach_vat_tu\}/g, vars.danh_sach_vat_tu || '- Theo thực tế máy');
+    .replace(/\{danh_sach_vat_tu\}/g, vars.danh_sach_vat_tu || '- Theo thực tế máy')
+    .replace(/\{ngay\}/g, vars.ngay || 'hôm nay')
+    .replace(/\{gio\}/g, vars.gio || 'theo lịch hẹn');
   return cleanMessageText(rendered);
+}
+
+export function composeAppointmentConfirmMessage(params: {
+  contact?: Contact;
+  apartment?: Apartment;
+  scheduledDate?: string;
+  scheduledTime?: string;
+  templates: MessageTemplate[];
+}): string {
+  const tpl = params.templates.find((t) => t.key === 'xac_nhan_lich_hen');
+  const body =
+    tpl?.body ??
+    'Chào anh/chị {ten}, em xin phép xác nhận lịch hẹn qua làm máy lọc nước căn {ma_can} vào lúc {gio} ngày {ngay} ạ. Anh/chị xác nhận giúp em để em chuẩn bị đầy đủ lõi qua đúng giờ nhé!';
+
+  const rawLoc =
+    params.apartment?.normalizedUnitCode ||
+    params.apartment?.unitCode ||
+    params.apartment?.detailAddress ||
+    'nhà mình';
+
+  return renderTemplateString(body, {
+    ten: cleanMessageText(params.contact?.name || 'anh/chị'),
+    ma_can: formatPlaceName(rawLoc),
+    du_an: formatPlaceName(params.apartment?.project || ''),
+    ngay: params.scheduledDate ? formatDateVN(params.scheduledDate) : 'hôm nay',
+    gio: params.scheduledTime || 'đã hẹn',
+  });
 }
 
 export function composeMessageForDueItem(params: {

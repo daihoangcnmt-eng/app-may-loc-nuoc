@@ -69,6 +69,7 @@ import {
 import { buildZaloAutoKeyword, normalizePhoneVN } from '../utils/zalo';
 import { ApartmentFormModal } from './ApartmentFormModal';
 import { MessageSheet } from './MessageSheet';
+import { PhotoGallery } from './PhotoGallery';
 import type { QuickJobPrefill } from './TodayView';
 
 interface ApartmentDetailViewProps {
@@ -1345,6 +1346,15 @@ export function ApartmentDetailView({
           </div>
         )}
       </section>
+
+      {/* KHỐI ẢNH HIỆN TRẠNG CĂN HỘ */}
+      <PhotoGallery
+        apartmentId={apartment.id}
+        machineId={aptMachines[0]?.id}
+        title="Ảnh hiện trạng"
+        shareCaption={`Ảnh hiện trạng máy lọc nước căn ${unitTitle} (${apartment.project})`}
+        onNotify={onNotify}
+      />
 
       {/* KHỐI LỊCH SỬ VIỆC (mới nhất trên cùng, bấm vào mở sửa việc) */}
       <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
