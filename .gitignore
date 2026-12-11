@@ -16,6 +16,7 @@ dist-ssr/
 # Environment & OS files
 .env
 .env.*
+*.local
 .DS_Store
 Thumbs.db
 *.log
