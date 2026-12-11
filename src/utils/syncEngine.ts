@@ -15,6 +15,7 @@ import type {
 } from '../types/models';
 import { APP_VERSION_SHORT } from './appVersion';
 import { downloadFullBackup } from './backup';
+import { maybeRunAutoDailyDriveBackup } from './driveBackup';
 import {
   deleteDriveFile,
   downloadDeviceSnapshotFromDrive,
@@ -194,7 +195,11 @@ function scheduleDebouncedSync() {
  * - Gắn Dexie local mutation hook (5s debounce, có cờ chống vòng lặp!)
  * - Gắn visibilitychange & online listener
  */
-export async function initSyncEngine(): Promise<{ redirectError?: GoogleAuthErrorInfo; redirectSignedIn?: boolean }> {
+export async function initSyncEngine(): Promise<{
+  redirectError?: GoogleAuthErrorInfo;
+  redirectSignedIn?: boolean;
+  redirectPostAction?: string;
+}> {
   if (initialized) return {};
   initialized = true;
 
@@ -272,6 +277,7 @@ export async function initSyncEngine(): Promise<{ redirectError?: GoogleAuthErro
   return {
     redirectError: redirectRes.error,
     redirectSignedIn: Boolean(redirectRes.session),
+    redirectPostAction: redirectRes.postAction,
   };
 }
 
@@ -726,6 +732,9 @@ export async function runSyncNow(options?: {
       lastSyncedAt: syncedAtISO,
       lastError: null,
     });
+
+    // Tự động sao lưu 1 lần/ngày lên thư mục Google Drive (im lặng, chỉ chạy nếu đã cấp quyền drive.file & hôm nay chưa máy nào sao lưu)
+    void maybeRunAutoDailyDriveBackup();
 
     return {
       ok: true,

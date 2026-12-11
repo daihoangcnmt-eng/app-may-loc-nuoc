@@ -27,6 +27,10 @@ export interface SharedAppSettings {
   travelMinutesSameBuilding?: number;
   calendarRemindHoursPrimary?: number;
   calendarRemindHoursSecondary?: number;
+  driveBackupFolderId?: string;
+  driveBackupFolderName?: string;
+  lastDriveBackupAt?: string;
+  lastDriveBackupDeviceName?: string;
   updatedAt: string;
   deviceId: string;
 }
@@ -113,6 +117,10 @@ export function extractSharedSettings(
     travelMinutesSameBuilding: settings.travelMinutesSameBuilding,
     calendarRemindHoursPrimary: settings.calendarRemindHoursPrimary,
     calendarRemindHoursSecondary: settings.calendarRemindHoursSecondary,
+    driveBackupFolderId: settings.driveBackupFolderId,
+    driveBackupFolderName: settings.driveBackupFolderName,
+    lastDriveBackupAt: settings.lastDriveBackupAt,
+    lastDriveBackupDeviceName: settings.lastDriveBackupDeviceName,
     updatedAt: settings.sharedSettingsUpdatedAt || '2020-01-01T00:00:00.000Z',
     deviceId: settings.sharedSettingsDeviceId || deviceId,
   };
@@ -158,6 +166,11 @@ export function mergeSharedSettings(
         remote.calendarRemindHoursPrimary ?? local.calendarRemindHoursPrimary,
       calendarRemindHoursSecondary:
         remote.calendarRemindHoursSecondary ?? local.calendarRemindHoursSecondary,
+      driveBackupFolderId: remote.driveBackupFolderId ?? local.driveBackupFolderId,
+      driveBackupFolderName: remote.driveBackupFolderName ?? local.driveBackupFolderName,
+      lastDriveBackupAt: remote.lastDriveBackupAt ?? local.lastDriveBackupAt,
+      lastDriveBackupDeviceName:
+        remote.lastDriveBackupDeviceName ?? local.lastDriveBackupDeviceName,
       sharedSettingsUpdatedAt: remote.updatedAt,
       sharedSettingsDeviceId: remote.deviceId,
     },

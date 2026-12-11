@@ -2,15 +2,19 @@ export const DEFAULT_GOOGLE_CLIENT_ID =
   '1056124721079-cvr28otgk0euq5mq3ago2d7ut8n43878.apps.googleusercontent.com';
 
 export const GOOGLE_DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+export const GOOGLE_DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 
 const TOKEN_STORAGE_KEY = 'mln_google_token_v1';
 const OAUTH_STATE_KEY = 'mln_google_oauth_state_v1';
+const OAUTH_POST_ACTION_KEY = 'mln_google_oauth_post_action_v1';
 const GIS_SCRIPT_SRC = 'https://accounts.google.com/gsi/client';
 
 export interface StoredGoogleSession {
   accessToken: string;
   expiresAt: number; // epoch ms
   email?: string;
+  /** Danh sách scope đã được cấp (để kiểm tra incremental auth cho drive.file) */
+  grantedScopes?: string[];
 }
 
 export interface GoogleAuthErrorInfo {
@@ -23,13 +27,14 @@ export interface GoogleAuthErrorInfo {
 interface GisTokenResponse {
   access_token?: string;
   expires_in?: number;
+  scope?: string;
   error?: string;
   error_description?: string;
   error_uri?: string;
 }
 
 interface GisTokenClient {
-  requestAccessToken: (overrideConfig?: { prompt?: string }) => void;
+  requestAccessToken: (overrideConfig?: { prompt?: string; scope?: string }) => void;
 }
 
 declare global {
@@ -40,6 +45,7 @@ declare global {
           initTokenClient: (config: {
             client_id: string;
             scope: string;
+            include_granted_scopes?: boolean;
             callback: (resp: GisTokenResponse) => void;
             error_callback?: (err: { type?: string; message?: string }) => void;
           }) => GisTokenClient;
@@ -166,6 +172,31 @@ export function hasValidAccessToken(session?: StoredGoogleSession | null): boole
   return Date.now() < s.expiresAt - 60_000;
 }
 
+function parseScopes(scopeStr?: string | null): string[] {
+  if (!scopeStr) return [];
+  return scopeStr
+    .split(/\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+export function mergeScopes(a?: string[], b?: string[]): string[] {
+  return Array.from(new Set([...(a ?? []), ...(b ?? [])]));
+}
+
+export function hasGrantedScope(
+  scope: string,
+  session?: StoredGoogleSession | null
+): boolean {
+  const s = session ?? loadStoredGoogleSession();
+  if (!s?.grantedScopes?.length) return false;
+  return s.grantedScopes.includes(scope);
+}
+
+export function hasDriveFileScope(session?: StoredGoogleSession | null): boolean {
+  return hasGrantedScope(GOOGLE_DRIVE_FILE_SCOPE, session);
+}
+
 let gisLoadPromise: Promise<void> | null = null;
 
 export function loadGisScript(): Promise<void> {
@@ -212,10 +243,16 @@ export function loadGisScript(): Promise<void> {
 
 /**
  * Đăng nhập Google qua GIS Token Client (popup hoặc xin lại im lặng với prompt='').
+ * Hỗ trợ xin quyền tăng dần (`include_granted_scopes: true`) khi truyền scope mới như `drive.file`.
  */
 export async function requestGoogleTokenPopup(
   clientId: string,
-  options?: { prompt?: '' | 'select_account' | 'consent'; timeoutMs?: number }
+  options?: {
+    prompt?: '' | 'select_account' | 'consent' | 'none';
+    scope?: string;
+    includeGrantedScopes?: boolean;
+    timeoutMs?: number;
+  }
 ): Promise<StoredGoogleSession> {
   await loadGisScript();
   const oauth2 = window.google?.accounts?.oauth2;
@@ -223,7 +260,9 @@ export async function requestGoogleTokenPopup(
     throw formatGoogleAuthErrorVN('gis_unavailable', 'Google Identity Services chưa sẵn sàng');
   }
 
-  const prompt = options?.prompt ?? 'select_account';
+  const scope = options?.scope ?? GOOGLE_DRIVE_SCOPE;
+  const includeGrantedScopes = options?.includeGrantedScopes ?? true;
+  const prompt = options?.prompt;
   const timeoutMs = options?.timeoutMs ?? (prompt === '' ? 12_000 : 120_000);
 
   return new Promise<StoredGoogleSession>((resolve, reject) => {
@@ -249,7 +288,8 @@ export async function requestGoogleTokenPopup(
     try {
       const client = oauth2.initTokenClient({
         client_id: clientId.trim() || DEFAULT_GOOGLE_CLIENT_ID,
-        scope: GOOGLE_DRIVE_SCOPE,
+        scope,
+        include_granted_scopes: includeGrantedScopes,
         callback: (resp) => {
           if (resp.error || !resp.access_token) {
             finish(() =>
@@ -259,10 +299,16 @@ export async function requestGoogleTokenPopup(
           }
           const expiresInSec = Number(resp.expires_in) || 3500;
           const prev = loadStoredGoogleSession();
+          const respScopes = parseScopes(resp.scope);
+          const grantedScopes = mergeScopes(
+            includeGrantedScopes ? prev?.grantedScopes : undefined,
+            respScopes.length > 0 ? respScopes : parseScopes(scope)
+          );
           const session: StoredGoogleSession = {
             accessToken: resp.access_token,
             expiresAt: Date.now() + expiresInSec * 1000,
             email: prev?.email,
+            grantedScopes,
           };
           saveStoredGoogleSession(session);
           finish(() => resolve(session));
@@ -274,7 +320,7 @@ export async function requestGoogleTokenPopup(
         },
       });
 
-      client.requestAccessToken({ prompt });
+      client.requestAccessToken(prompt !== undefined ? { prompt } : {});
     } catch (err) {
       finish(() =>
         reject(
@@ -289,20 +335,41 @@ export async function requestGoogleTokenPopup(
 }
 
 /**
+ * Xin thêm quyền `drive.file` theo kiểu tăng dần (include_granted_scopes: true)
+ * chỉ khi người dùng bấm Sao lưu / Khôi phục Google Drive lần đầu.
+ */
+export async function requestDriveFileScopePopup(clientId: string): Promise<StoredGoogleSession> {
+  return requestGoogleTokenPopup(clientId, {
+    scope: GOOGLE_DRIVE_FILE_SCOPE,
+    includeGrantedScopes: true,
+    prompt: 'consent',
+  });
+}
+
+/**
  * Dự phòng đăng nhập qua Redirect OAuth2 (dùng khi popup bị chặn trong PWA standalone trên Android).
  */
-export function startGoogleRedirectLogin(clientId: string, prompt: 'select_account' | 'consent' = 'select_account'): void {
+export function startGoogleRedirectLogin(
+  clientId: string,
+  prompt: 'select_account' | 'consent' = 'select_account',
+  options?: { scope?: string; postAction?: string }
+): void {
   const redirectUri = getCurrentRedirectUri();
   const state = `mln_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
   if (typeof window !== 'undefined' && window.sessionStorage) {
     window.sessionStorage.setItem(OAUTH_STATE_KEY, state);
+    if (options?.postAction) {
+      window.sessionStorage.setItem(OAUTH_POST_ACTION_KEY, options.postAction);
+    } else {
+      window.sessionStorage.removeItem(OAUTH_POST_ACTION_KEY);
+    }
   }
 
   const params = new URLSearchParams({
     client_id: clientId.trim() || DEFAULT_GOOGLE_CLIENT_ID,
     redirect_uri: redirectUri,
     response_type: 'token',
-    scope: GOOGLE_DRIVE_SCOPE,
+    scope: options?.scope ?? GOOGLE_DRIVE_SCOPE,
     prompt,
     include_granted_scopes: 'true',
     state,
@@ -318,6 +385,7 @@ export function startGoogleRedirectLogin(clientId: string, prompt: 'select_accou
 export function consumeGoogleRedirectCallback(): {
   session?: StoredGoogleSession;
   error?: GoogleAuthErrorInfo;
+  postAction?: string;
 } {
   if (typeof window === 'undefined') return {};
   const rawHash = window.location.hash || '';
@@ -327,6 +395,7 @@ export function consumeGoogleRedirectCallback(): {
 
   const params = new URLSearchParams(rawHash.replace(/^#/, ''));
   const accessToken = params.get('access_token');
+  const returnedScope = params.get('scope');
   const error = params.get('error');
   const errorDesc = params.get('error_description') || undefined;
   const expiresIn = Number(params.get('expires_in')) || 3500;
@@ -335,9 +404,12 @@ export function consumeGoogleRedirectCallback(): {
   // Xóa token khỏi thanh địa chỉ ngay để an toàn & sạch URL
   window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
 
+  let postAction: string | undefined;
   if (typeof window !== 'undefined' && window.sessionStorage) {
     const expectedState = window.sessionStorage.getItem(OAUTH_STATE_KEY);
+    postAction = window.sessionStorage.getItem(OAUTH_POST_ACTION_KEY) || undefined;
     window.sessionStorage.removeItem(OAUTH_STATE_KEY);
+    window.sessionStorage.removeItem(OAUTH_POST_ACTION_KEY);
     if (expectedState && returnedState && expectedState !== returnedState) {
       return {
         error: formatGoogleAuthErrorVN('state_mismatch', 'Phiên chuyển hướng không khớp, hãy thử lại.'),
@@ -346,18 +418,24 @@ export function consumeGoogleRedirectCallback(): {
   }
 
   if (error) {
-    return { error: formatGoogleAuthErrorVN(error, errorDesc) };
+    return { error: formatGoogleAuthErrorVN(error, errorDesc), postAction };
   }
 
   if (accessToken) {
     const prev = loadStoredGoogleSession();
+    const parsedScopes = parseScopes(returnedScope);
+    const grantedScopes = mergeScopes(
+      prev?.grantedScopes,
+      parsedScopes.length > 0 ? parsedScopes : [GOOGLE_DRIVE_SCOPE]
+    );
     const session: StoredGoogleSession = {
       accessToken,
       expiresAt: Date.now() + expiresIn * 1000,
       email: prev?.email,
+      grantedScopes,
     };
     saveStoredGoogleSession(session);
-    return { session };
+    return { session, postAction };
   }
 
   return {};
@@ -367,9 +445,23 @@ export function consumeGoogleRedirectCallback(): {
  * Thử xin lại token im lặng khi token hiện tại đã hết hạn (không làm phiền người dùng).
  * Trả về session mới hoặc null nếu trình duyệt yêu cầu người dùng bấm "Đăng nhập lại".
  */
-export async function trySilentTokenRefresh(clientId: string): Promise<StoredGoogleSession | null> {
+export async function trySilentTokenRefresh(
+  clientId: string,
+  options?: { scope?: string }
+): Promise<StoredGoogleSession | null> {
   try {
-    return await requestGoogleTokenPopup(clientId, { prompt: '', timeoutMs: 10_000 });
+    const prev = loadStoredGoogleSession();
+    const targetScope =
+      options?.scope ??
+      (prev?.grantedScopes?.includes(GOOGLE_DRIVE_FILE_SCOPE)
+        ? `${GOOGLE_DRIVE_SCOPE} ${GOOGLE_DRIVE_FILE_SCOPE}`
+        : GOOGLE_DRIVE_SCOPE);
+    return await requestGoogleTokenPopup(clientId, {
+      prompt: '',
+      scope: targetScope,
+      includeGrantedScopes: true,
+      timeoutMs: 10_000,
+    });
   } catch {
     return null;
   }

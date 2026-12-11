@@ -70,11 +70,16 @@ export function ExcelImportView({ onBack, onNotify }: ExcelImportViewProps) {
   const [showMergeDetail, setShowMergeDetail] = useState(false);
   const [showInvDetail, setShowInvDetail] = useState(false);
   const [showNotebookDetail, setShowNotebookDetail] = useState(false);
+  // Cảnh báo đỏ 2 bước khi đã bật đồng bộ HOẶC máy đã có dữ liệu (bước 2 phải gõ NHAP LAI)
+  const [dangerStep, setDangerStep] = useState<0 | 1 | 2>(0);
+  const [reimportConfirmText, setReimportConfirmText] = useState('');
 
   const hasExistingData =
     (existingCounts?.jobs ?? 0) > 0 ||
     (existingCounts?.apartments ?? 0) > 0 ||
     (existingCounts?.contacts ?? 0) > 0;
+  const requiresTwoStepDangerGuard = syncEnabled || hasExistingData;
+  const isConfirmCodeValid = reimportConfirmText.trim().toUpperCase() === 'NHAP LAI';
 
   async function handleSelectFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -90,6 +95,8 @@ export function ExcelImportView({ onBack, onNotify }: ExcelImportViewProps) {
       const result = parseExcelWorkbook(wb, materials);
       setFileName(file.name);
       setParsed(result);
+      setDangerStep(requiresTwoStepDangerGuard ? 1 : 0);
+      setReimportConfirmText('');
     } catch (err) {
       setParsed(null);
       setErrorMsg(
@@ -104,13 +111,9 @@ export function ExcelImportView({ onBack, onNotify }: ExcelImportViewProps) {
 
   async function handleConfirmImport(replaceAll: boolean) {
     if (!parsed) return;
-    if (syncEnabled) {
-      const ok = window.confirm(
-        replaceAll
-          ? 'Đang bật Đồng bộ Google Drive! Chọn "Xóa hết rồi nhập lại" sẽ đánh dấu xóa dữ liệu cũ và đẩy bộ Excel mới sang CẢ ĐIỆN THOẠI KIA. Bạn chắc chắn muốn tiếp tục?'
-          : 'Đang bật Đồng bộ Google Drive! Dữ liệu Excel này sẽ được đẩy lên Drive và đồng bộ sang điện thoại kia. Nếu máy kia đã nhập Excel rồi thì KHÔNG nên nhập lại ở máy này (sẽ gây nhân đôi). Bạn chắc chắn muốn nhập?'
-      );
-      if (!ok) return;
+    if (requiresTwoStepDangerGuard && !isConfirmCodeValid) {
+      onNotify('Hãy gõ chính xác NHAP LAI ở bước 2 để xác nhận.');
+      return;
     }
     setBusy(true);
     setErrorMsg(null);
@@ -232,27 +235,20 @@ export function ExcelImportView({ onBack, onNotify }: ExcelImportViewProps) {
       {/* Bước 1: Chưa chọn file */}
       {!parsed && !doneInfo && (
         <div className="space-y-4">
-          {syncEnabled && (
-            <div className="rounded-2xl border-2 border-rose-300 bg-rose-50 p-4 text-sm text-rose-950">
-              <div className="flex items-center gap-2 font-extrabold text-rose-800">
-                <AlertTriangle className="h-5 w-5 shrink-0 text-rose-600" />
-                Đang bật Đồng bộ 2 máy qua Google Drive
+          {requiresTwoStepDangerGuard && (
+            <div className="rounded-2xl border-2 border-rose-400 bg-rose-50 p-4 text-sm text-rose-950 space-y-1.5">
+              <div className="flex items-start gap-2 font-extrabold text-rose-800">
+                <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
+                <span>Nhập Excel lần nữa sẽ tạo bản trùng trên TẤT CẢ các máy!</span>
               </div>
-              <p className="mt-1 text-xs leading-relaxed text-rose-900">
-                Chỉ nên nhập Excel trên <strong>1 máy duy nhất</strong> rồi để đồng bộ tự tải sang máy kia. Mọi thao tác nhập mới hoặc <strong>Xóa hết rồi nhập lại</strong> sẽ đánh dấu xóa (tombstone) dữ liệu cũ và <strong>lan sang cả điện thoại kia</strong>!
-              </p>
-            </div>
-          )}
-
-          {hasExistingData && (
-            <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
-              <div className="flex items-center gap-2 font-bold">
-                <ShieldAlert className="h-5 w-5 shrink-0 text-amber-600" />
-                App đang có dữ liệu ({existingCounts?.apartments ?? 0} căn, {existingCounts?.jobs ?? 0} việc)
-              </div>
-              <p className="mt-1 text-xs leading-relaxed text-amber-900">
-                Để chống nhập trùng / nhân đôi dữ liệu, sau khi xem trước bạn chỉ có thể chọn{' '}
-                <strong>Hủy</strong> hoặc <strong>Xóa hết rồi nhập lại</strong> (app sẽ tự xuất file sao lưu JSON trước khi xóa).
+              <p className="text-xs leading-relaxed text-rose-900">
+                {syncEnabled
+                  ? 'App đang bật Đồng bộ Google Drive. '
+                  : ''}
+                {hasExistingData
+                  ? `Máy hiện đang có ${existingCounts?.apartments ?? 0} căn hộ và ${existingCounts?.jobs ?? 0} việc. `
+                  : ''}
+                Chức năng Nhập từ Excel <strong>chỉ nên dùng 1 lần duy nhất</strong> lúc khởi tạo ban đầu. Nếu máy khác đã có dữ liệu, hãy dùng <strong>Đồng bộ Google Drive</strong> thay vì nhập Excel lại!
               </p>
             </div>
           )}
@@ -528,41 +524,71 @@ export function ExcelImportView({ onBack, onNotify }: ExcelImportViewProps) {
             )}
           </section>
 
-          {/* Nút xác nhận (có chống nhập trùng) */}
-          {hasExistingData ? (
-            <section className="rounded-3xl border-2 border-amber-400 bg-amber-50 p-4 space-y-3">
-              <div className="flex items-start gap-2.5 text-amber-950">
-                <ShieldAlert className="mt-0.5 h-6 w-6 shrink-0 text-amber-600" />
-                <div>
-                  <div className="font-extrabold">Cảnh báo chống nhập trùng!</div>
-                  <p className="mt-0.5 text-xs leading-relaxed text-amber-900">
-                    App hiện đang có <strong>{existingCounts?.apartments ?? 0} căn hộ</strong> và{' '}
-                    <strong>{existingCounts?.jobs ?? 0} việc</strong>. Để tránh nhân đôi dữ liệu, hãy chọn 1 trong 2 phương án:
+          {/* Nút xác nhận (cảnh báo đỏ 2 bước + gõ NHAP LAI khi đã đồng bộ hoặc đã có dữ liệu) */}
+          {requiresTwoStepDangerGuard ? (
+            <section className="rounded-3xl border-2 border-rose-500 bg-rose-50 p-4 space-y-3">
+              <div className="flex items-start gap-2.5 text-rose-950">
+                <ShieldAlert className="mt-0.5 h-6 w-6 shrink-0 text-rose-600" />
+                <div className="space-y-1">
+                  <div className="text-sm font-black text-rose-800">
+                    Nhập Excel lần nữa sẽ tạo bản trùng trên TẤT CẢ các máy
+                  </div>
+                  <p className="text-xs leading-relaxed text-rose-900">
+                    {hasExistingData
+                      ? `Máy đang có ${existingCounts?.apartments ?? 0} căn hộ và ${existingCounts?.jobs ?? 0} việc. `
+                      : ''}
+                    {syncEnabled
+                      ? 'Khi đang đồng bộ Google Drive, dữ liệu mới sẽ lan sang cả điện thoại kia (và nếu chọn Xóa hết rồi nhập lại, bản ghi cũ sẽ bị gắn dấu xóa tombstone trên tất cả các máy).'
+                      : 'Nhập lại sẽ tự sao lưu JSON dữ liệu cũ trước rồi thay thế toàn bộ dữ liệu trên máy.'}
                   </p>
                 </div>
               </div>
 
-              {syncEnabled && (
-                <div className="rounded-xl border border-rose-300 bg-rose-50 p-2.5 text-xs font-semibold text-rose-900">
-                  Lưu ý đồng bộ: "Xóa hết rồi nhập lại" sẽ tạo dấu xóa (tombstone) cho dữ liệu cũ để điện thoại kia cũng xóa theo và nhận bộ dữ liệu mới này.
+              {dangerStep <= 1 ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setDangerStep(2)}
+                  className="flex min-h-[48px] w-full items-center justify-center rounded-2xl bg-rose-600 px-4 py-2.5 text-sm font-extrabold text-white shadow-sm active:bg-rose-700"
+                >
+                  Bước 1/2: Tôi hiểu rủi ro, mở bước xác nhận cuối
+                </button>
+              ) : (
+                <div className="space-y-2.5 rounded-2xl border border-rose-300 bg-white p-3">
+                  <label className="block text-xs font-extrabold text-rose-800">
+                    Bước 2/2: Gõ chính xác <span className="rounded bg-rose-100 px-1.5 py-0.5 font-mono">NHAP LAI</span> để mở khóa nút nhập:
+                  </label>
+                  <input
+                    type="text"
+                    value={reimportConfirmText}
+                    onChange={(e) => setReimportConfirmText(e.target.value)}
+                    placeholder="Gõ NHAP LAI"
+                    autoCapitalize="characters"
+                    className="h-12 w-full rounded-xl border-2 border-rose-300 px-3.5 text-center font-mono text-base font-black tracking-widest text-rose-900 focus:border-rose-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={busy || !isConfirmCodeValid}
+                    onClick={() => handleConfirmImport(hasExistingData)}
+                    className="flex min-h-[52px] w-full items-center justify-center rounded-2xl bg-rose-600 px-4 py-3 text-sm font-extrabold text-white shadow-sm active:bg-rose-700 disabled:bg-slate-300 disabled:text-slate-500"
+                  >
+                    {busy
+                      ? 'Đang sao lưu & nhập lại...'
+                      : hasExistingData
+                        ? 'Xóa hết rồi nhập lại (tự tải sao lưu JSON trước)'
+                        : 'Xác nhận nhập Excel lên máy & đồng bộ'}
+                  </button>
                 </div>
               )}
 
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => handleConfirmImport(true)}
-                className="flex min-h-[52px] w-full items-center justify-center rounded-2xl bg-amber-600 px-4 py-3 text-sm font-extrabold text-white shadow-sm active:bg-amber-700 disabled:opacity-60"
-              >
-                {busy
-                  ? 'Đang sao lưu & nhập lại...'
-                  : 'Xóa hết rồi nhập lại (tự tải file sao lưu JSON trước)'}
-              </button>
-
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setParsed(null)}
+                onClick={() => {
+                  setParsed(null);
+                  setDangerStep(0);
+                  setReimportConfirmText('');
+                }}
                 className="flex h-12 w-full items-center justify-center rounded-2xl border border-slate-300 bg-white text-sm font-bold text-slate-700 active:bg-slate-50"
               >
                 Hủy (giữ nguyên dữ liệu hiện tại)

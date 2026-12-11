@@ -10,14 +10,18 @@ import {
   Check,
   ChevronDown,
   Clock,
+  CloudUpload,
   Copy,
-  FileSpreadsheet,
+  ExternalLink,
+  FolderOpen,
   Home,
+  LogIn,
   MapPin,
   MessageCircle,
   Phone,
   Play,
   RotateCcw,
+  ShieldAlert,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -31,6 +35,7 @@ import {
 } from '../utils/dueEngine';
 import {
   CORE_GROUP_LABELS,
+  formatDateTimeVN,
   formatDateVN,
   formatMoney,
   ROLE_LABELS,
@@ -59,6 +64,9 @@ import {
 } from '../utils/reminderActions';
 import { MessageSheet } from './MessageSheet';
 import { BatchReminderModal } from './BatchReminderModal';
+import { performBackupNow, type BackupNowResult } from '../utils/driveBackup';
+import { isBackupReminderDue } from '../utils/driveBackupLogic';
+import { signInAndEnableSync } from '../utils/syncEngine';
 
 export interface QuickJobPrefill {
   jobId?: string;
@@ -147,6 +155,9 @@ export function TodayView({
   const [showOtherScheduled, setShowOtherScheduled] = useState(false);
   const [showStoppedModal, setShowStoppedModal] = useState(false);
   const [showBatchModal, setShowBatchModal] = useState(false);
+  const [googleSigningIn, setGoogleSigningIn] = useState(false);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [todayBackupResult, setTodayBackupResult] = useState<BackupNowResult | null>(null);
 
   const [messageTarget, setMessageTarget] = useState<{
     dueItem?: EnrichedDueItem;
@@ -173,6 +184,44 @@ export function TodayView({
   );
 
   const isEmptyDB = apartments.length === 0 && jobs.length === 0;
+  const backupDue =
+    !isEmptyDB &&
+    isBackupReminderDue({
+      lastBackupAt: settings.lastBackupAt,
+      lastDriveBackupAt: settings.lastDriveBackupAt,
+      backupRemindDays: settings.backupRemindDays,
+    });
+
+  async function handleEmptyGoogleSignIn(forceRedirect = false) {
+    if (googleSigningIn) return;
+    setGoogleSigningIn(true);
+    try {
+      const res = await signInAndEnableSync({ forceRedirect });
+      if (res.redirected) {
+        onNotify('Đang chuyển sang trang đăng nhập Google...');
+      } else if (res.ok) {
+        onNotify('Đã đăng nhập Google và đang tải dữ liệu về máy!');
+      } else if (res.error) {
+        onNotify(res.error.friendlyMessage);
+      }
+    } finally {
+      setGoogleSigningIn(false);
+    }
+  }
+
+  async function handleTodayBackupNow() {
+    if (backupBusy) return;
+    setBackupBusy(true);
+    try {
+      const res = await performBackupNow({ includePhotos: false });
+      if (res.mode !== 'cancelled' && res.mode !== 'redirected') {
+        setTodayBackupResult(res);
+      }
+      onNotify(res.message);
+    } finally {
+      setBackupBusy(false);
+    }
+  }
 
   async function handleQuickCopy(item: EnrichedDueItem) {
     const { message } = composeMessageForDueItem({
@@ -670,22 +719,100 @@ export function TodayView({
         </section>
       )}
 
-      {/* Nếu chưa có dữ liệu khách nào -> gợi ý nhập Excel nhanh */}
+      {/* Nếu chưa có dữ liệu khách nào -> ưu tiên Đăng nhập Google để tải dữ liệu từ Drive */}
       {isEmptyDB && (
-        <div className="rounded-3xl bg-gradient-to-br from-sky-600 to-sky-700 p-5 text-white shadow-md space-y-3">
-          <h2 className="text-lg font-extrabold">Chưa có dữ liệu khách hàng trên máy</h2>
-          <p className="text-sm text-sky-100 leading-relaxed">
-            Nhập file Excel công việc của bạn để app tự động tính toàn bộ danh sách máy quá hạn, đến hạn và nhắc thay lõi ngay hôm nay.
-          </p>
-          <button
-            type="button"
-            onClick={onOpenExcelImport}
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-white text-sm font-extrabold text-sky-700 shadow-sm active:bg-sky-50"
-          >
-            <FileSpreadsheet className="h-5 w-5" />
-            Nhập file Excel ngay
-          </button>
+        <div className="space-y-2.5">
+          <div className="rounded-3xl bg-gradient-to-br from-sky-600 to-sky-700 p-5 text-white shadow-md space-y-3.5">
+            <h2 className="text-lg font-extrabold">Đăng nhập Google để tải dữ liệu</h2>
+            <p className="text-sm text-sky-100 leading-relaxed">
+              Nếu bạn đã dùng app trên điện thoại khác, hãy đăng nhập cùng tài khoản Google để tự động tải toàn bộ danh sách khách, căn hộ và lịch thay lõi về máy này.
+            </p>
+            <button
+              type="button"
+              disabled={googleSigningIn}
+              onClick={() => void handleEmptyGoogleSignIn(false)}
+              className="flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-white text-sm font-extrabold text-sky-700 shadow-sm active:bg-sky-50 disabled:opacity-60"
+            >
+              <LogIn className="h-5 w-5" />
+              {googleSigningIn ? 'Đang mở Google...' : 'Đăng nhập Google để tải dữ liệu'}
+            </button>
+            <button
+              type="button"
+              disabled={googleSigningIn}
+              onClick={() => void handleEmptyGoogleSignIn(true)}
+              className="flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-white/15 text-xs font-bold text-white active:bg-white/25"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              Hoặc đăng nhập bằng chuyển trang (nếu bị chặn popup)
+            </button>
+          </div>
+
+          <div className="text-center">
+            <button
+              type="button"
+              onClick={onOpenExcelImport}
+              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-slate-500 underline decoration-slate-300 underline-offset-2 active:text-sky-700"
+            >
+              Chưa có dữ liệu ở đâu? → Nhập từ Excel
+            </button>
+          </div>
         </div>
+      )}
+
+      {/* Thẻ nhắc Sao lưu định kỳ trên màn Hôm nay */}
+      {(backupDue || todayBackupResult) && (
+        <section
+          className={`rounded-3xl border p-4 shadow-xs space-y-2.5 ${
+            todayBackupResult?.ok && todayBackupResult.mode === 'drive'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
+              : 'border-amber-200 bg-amber-50 text-amber-950'
+          }`}
+        >
+          {todayBackupResult?.ok && todayBackupResult.mode === 'drive' ? (
+            <>
+              <div className="text-sm font-extrabold text-emerald-900">
+                Đã lưu lên Drive lúc {formatDateTimeVN(todayBackupResult.uploadedAt)}
+              </div>
+              {todayBackupResult.folderUrl && (
+                <a
+                  href={todayBackupResult.folderUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-extrabold text-white active:bg-emerald-700"
+                >
+                  <FolderOpen className="h-4 w-4" />
+                  Mở thư mục trên Drive
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="flex items-start gap-2.5">
+                <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-extrabold text-amber-950">
+                    Nên sao lưu dữ liệu lên Google Drive
+                  </div>
+                  <p className="mt-0.5 text-xs text-amber-900 leading-relaxed">
+                    {todayBackupResult?.mode === 'local'
+                      ? todayBackupResult.message
+                      : `Sao lưu gần nhất: ${formatDateTimeVN(settings.lastDriveBackupAt || settings.lastBackupAt)}. Bấm 1 chạm để lưu bản an toàn lên thư mục Google Drive của bạn.`}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={backupBusy}
+                onClick={() => void handleTodayBackupNow()}
+                className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-amber-600 text-xs font-extrabold text-white shadow-xs active:bg-amber-700 disabled:opacity-60"
+              >
+                <CloudUpload className="h-4 w-4" />
+                {backupBusy ? 'Đang sao lưu...' : 'Sao lưu ngay'}
+              </button>
+            </>
+          )}
+        </section>
       )}
 
       {/* Tóm tắt nhanh & Nút Nhắc hàng loạt */}

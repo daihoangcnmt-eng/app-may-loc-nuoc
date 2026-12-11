@@ -7,7 +7,6 @@ import {
   Cloud,
   CloudOff,
   Droplets,
-  FileSpreadsheet,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
@@ -19,6 +18,7 @@ import { CALENDAR_ADDED_EVENT } from './utils/calendar';
 import { applyPwaUpdate, usePwaUpdateState } from './utils/pwaUpdate';
 import { ensureUuidMigrationOnDevice } from './utils/uuidMigrationRunner';
 import { initSyncEngine, useSyncEngineState } from './utils/syncEngine';
+import { performBackupNow } from './utils/driveBackup';
 import type { ContactRole } from './types/models';
 import { BottomNav, type TabKey } from './components/BottomNav';
 import { CatalogManager } from './components/CatalogManager';
@@ -110,6 +110,14 @@ export default function App() {
         setReady(true);
         if (syncInit.redirectError) {
           notify(syncInit.redirectError.friendlyMessage);
+        } else if (
+          syncInit.redirectSignedIn &&
+          (syncInit.redirectPostAction === 'drive_backup' ||
+            syncInit.redirectPostAction === 'drive_backup_photos')
+        ) {
+          const includePhotos = syncInit.redirectPostAction === 'drive_backup_photos';
+          const bRes = await performBackupNow({ includePhotos });
+          notify(bRes.message);
         } else if (syncInit.redirectSignedIn) {
           notify('Đã đăng nhập Google và đang đồng bộ dữ liệu!');
         }
@@ -444,16 +452,8 @@ export default function App() {
             <div className="flex flex-col gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => openMoreSubView('excel_import')}
-                className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 text-sm font-bold text-white active:bg-emerald-700"
-              >
-                <FileSpreadsheet className="h-4 w-4" />
-                Mở Nhập dữ liệu Excel
-              </button>
-              <button
-                type="button"
                 onClick={() => handleTabChange('today')}
-                className="flex h-11 w-full items-center justify-center rounded-xl border border-slate-200 bg-white px-5 text-sm font-bold text-slate-700 active:bg-slate-50"
+                className="flex h-11 w-full items-center justify-center rounded-xl bg-sky-600 px-5 text-sm font-bold text-white active:bg-sky-700"
               >
                 Quay về màn hình Hôm nay
               </button>

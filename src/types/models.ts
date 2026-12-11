@@ -379,6 +379,12 @@ export interface AppSettings {
   /** Thời điểm sửa phần cài đặt dùng chung (phục vụ đồng bộ) */
   sharedSettingsUpdatedAt?: string;
   sharedSettingsDeviceId?: string;
+  /** Thư mục Sao lưu Google Drive (nhìn thấy được trong My Drive, đồng bộ folderId giữa 2 máy qua sharedSettings) */
+  driveBackupFolderId?: string;
+  driveBackupFolderName?: string;
+  lastDriveBackupAt?: string;
+  lastDriveBackupDeviceName?: string;
+  driveBackupCount?: number;
   /** Cấu hình đồng bộ Google Drive (CHỈ lưu cục bộ trên từng máy, KHÔNG đồng bộ) */
   googleClientId?: string;
   deviceId?: string;

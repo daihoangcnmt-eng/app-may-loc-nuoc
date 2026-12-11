@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertTriangle,
@@ -7,9 +7,11 @@ import {
   ChevronDown,
   ChevronRight,
   ClipboardCheck,
-  Download,
+  CloudUpload,
+  ExternalLink,
   FileSpreadsheet,
   FlaskConical,
+  FolderOpen,
   Image as ImageIcon,
   MessageCircle,
   Package,
@@ -38,11 +40,8 @@ import type {
 } from '../types/models';
 import type { StorageProtectionStatus } from '../utils/storage';
 import { requestPersistentStorage } from '../utils/storage';
-import {
-  downloadFullBackup,
-  downloadFullBackupWithPhotos,
-  restoreFromBackupJSON,
-} from '../utils/backup';
+import { performBackupNow, type BackupNowResult } from '../utils/driveBackup';
+import { buildDriveFolderUrl, DRIVE_BACKUP_FOLDER_NAME } from '../utils/driveBackupLogic';
 import {
   ALL_DAYS_ORDER,
   DAY_OF_WEEK_LABELS,
@@ -86,6 +85,7 @@ import {
 } from '../utils/googleAuth';
 import { fetchDriveUserInfo, listAppDataFiles } from '../utils/driveClient';
 import { GoogleSyncSection } from './GoogleSyncSection';
+import { RestoreBackupModal } from './RestoreBackupModal';
 
 interface SettingsViewProps {
   storageStatus: StorageProtectionStatus;
@@ -151,7 +151,8 @@ export function SettingsView({
   const [googleTestBusy, setGoogleTestBusy] = useState(false);
   const [testPhone, setTestPhone] = useState('');
   const [busy, setBusy] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [showRestoreModal, setShowRestoreModal] = useState(false);
+  const [lastBackupBanner, setLastBackupBanner] = useState<BackupNowResult | null>(null);
   const pwaUpdate = usePwaUpdateState();
 
   async function handleCheckPwaUpdate() {
@@ -387,10 +388,13 @@ export function SettingsView({
   async function handleBackupNow() {
     setBusy(true);
     try {
-      await downloadFullBackup();
-      onNotify('Đã tải file sao lưu JSON (không kèm ảnh) về máy!');
+      const res = await performBackupNow({ includePhotos: false });
+      if (res.mode !== 'cancelled' && res.mode !== 'redirected') {
+        setLastBackupBanner(res);
+      }
+      onNotify(res.message);
     } catch {
-      onNotify('Không thể tạo file sao lưu. Vui lòng thử lại.');
+      onNotify('Không thể tạo bản sao lưu. Vui lòng thử lại.');
     } finally {
       setBusy(false);
     }
@@ -399,45 +403,13 @@ export function SettingsView({
   async function handleBackupWithPhotos() {
     setBusy(true);
     try {
-      const res = await downloadFullBackupWithPhotos();
-      onNotify(`Đã tải file sao lưu kèm ${res.photoCount} ảnh về máy!`);
+      const res = await performBackupNow({ includePhotos: true });
+      if (res.mode !== 'cancelled' && res.mode !== 'redirected') {
+        setLastBackupBanner(res);
+      }
+      onNotify(res.message);
     } catch {
-      onNotify('Không thể tạo file sao lưu kèm ảnh. Vui lòng thử lại.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleRestoreFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-
-    if (settings.syncEnabled) {
-      const step1 = window.confirm(
-        'BƯỚC 1/2 — CẢNH BÁO ĐỒNG BỘ 2 MÁY:\nApp đang bật Đồng bộ Google Drive! Khôi phục từ file sao lưu sẽ THAY THẾ dữ liệu máy này và đặt mốc thời gian mới để LAN SANG CẢ ĐIỆN THOẠI KIA. Bạn muốn tiếp tục?'
-      );
-      if (!step1) return;
-      const step2 = window.confirm(
-        `BƯỚC 2/2 — XÁC NHẬN LẦN CUỐI:\nChắc chắn khôi phục file "${file.name}" và ghi đè sang cả 2 máy?`
-      );
-      if (!step2) return;
-    } else {
-      const confirmed = window.confirm(
-        'Khôi phục từ file sao lưu sẽ THAY THẾ toàn bộ dữ liệu hiện đang có trên máy. Bạn có chắc muốn tiếp tục?'
-      );
-      if (!confirmed) return;
-    }
-
-    setBusy(true);
-    try {
-      const text = await file.text();
-      const result = await restoreFromBackupJSON(text);
-      onNotify(
-        `Khôi phục thành công (${result.apartmentsCount} căn hộ, ${result.jobsCount} việc${result.includedPhotos ? `, ${result.photosCount} ảnh` : ''}).`
-      );
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'File sao lưu không hợp lệ.');
+      onNotify('Không thể tạo bản sao lưu kèm ảnh. Vui lòng thử lại.');
     } finally {
       setBusy(false);
     }
@@ -613,9 +585,31 @@ export function SettingsView({
           )}
         </div>
 
-        <div className="mt-3 rounded-2xl bg-slate-50 p-3 text-sm text-slate-700 space-y-1">
+        <div className="mt-3 rounded-2xl bg-slate-50 p-3 text-xs text-slate-700 space-y-1.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-slate-500">Sao lưu gần nhất:</span>
+            <span className="text-slate-500">Thư mục sao lưu Drive:</span>
+            <strong className="truncate text-slate-900">
+              {settings.driveBackupFolderName || DRIVE_BACKUP_FOLDER_NAME}
+            </strong>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-slate-500">Sao lưu Drive gần nhất:</span>
+            <strong className="text-slate-900">
+              {settings.lastDriveBackupAt
+                ? formatDateTimeVN(settings.lastDriveBackupAt)
+                : 'Chưa lên Drive'}
+            </strong>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-slate-500">Số bản đang giữ trên Drive:</span>
+            <strong className="text-slate-900">
+              {typeof settings.driveBackupCount === 'number'
+                ? `${settings.driveBackupCount} bản (30 gần nhất + cuối tháng)`
+                : 'Tự giữ 30 gần nhất + cuối tháng'}
+            </strong>
+          </div>
+          <div className="flex items-center justify-between gap-2 border-t border-slate-200 pt-1.5">
+            <span className="text-slate-500">Sao lưu gần nhất (tổng):</span>
             <strong className="text-slate-900">{formatDateTimeVN(settings.lastBackupAt)}</strong>
           </div>
           {typeof storageStatus.usageMB === 'number' && (
@@ -632,43 +626,80 @@ export function SettingsView({
           </div>
         </div>
 
+        {/* Kết quả sau khi bấm Sao lưu ngay */}
+        {lastBackupBanner && (
+          <div
+            className={`mt-3 rounded-2xl border p-3 text-xs space-y-2 ${
+              lastBackupBanner.ok && lastBackupBanner.mode === 'drive'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
+                : lastBackupBanner.ok && lastBackupBanner.mode === 'local'
+                  ? 'border-amber-200 bg-amber-50 text-amber-950'
+                  : 'border-rose-200 bg-rose-50 text-rose-950'
+            }`}
+          >
+            <div className="font-extrabold">
+              {lastBackupBanner.mode === 'drive' && lastBackupBanner.ok
+                ? `Đã lưu lên Drive lúc ${formatDateTimeVN(lastBackupBanner.uploadedAt)}`
+                : lastBackupBanner.message}
+            </div>
+            {lastBackupBanner.mode === 'drive' && lastBackupBanner.folderUrl && (
+              <a
+                href={lastBackupBanner.folderUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-extrabold text-white active:bg-emerald-700"
+              >
+                <FolderOpen className="h-4 w-4" />
+                Mở thư mục trên Drive
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            )}
+          </div>
+        )}
+
         <div className="mt-3 grid grid-cols-2 gap-2.5">
           <button
             type="button"
             disabled={busy}
             onClick={handleBackupNow}
-            className="flex h-12 items-center justify-center gap-2 rounded-xl bg-sky-600 text-sm font-bold text-white shadow-xs active:bg-sky-700"
+            className="flex h-12 items-center justify-center gap-2 rounded-xl bg-sky-600 text-sm font-bold text-white shadow-xs active:bg-sky-700 disabled:opacity-60"
           >
-            <Download className="h-4 w-4" />
-            Sao lưu JSON
+            <CloudUpload className="h-4 w-4" />
+            {busy ? 'Đang sao lưu...' : 'Sao lưu ngay'}
           </button>
           <button
             type="button"
             disabled={busy}
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => setShowRestoreModal(true)}
             className="flex h-12 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-700 active:bg-slate-50"
           >
             <Upload className="h-4 w-4" />
             Khôi phục
           </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".json,application/json"
-            onChange={handleRestoreFile}
-            className="hidden"
-          />
         </div>
 
-        <button
-          type="button"
-          disabled={busy}
-          onClick={handleBackupWithPhotos}
-          className="mt-2 flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-sky-200 bg-sky-50 text-xs font-extrabold text-sky-800 active:bg-sky-100"
-        >
-          <ImageIcon className="h-4 w-4" />
-          Sao lưu kèm ảnh ({photoStats.count} ảnh • file riêng)
-        </button>
+        <div className="mt-2 flex gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleBackupWithPhotos}
+            className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-2.5 text-xs font-extrabold text-sky-800 active:bg-sky-100 disabled:opacity-60"
+          >
+            <ImageIcon className="h-4 w-4 shrink-0" />
+            Sao lưu kèm ảnh ({photoStats.count})
+          </button>
+          {settings.driveBackupFolderId && (
+            <a
+              href={buildDriveFolderUrl(settings.driveBackupFolderId)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex h-11 shrink-0 items-center justify-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-extrabold text-emerald-800 active:bg-emerald-100"
+            >
+              <FolderOpen className="h-4 w-4" />
+              Mở thư mục Drive
+            </a>
+          )}
+        </div>
 
         {/* Hướng dẫn thao tác cần tránh để không mất dữ liệu */}
         <button
@@ -747,27 +778,6 @@ export function SettingsView({
             </div>
           </div>
           <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenExcelImport}
-          className="flex min-h-[64px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
-        >
-          <div className="flex items-center gap-3">
-            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700">
-              <FileSpreadsheet className="h-5 w-5" />
-            </span>
-            <div>
-              <div className="font-bold text-slate-900">Nhập dữ liệu từ file Excel</div>
-              <div className="text-xs text-slate-500">
-                {jobCount > 0
-                  ? `Đang có ${jobCount} việc • Có xem trước & chống nhập trùng`
-                  : 'Nhập nhật ký việc, Sổ tay & Tồn kho đầu kỳ (.xlsx)'}
-              </div>
-            </div>
-          </div>
-          <ChevronRight className="h-5 w-5 text-slate-400" />
         </button>
 
         <button
@@ -1301,7 +1311,7 @@ export function SettingsView({
             <div>
               <div className="font-bold text-slate-900">Nâng cao</div>
               <div className="text-xs text-slate-500">
-                Thử mở Zalo (A–F) • Thử thêm vào lịch (K1–K3) • Thử đăng nhập Google
+                Nhập từ Excel (chỉ dùng 1 lần) • Thử Zalo • Thử Lịch • Thử Google
               </div>
             </div>
           </div>
@@ -1312,6 +1322,30 @@ export function SettingsView({
 
         {showAdvanced && (
           <div className="mt-4 space-y-3 border-t border-slate-100 pt-4">
+            {/* Nhập từ Excel (chuyển vào Nâng cao — chỉ dùng 1 lần) */}
+            <button
+              type="button"
+              onClick={onOpenExcelImport}
+              className="flex w-full items-center justify-between rounded-2xl border border-amber-200 bg-amber-50/80 px-3.5 py-3 text-left active:bg-amber-100"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-800">
+                  <FileSpreadsheet className="h-4 w-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-sm font-extrabold text-amber-950">
+                    Nhập từ Excel (chỉ dùng 1 lần)
+                  </div>
+                  <div className="truncate text-[11px] text-amber-800">
+                    {jobCount > 0
+                      ? `Máy đã có ${jobCount} việc — chỉ dùng khi khởi tạo ban đầu`
+                      : 'Nạp file Excel công việc lần đầu (.xlsx)'}
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-amber-700" />
+            </button>
+
             <div className="rounded-2xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs font-semibold text-amber-950">
               S20 FE: C ✓, D ✓, E ✓ (bấm thêm 1 lần), A ✗, B ✗
             </div>
@@ -1634,6 +1668,16 @@ export function SettingsView({
           )}
         </div>
       </section>
+      {/* Modal Khôi phục 2 tab: Từ Google Drive / Từ file trên máy */}
+      {showRestoreModal && (
+        <RestoreBackupModal
+          syncEnabled={Boolean(settings.syncEnabled)}
+          folderId={settings.driveBackupFolderId}
+          folderName={settings.driveBackupFolderName}
+          onClose={() => setShowRestoreModal(false)}
+          onNotify={onNotify}
+        />
+      )}
     </div>
   );
 }
