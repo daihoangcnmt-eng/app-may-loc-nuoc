@@ -90,7 +90,8 @@
 - [x] Chặng 1: PWA offline, IndexedDB 12 bảng, Persistent Storage, 32 vật tư + 6 gói, Cài đặt, Sao lưu/Khôi phục, khung 5 tab. Đã lên GitHub Pages.
 - [x] Chặng 2: Nhập Excel thông minh (Xem trước, chống nhập trùng, tồn đầu kỳ từ Trang tính 3, Sổ tay từ Trang tính 2, script kiểm thử khớp 100% chỉ in số tổng hợp). Đã lên GitHub Pages.
 - [x] Chặng 3: Hôm nay (quá hạn/7/30 ngày, nhắc 2 lần, Cần liên hệ chủ nhà, lịch thi công, đợi phản hồi) + Tạo/sửa việc nhanh (chọn vật tư) + Zalo/Gọi/Bản đồ/Chép tin + Nhắn 2 chạm + Nhắc hàng loạt. Đã lên GitHub Pages.
-- [ ] Chặng 4: Khách & Căn hộ, Người giới thiệu & Hoa hồng, Thống kê tháng, Tin nhắn mẫu, Sổ tay, Cần kiểm tra, Xuất Excel sao lưu, nhắc sao lưu hàng tuần.
+- [x] Chặng 4A: Tab Căn hộ (danh sách tìm chuẩn hóa/lọc, trang chi tiết tách Chủ nhà & Người đang thuê, đổi người thuê lưu lịch sử + nhắc liên hệ, nhiều máy, mốc lõi theo nguồn + nhập tháng/năm hoặc năm + câu gợi ý hỏi khách, lịch sử việc bấm sửa, người giới thiệu, thêm/sửa/xóa xác nhận 2 lần) + Cần kiểm tra trong tab Thêm (huy hiệu số Cần sửa ngay, 9 mục gập sửa trực tiếp / bỏ qua, gộp căn trùng so sánh 2 căn cạnh nhau tự sao lưu JSON, Bổ sung dần chỉ hiện tổng & hỏi đúng lúc). Đã lên GitHub Pages.
+- [ ] Chặng 4B: Người giới thiệu & Hoa hồng (danh bạ, theo dõi chưa trả/đã trả), Thống kê tháng (theo vai trò & nguồn), Tin nhắn mẫu, Sổ tay, Xuất Excel sao lưu, nhắc sao lưu hàng tuần.
 - [ ] Chặng 5: Kho (nhập tay, thành phần gói, tự trừ/hoàn kho, giá bình quân, nhắc sắp hết, báo cáo tháng, kiểm kho).
 - [ ] Chặng 5b: Danh mục máy bán (mục 3.9).
 - [ ] Chặng 6: AI Gemini (Cài đặt khóa, nhập bill bằng ảnh, giọng nói, viết tin, đọc tin khách, đọc tem máy, nhận xét báo cáo).

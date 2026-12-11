@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ClipboardCheck,
   Download,
   FileSpreadsheet,
   FlaskConical,
@@ -41,7 +42,9 @@ import {
 
 interface SettingsViewProps {
   storageStatus: StorageProtectionStatus;
+  urgentReviewCount: number;
   onStorageStatusChange: (status: StorageProtectionStatus) => void;
+  onOpenReview: () => void;
   onOpenCatalog: (section: 'materials' | 'packages') => void;
   onOpenExcelImport: () => void;
   onNotify: (msg: string) => void;
@@ -49,7 +52,9 @@ interface SettingsViewProps {
 
 export function SettingsView({
   storageStatus,
+  urgentReviewCount,
   onStorageStatusChange,
+  onOpenReview,
   onOpenCatalog,
   onOpenExcelImport,
   onNotify,
@@ -345,8 +350,46 @@ export function SettingsView({
         )}
       </section>
 
-      {/* Danh mục Nhập Excel, Bảng giá & Gói mẫu */}
+      {/* Danh mục Cần kiểm tra, Nhập Excel, Bảng giá & Gói mẫu */}
       <section className="rounded-3xl border border-slate-200 bg-white divide-y divide-slate-100 overflow-hidden shadow-xs">
+        <button
+          type="button"
+          onClick={onOpenReview}
+          className="flex min-h-[68px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
+                urgentReviewCount > 0
+                  ? 'bg-amber-100 text-amber-700'
+                  : 'bg-emerald-100 text-emerald-700'
+              }`}
+            >
+              <ClipboardCheck className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-slate-900">Cần kiểm tra</span>
+                {urgentReviewCount > 0 ? (
+                  <span className="rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-extrabold text-white">
+                    {urgentReviewCount}
+                  </span>
+                ) : (
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                    Sạch lỗi ✓
+                  </span>
+                )}
+              </div>
+              <div className="text-xs text-slate-500 truncate">
+                {urgentReviewCount > 0
+                  ? `${urgentReviewCount} mục cần sửa ngay (trùng căn, ngày sai, thiếu thông tin...)`
+                  : 'Không có lỗi cần sửa ngay • Xem tổng Bổ sung dần'}
+              </div>
+            </div>
+          </div>
+          <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+        </button>
+
         <button
           type="button"
           onClick={onOpenExcelImport}

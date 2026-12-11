@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Droplets,
@@ -8,25 +8,43 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { db, ensureInitialized } from './db/database';
+import type { ContactRole } from './types/models';
 import { BottomNav, type TabKey } from './components/BottomNav';
 import { CatalogManager } from './components/CatalogManager';
 import { SettingsView } from './components/SettingsView';
 import { ExcelImportView } from './components/ExcelImportView';
 import { TodayView, type QuickJobPrefill } from './components/TodayView';
 import { QuickJobForm } from './components/QuickJobForm';
+import { ApartmentsView } from './components/ApartmentsView';
+import { ApartmentDetailView } from './components/ApartmentDetailView';
+import { ReviewCenterView } from './components/ReviewCenterView';
+import { computeReviewSummary } from './utils/reviewEngine';
 import {
   requestPersistentStorage,
   type StorageProtectionStatus,
 } from './utils/storage';
 
-type MoreSubView = null | 'materials' | 'packages' | 'excel_import';
+type MoreSubView = null | 'materials' | 'packages' | 'excel_import' | 'review';
+
+interface ReturnDestination {
+  tab: TabKey;
+  moreSubView?: MoreSubView;
+  apartmentId?: string | null;
+}
 
 export default function App() {
   const [ready, setReady] = useState(false);
   const [activeTab, setActiveTab] = useState<TabKey>('today');
   const [moreSubView, setMoreSubView] = useState<MoreSubView>(null);
+  const [selectedApartmentId, setSelectedApartmentId] = useState<string | null>(null);
+  const [apartmentsFilterSeed, setApartmentsFilterSeed] = useState<{
+    role: 'all' | ContactRole;
+    nonce: number;
+  }>({ role: 'all', nonce: 0 });
+
   const [jobPrefill, setJobPrefill] = useState<QuickJobPrefill | undefined>(undefined);
   const [jobFormKey, setJobFormKey] = useState(0);
+  const [returnAfterJob, setReturnAfterJob] = useState<ReturnDestination | null>(null);
 
   const [storageStatus, setStorageStatus] = useState<StorageProtectionStatus>({
     supported: true,
@@ -37,10 +55,24 @@ export default function App() {
   );
   const [toast, setToast] = useState<string | null>(null);
 
-  const unresolvedMerges = useLiveQuery(async () => {
-    const all = await db.mergeCandidates.toArray();
-    return all.filter((m) => !m.resolved).length;
-  }, []);
+  // Tính tổng số mục "Cần sửa ngay" cho huy hiệu trên tab Thêm (chỉ đếm Cần sửa ngay, không đếm Bổ sung dần)
+  const apartments = useLiveQuery(() => db.apartments.toArray(), []) ?? [];
+  const machines = useLiveQuery(() => db.machines.toArray(), []) ?? [];
+  const contacts = useLiveQuery(() => db.contacts.toArray(), []) ?? [];
+  const jobs = useLiveQuery(() => db.jobs.toArray(), []) ?? [];
+  const mergeCandidates = useLiveQuery(() => db.mergeCandidates.toArray(), []) ?? [];
+
+  const urgentReviewCount = useMemo(
+    () =>
+      computeReviewSummary({
+        apartments,
+        machines,
+        contacts,
+        jobs,
+        mergeCandidates,
+      }).urgentTotalCount,
+    [apartments, machines, contacts, jobs, mergeCandidates]
+  );
 
   useEffect(() => {
     let mounted = true;
@@ -73,23 +105,52 @@ export default function App() {
 
   function handleTabChange(tab: TabKey) {
     setMoreSubView(null);
+    if (tab === 'apartments') {
+      setSelectedApartmentId(null);
+    }
     if (tab === 'new_job') {
       setJobPrefill(undefined);
+      setReturnAfterJob(null);
       setJobFormKey((k) => k + 1);
     }
     setActiveTab(tab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   function openMoreSubView(sub: MoreSubView) {
     setActiveTab('more');
     setMoreSubView(sub);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
-  function openQuickJob(prefill?: QuickJobPrefill) {
+  function openApartmentDetail(aptId: string) {
+    setMoreSubView(null);
+    setSelectedApartmentId(aptId);
+    setActiveTab('apartments');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function openQuickJob(prefill?: QuickJobPrefill, returnTo?: ReturnDestination) {
     setJobPrefill(prefill);
+    setReturnAfterJob(returnTo ?? null);
     setJobFormKey((k) => k + 1);
     setMoreSubView(null);
     setActiveTab('new_job');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function finishJobForm() {
+    setJobPrefill(undefined);
+    if (returnAfterJob) {
+      setActiveTab(returnAfterJob.tab);
+      setMoreSubView(returnAfterJob.moreSubView ?? null);
+      if (returnAfterJob.apartmentId !== undefined) {
+        setSelectedApartmentId(returnAfterJob.apartmentId);
+      }
+      setReturnAfterJob(null);
+    } else {
+      setActiveTab('today');
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -106,18 +167,20 @@ export default function App() {
 
   const pageTitle: Record<TabKey, string> = {
     today: 'Hôm nay',
-    apartments: 'Khách & Căn hộ',
+    apartments: selectedApartmentId ? 'Chi tiết căn hộ' : 'Khách & Căn hộ',
     new_job: jobPrefill?.jobId ? 'Cập nhật công việc' : 'Tạo việc nhanh',
     stats: 'Thống kê',
     more: 'Quản lý & Cài đặt',
   };
 
   const headerTitle =
-    activeTab === 'more' && moreSubView === 'excel_import'
-      ? 'Nhập file Excel'
-      : activeTab === 'more' && (moreSubView === 'materials' || moreSubView === 'packages')
-        ? 'Bảng giá & Gói mẫu'
-        : pageTitle[activeTab];
+    activeTab === 'more' && moreSubView === 'review'
+      ? 'Cần kiểm tra'
+      : activeTab === 'more' && moreSubView === 'excel_import'
+        ? 'Nhập file Excel'
+        : activeTab === 'more' && (moreSubView === 'materials' || moreSubView === 'packages')
+          ? 'Bảng giá & Gói mẫu'
+          : pageTitle[activeTab];
 
   return (
     <div className="min-h-screen bg-slate-50 pb-24">
@@ -164,7 +227,22 @@ export default function App() {
 
       {/* Nội dung chính */}
       <main className="mx-auto max-w-md px-4 pt-4">
-        {activeTab === 'more' && (moreSubView === 'materials' || moreSubView === 'packages') ? (
+        {activeTab === 'more' && moreSubView === 'review' ? (
+          <ReviewCenterView
+            onBack={() => setMoreSubView(null)}
+            onOpenQuickJob={(prefill) =>
+              openQuickJob(prefill, { tab: 'more', moreSubView: 'review' })
+            }
+            onOpenApartment={openApartmentDetail}
+            onOpenApartmentsUnknownRole={() => {
+              setMoreSubView(null);
+              setSelectedApartmentId(null);
+              setApartmentsFilterSeed((s) => ({ role: 'chua_ro', nonce: s.nonce + 1 }));
+              setActiveTab('apartments');
+            }}
+            onNotify={notify}
+          />
+        ) : activeTab === 'more' && (moreSubView === 'materials' || moreSubView === 'packages') ? (
           <CatalogManager
             initialSection={moreSubView}
             onBack={() => setMoreSubView(null)}
@@ -177,25 +255,46 @@ export default function App() {
         ) : activeTab === 'more' ? (
           <SettingsView
             storageStatus={storageStatus}
+            urgentReviewCount={urgentReviewCount}
             onStorageStatusChange={setStorageStatus}
+            onOpenReview={() => setMoreSubView('review')}
             onOpenCatalog={(sec) => setMoreSubView(sec)}
             onOpenExcelImport={() => setMoreSubView('excel_import')}
             onNotify={notify}
           />
         ) : activeTab === 'today' ? (
           <TodayView
-            onOpenQuickJob={openQuickJob}
+            onOpenQuickJob={(prefill) => openQuickJob(prefill, { tab: 'today' })}
             onOpenExcelImport={() => openMoreSubView('excel_import')}
             onNotify={notify}
           />
+        ) : activeTab === 'apartments' ? (
+          selectedApartmentId ? (
+            <ApartmentDetailView
+              apartmentId={selectedApartmentId}
+              onBack={() => setSelectedApartmentId(null)}
+              onOpenQuickJob={(prefill) =>
+                openQuickJob(prefill, {
+                  tab: 'apartments',
+                  apartmentId: selectedApartmentId,
+                })
+              }
+              onNotify={notify}
+            />
+          ) : (
+            <ApartmentsView
+              key={apartmentsFilterSeed.nonce}
+              initialRoleFilter={apartmentsFilterSeed.role}
+              onSelectApartment={openApartmentDetail}
+              onNotify={notify}
+            />
+          )
         ) : activeTab === 'new_job' ? (
           <QuickJobForm
             key={jobFormKey}
             prefill={jobPrefill}
-            onDone={() => {
-              setJobPrefill(undefined);
-              setActiveTab('today');
-            }}
+            onDone={finishJobForm}
+            onCancel={returnAfterJob ? finishJobForm : undefined}
             onNotify={notify}
           />
         ) : (
@@ -205,9 +304,7 @@ export default function App() {
             </div>
             <h2 className="text-lg font-bold text-slate-900">{pageTitle[activeTab]}</h2>
             <p className="text-sm text-slate-500 leading-relaxed">
-              {activeTab === 'apartments'
-                ? 'Chặng 4: Quản lý Khách & Căn hộ (Chủ nhà / Khách thuê, đổi người thuê, lịch sử), Người giới thiệu & Hoa hồng, Sổ tay và mục Cần kiểm tra.'
-                : 'Chặng 4–6: Thống kê tháng theo vai trò & nguồn (Chặng 4), Báo cáo Kho Nhập–Xuất–Tồn (Chặng 5), Danh mục máy bán (Chặng 5b) và Trợ lý AI Gemini (Chặng 6).'}
+              Chặng 4B–6: Thống kê tháng theo vai trò & nguồn, Người giới thiệu & Hoa hồng, Tin nhắn mẫu, Sổ tay, Xuất Excel (Chặng 4B), Báo cáo Kho (Chặng 5), Danh mục máy bán (Chặng 5b) và Trợ lý AI Gemini (Chặng 6).
             </p>
             <div className="flex flex-col gap-2 pt-1">
               <button
@@ -241,7 +338,7 @@ export default function App() {
       <BottomNav
         activeTab={activeTab}
         onChange={handleTabChange}
-        reviewBadge={unresolvedMerges ?? 0}
+        reviewBadge={urgentReviewCount}
       />
     </div>
   );

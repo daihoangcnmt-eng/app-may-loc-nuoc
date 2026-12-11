@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
+  ArrowLeft,
   Check,
   CheckCircle2,
   Minus,
@@ -41,11 +42,13 @@ import {
   todayISO,
 } from '../utils/format';
 import { finishReminderCyclesForJob } from '../utils/reminderActions';
+import { cleanResolvedReviewFlags } from '../utils/reviewEngine';
 import type { QuickJobPrefill } from './TodayView';
 
 interface QuickJobFormProps {
   prefill?: QuickJobPrefill;
   onDone: () => void;
+  onCancel?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -90,7 +93,7 @@ const ALL_SOURCES: CustomerSource[] = [
   'khac',
 ];
 
-export function QuickJobForm({ prefill, onDone, onNotify }: QuickJobFormProps) {
+export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFormProps) {
   const apartments = useLiveQuery(() => db.apartments.toArray(), []) ?? [];
   const machines = useLiveQuery(() => db.machines.toArray(), []) ?? [];
   const contacts = useLiveQuery(() => db.contacts.toArray(), []) ?? [];
@@ -601,6 +604,7 @@ export function QuickJobForm({ prefill, onDone, onNotify }: QuickJobFormProps) {
         createdAt: existingJob?.createdAt ?? nowISO,
         updatedAt: nowISO,
       };
+      jobRecord.reviewFlags = cleanResolvedReviewFlags(jobRecord);
 
       await db.jobs.put(jobRecord);
 
@@ -667,6 +671,16 @@ export function QuickJobForm({ prefill, onDone, onNotify }: QuickJobFormProps) {
 
   return (
     <div className="space-y-4 pb-8">
+      {onCancel && (
+        <button
+          type="button"
+          onClick={onCancel}
+          className="flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700 active:bg-slate-50"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Quay lại
+        </button>
+      )}
       {/* 1. CHỌN CĂN HỘ / TẠO CĂN MỚI */}
       <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
         <div className="flex items-center justify-between">

@@ -1,0 +1,308 @@
+import { db } from '../db/database';
+import type {
+  ApproxDate,
+  Contact,
+  CoreGroup,
+  CustomerSource,
+  MergeCandidate,
+  OccupancyRecord,
+  ReviewFlag,
+} from '../types/models';
+import { buildMergedApartmentPlan } from './apartmentLogic';
+import { downloadFullBackup } from './backup';
+import { todayISO } from './format';
+import { normalizePhoneVN } from './zalo';
+
+export {
+  apartmentHasReferrer,
+  buildApproxDate,
+  buildMergedApartmentPlan,
+  evaluateApartmentCores,
+  formatApproxDateVN,
+  matchesApartmentSearch,
+  resolveApartmentContactBundle,
+  type ApartmentContactBundle,
+  type ApartmentCoreSummary,
+} from './apartmentLogic';
+
+/**
+ * Chuyển đổi khách thuê: lưu người thuê cũ vào lịch sử thuê, tạo người thuê mới (nếu có).
+ */
+export async function transitionApartmentTenant(params: {
+  apartmentId: string;
+  mode: 'new_tenant' | 'moved_out_only';
+  newTenantName?: string;
+  newTenantPhone?: string;
+  newTenantZaloName?: string;
+  newTenantSource?: CustomerSource;
+  newTenantNote?: string;
+  moveDate?: string;
+}): Promise<{ newTenant?: Contact; ownerContact?: Contact }> {
+  const nowISO = new Date().toISOString();
+  const moveDate = params.moveDate || todayISO();
+
+  const apt = await db.apartments.get(params.apartmentId);
+  if (!apt) throw new Error('Không tìm thấy căn hộ.');
+
+  const history: OccupancyRecord[] = (apt.occupancyHistory ?? []).map((h) => ({ ...h }));
+
+  if (apt.currentTenantContactId) {
+    let foundOld = false;
+    for (const h of history) {
+      if (h.contactId === apt.currentTenantContactId && h.isCurrent) {
+        h.isCurrent = false;
+        h.toDate = moveDate;
+        foundOld = true;
+      }
+    }
+    if (!foundOld) {
+      history.push({
+        contactId: apt.currentTenantContactId,
+        role: 'khach_thue',
+        toDate: moveDate,
+        isCurrent: false,
+        note: 'Đã chuyển đi',
+      });
+    }
+  }
+
+  let newTenant: Contact | undefined;
+  let nextTenantId: string | undefined = undefined;
+
+  if (params.mode === 'new_tenant') {
+    const cleanPhone = normalizePhoneVN(params.newTenantPhone) || undefined;
+    const name = (params.newTenantName || '').trim() || 'Người thuê mới';
+    newTenant = {
+      id: `ct_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      phone: cleanPhone,
+      zaloName: params.newTenantZaloName?.trim() || undefined,
+      source: params.newTenantSource ?? 'khac',
+      role: 'khach_thue',
+      notes: params.newTenantNote?.trim() || undefined,
+      createdAt: nowISO,
+      updatedAt: nowISO,
+    };
+    nextTenantId = newTenant.id;
+    history.push({
+      contactId: newTenant.id,
+      role: 'khach_thue',
+      fromDate: moveDate,
+      isCurrent: true,
+      note: params.newTenantNote?.trim() || undefined,
+    });
+  }
+
+  await db.transaction('rw', [db.apartments, db.contacts], async () => {
+    if (newTenant) {
+      await db.contacts.put(newTenant);
+    }
+    await db.apartments.update(apt.id, {
+      currentTenantContactId: nextTenantId,
+      occupancyHistory: history,
+      updatedAt: nowISO,
+    });
+  });
+
+  const ownerContact = apt.ownerContactId
+    ? await db.contacts.get(apt.ownerContactId)
+    : undefined;
+
+  return { newTenant, ownerContact };
+}
+
+/**
+ * Xóa căn hộ kèm toàn bộ máy, việc, chu kỳ nhắc thuộc căn đó và cập nhật mergeCandidates.
+ */
+export async function deleteApartmentCascade(apartmentId: string): Promise<void> {
+  await db.transaction(
+    'rw',
+    [db.apartments, db.machines, db.jobs, db.reminderCycles, db.mergeCandidates],
+    async () => {
+      const aptMachines = await db.machines.where('apartmentId').equals(apartmentId).toArray();
+      const machineIds = aptMachines.map((m) => m.id);
+      const aptJobs = await db.jobs.where('apartmentId').equals(apartmentId).toArray();
+      const aptCycles = await db.reminderCycles.where('apartmentId').equals(apartmentId).toArray();
+
+      await db.apartments.delete(apartmentId);
+      if (machineIds.length) await db.machines.bulkDelete(machineIds);
+      if (aptJobs.length) await db.jobs.bulkDelete(aptJobs.map((j) => j.id));
+      if (aptCycles.length) await db.reminderCycles.bulkDelete(aptCycles.map((c) => c.id));
+
+      const candidates = await db.mergeCandidates.toArray();
+      for (const mc of candidates) {
+        if (!mc.apartmentIds.includes(apartmentId)) continue;
+        const nextIds = mc.apartmentIds.filter((id) => id !== apartmentId);
+        if (nextIds.length < 2) {
+          await db.mergeCandidates.delete(mc.id);
+        } else {
+          await db.mergeCandidates.update(mc.id, { apartmentIds: nextIds });
+        }
+      }
+    }
+  );
+}
+
+/**
+ * Gộp căn trùng vào căn giữ lại.
+ * TỰ ĐỘNG tải file sao lưu JSON trước khi gộp!
+ */
+export async function mergeApartmentsWithBackup(params: {
+  keepApartmentId: string;
+  removeApartmentIds: string[];
+  preferredUnitCode?: string;
+  candidateId?: string;
+  skipBackup?: boolean;
+}): Promise<{ backupExported: boolean; movedJobs: number }> {
+  let backupExported = false;
+  if (!params.skipBackup) {
+    await downloadFullBackup();
+    backupExported = true;
+  }
+
+  const nowISO = new Date().toISOString();
+  const [allApts, allMachines, allJobs, allCycles, allCandidates] = await Promise.all([
+    db.apartments.toArray(),
+    db.machines.toArray(),
+    db.jobs.toArray(),
+    db.reminderCycles.toArray(),
+    db.mergeCandidates.toArray(),
+  ]);
+
+  const keepApt = allApts.find((a) => a.id === params.keepApartmentId);
+  if (!keepApt) throw new Error('Không tìm thấy căn giữ lại.');
+
+  const removeSet = new Set(params.removeApartmentIds.filter((id) => id !== keepApt.id));
+  const removeApts = allApts.filter((a) => removeSet.has(a.id));
+  if (removeApts.length === 0) {
+    return { backupExported, movedJobs: 0 };
+  }
+
+  const plan = buildMergedApartmentPlan({
+    keepApt,
+    removeApts,
+    allMachines,
+    allJobs,
+    allReminderCycles: allCycles,
+    preferredUnitCode: params.preferredUnitCode,
+    nowISO,
+  });
+
+  await db.transaction(
+    'rw',
+    [db.apartments, db.machines, db.jobs, db.reminderCycles, db.mergeCandidates],
+    async () => {
+      await db.apartments.put(plan.updatedKeepApt);
+      if (plan.machinesToPut.length) await db.machines.bulkPut(plan.machinesToPut);
+      if (plan.machineIdsToDelete.length) await db.machines.bulkDelete(plan.machineIdsToDelete);
+      if (plan.jobsToPut.length) await db.jobs.bulkPut(plan.jobsToPut);
+      if (plan.cyclesToPut.length) await db.reminderCycles.bulkPut(plan.cyclesToPut);
+      if (plan.cycleIdsToDelete.length) await db.reminderCycles.bulkDelete(plan.cycleIdsToDelete);
+      if (plan.apartmentIdsToDelete.length) {
+        await db.apartments.bulkDelete(plan.apartmentIdsToDelete);
+      }
+
+      for (const mc of allCandidates) {
+        const remainingIds = mc.apartmentIds.filter((id) => !removeSet.has(id));
+        if (mc.id === params.candidateId) {
+          if (remainingIds.length >= 2) {
+            await db.mergeCandidates.update(mc.id, { apartmentIds: remainingIds });
+          } else {
+            await db.mergeCandidates.update(mc.id, {
+              apartmentIds: remainingIds,
+              resolved: true,
+              resolution: 'merged',
+              resolvedAt: nowISO,
+            });
+          }
+        } else if (remainingIds.length !== mc.apartmentIds.length) {
+          if (remainingIds.length < 2) {
+            await db.mergeCandidates.update(mc.id, {
+              apartmentIds: remainingIds,
+              resolved: true,
+              resolution: 'merged',
+              resolvedAt: nowISO,
+            });
+          } else {
+            await db.mergeCandidates.update(mc.id, { apartmentIds: remainingIds });
+          }
+        }
+      }
+    }
+  );
+
+  return { backupExported, movedJobs: plan.jobsToPut.length };
+}
+
+/** Đánh dấu 1 nhóm nghi trùng là "Không phải trùng" để không hỏi lại */
+export async function markGroupNotDuplicate(params: {
+  candidateId?: string;
+  project: string;
+  normalizedKey: string;
+  apartmentIds: string[];
+}): Promise<void> {
+  const nowISO = new Date().toISOString();
+  const existing = params.candidateId ? await db.mergeCandidates.get(params.candidateId) : undefined;
+  if (existing) {
+    await db.mergeCandidates.update(existing.id, {
+      resolved: true,
+      resolution: 'not_duplicate',
+      resolvedAt: nowISO,
+    });
+  } else {
+    const rec: MergeCandidate = {
+      id: params.candidateId || `merge_dismissed_${Date.now()}`,
+      normalizedKey: params.normalizedKey,
+      project: params.project,
+      apartmentIds: params.apartmentIds,
+      resolved: true,
+      resolution: 'not_duplicate',
+      resolvedAt: nowISO,
+    };
+    await db.mergeCandidates.put(rec);
+  }
+}
+
+/** Bỏ qua ("Đã kiểm tra – bỏ qua") 1 cờ lỗi trên công việc */
+export async function dismissJobReviewFlag(jobId: string, flag: ReviewFlag): Promise<void> {
+  const job = await db.jobs.get(jobId);
+  if (!job) return;
+  const nextFlags = (job.reviewFlags ?? []).filter((f) => f !== flag);
+  const dismissed = new Set(job.dismissedReviewFlags ?? []);
+  dismissed.add(flag);
+
+  await db.jobs.update(jobId, {
+    reviewFlags: nextFlags.length > 0 ? nextFlags : undefined,
+    dismissedReviewFlags: Array.from(dismissed),
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+/** Lưu mốc thay lõi ước tính cho máy (từ người khác hoặc ngày mua máy) */
+export async function updateMachineMilestone(params: {
+  machineId: string;
+  target: CoreGroup | 'purchase';
+  approxDate?: ApproxDate;
+}): Promise<void> {
+  const machine = await db.machines.get(params.machineId);
+  if (!machine) return;
+  const nowISO = new Date().toISOString();
+
+  if (params.target === 'purchase') {
+    await db.machines.update(params.machineId, {
+      purchaseDate: params.approxDate,
+      updatedAt: nowISO,
+    });
+  } else {
+    const nextExt = { ...(machine.externalLastReplaced ?? {}) };
+    if (params.approxDate) {
+      nextExt[params.target] = params.approxDate;
+    } else {
+      delete nextExt[params.target];
+    }
+    await db.machines.update(params.machineId, {
+      externalLastReplaced: Object.keys(nextExt).length > 0 ? nextExt : undefined,
+      updatedAt: nowISO,
+    });
+  }
+}

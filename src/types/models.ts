@@ -187,6 +187,7 @@ export interface Job {
   coreGroupsReplaced: CoreGroup[];
   notes?: string;
   reviewFlags?: ReviewFlag[];
+  dismissedReviewFlags?: ReviewFlag[];
   sourceRowNumber?: number;
   importedFromExcel?: boolean;
   createdAt: string;
@@ -276,6 +277,8 @@ export interface MergeCandidate {
   project: string;
   apartmentIds: string[];
   resolved: boolean;
+  resolution?: 'merged' | 'not_duplicate';
+  resolvedAt?: string;
 }
 
 export type ZaloUnitFormat = 'normalized' | 'raw';
