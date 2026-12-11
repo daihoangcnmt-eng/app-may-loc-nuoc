@@ -39,6 +39,7 @@ export async function commitExcelImport(
       db.notebook,
       db.inventory,
       db.stockMovements,
+      db.reminderCycles,
       db.mergeCandidates,
       db.settings,
     ],
@@ -53,6 +54,7 @@ export async function commitExcelImport(
           db.notebook.clear(),
           db.inventory.clear(),
           db.stockMovements.clear(),
+          db.reminderCycles.clear(),
           db.mergeCandidates.clear(),
         ]);
       }

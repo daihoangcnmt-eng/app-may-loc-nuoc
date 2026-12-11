@@ -1,0 +1,858 @@
+import { useMemo, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import {
+  AlertCircle,
+  BellOff,
+  CalendarClock,
+  Check,
+  ChevronDown,
+  Clock,
+  Copy,
+  FileSpreadsheet,
+  Home,
+  MapPin,
+  MessageCircle,
+  Phone,
+  Play,
+  RotateCcw,
+  UserCheck,
+  X,
+} from 'lucide-react';
+import { db } from '../db/database';
+import { DEFAULT_SETTINGS } from '../data/defaultCatalog';
+import type { Contact, Job } from '../types/models';
+import {
+  computeTodayDashboard,
+  formatOverdueLabel,
+  type EnrichedDueItem,
+} from '../utils/dueEngine';
+import {
+  CORE_GROUP_LABELS,
+  formatDateVN,
+  formatMoney,
+  ROLE_LABELS,
+  STATUS_LABELS,
+  todayISO,
+} from '../utils/format';
+import {
+  buildGoogleMapsUrl,
+  composeMessageForDueItem,
+  copyToClipboard,
+} from '../utils/messaging';
+import {
+  markReminderSent,
+  reopenStoppedReminder,
+  snoozeReminder,
+  stopReminderNoNeed,
+} from '../utils/reminderActions';
+import { MessageSheet } from './MessageSheet';
+import { BatchReminderModal } from './BatchReminderModal';
+
+export interface QuickJobPrefill {
+  jobId?: string;
+  apartmentId?: string;
+  machineId?: string;
+  contactId?: string;
+  coreGroup?: 'loi_tho' | 'cum_chuc_nang' | 'loi_ro';
+  status?: Job['status'];
+}
+
+interface TodayViewProps {
+  onOpenQuickJob: (prefill?: QuickJobPrefill) => void;
+  onOpenExcelImport: () => void;
+  onNotify: (msg: string) => void;
+}
+
+type DueTab = 'qua_han' | 'trong_7_ngay' | 'trong_30_ngay';
+
+export function TodayView({ onOpenQuickJob, onOpenExcelImport, onNotify }: TodayViewProps) {
+  const apartments = useLiveQuery(() => db.apartments.toArray(), []) ?? [];
+  const machines = useLiveQuery(() => db.machines.toArray(), []) ?? [];
+  const contacts = useLiveQuery(() => db.contacts.toArray(), []) ?? [];
+  const jobs = useLiveQuery(() => db.jobs.toArray(), []) ?? [];
+  const reminderCycles = useLiveQuery(() => db.reminderCycles.toArray(), []) ?? [];
+  const templates = useLiveQuery(() => db.templates.toArray(), []) ?? [];
+  const packages = useLiveQuery(() => db.packages.toArray(), []) ?? [];
+  const materials = useLiveQuery(() => db.materials.toArray(), []) ?? [];
+  const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
+
+  const today = todayISO();
+
+  const dashboard = useMemo(
+    () =>
+      computeTodayDashboard({
+        apartments,
+        machines,
+        contacts,
+        jobs,
+        reminderCycles,
+        settings,
+        today,
+      }),
+    [apartments, machines, contacts, jobs, reminderCycles, settings, today]
+  );
+
+  const aptMap = useMemo(() => new Map(apartments.map((a) => [a.id, a])), [apartments]);
+  const contactMap = useMemo(() => new Map(contacts.map((c) => [c.id, c])), [contacts]);
+
+  const [dueTab, setDueTab] = useState<DueTab>('qua_han');
+  const [visibleLimit, setVisibleLimit] = useState(20);
+  const [snoozeTargetId, setSnoozeTargetId] = useState<string | null>(null);
+  const [showOtherScheduled, setShowOtherScheduled] = useState(false);
+  const [showStoppedModal, setShowStoppedModal] = useState(false);
+  const [showBatchModal, setShowBatchModal] = useState(false);
+
+  const [messageTarget, setMessageTarget] = useState<{
+    dueItem?: EnrichedDueItem;
+    contact?: Contact;
+    subtitle?: string;
+    initialMessage?: string;
+  } | null>(null);
+
+  const currentDueList =
+    dueTab === 'qua_han'
+      ? dashboard.overdueItems
+      : dueTab === 'trong_7_ngay'
+        ? dashboard.due7Items
+        : dashboard.due30Items;
+
+  const batchQueue = useMemo(
+    () => [
+      ...dashboard.overdueItems,
+      ...dashboard.due7Items,
+      ...dashboard.needOwnerContactItems,
+    ],
+    [dashboard.overdueItems, dashboard.due7Items, dashboard.needOwnerContactItems]
+  );
+
+  const isEmptyDB = apartments.length === 0 && jobs.length === 0;
+
+  async function handleQuickCopy(item: EnrichedDueItem) {
+    const { message } = composeMessageForDueItem({
+      item,
+      templates,
+      packages,
+      materials,
+    });
+    const ok = await copyToClipboard(message);
+    onNotify(ok ? 'Đã chép tin nhắn mẫu!' : 'Không thể sao chép tin nhắn.');
+  }
+
+  async function handleMarkReminded(item: EnrichedDueItem) {
+    const count = await markReminderSent(item, today);
+    onNotify(
+      count >= 2
+        ? 'Đã ghi "Đã nhắc lần 2" — nếu 7 ngày không phản hồi sẽ tự dừng.'
+        : `Đã ghi "Đã nhắc lần 1" — ẩn ${settings.reminderFollowUpDays} ngày.`
+    );
+  }
+
+  async function handleSnooze(item: EnrichedDueItem, days: number) {
+    const until = await snoozeReminder(item, days, today);
+    setSnoozeTargetId(null);
+    onNotify(`Đã hoãn nhắc đến ${formatDateVN(until)}.`);
+  }
+
+  async function handleNoNeed(item: EnrichedDueItem) {
+    const ok = window.confirm(
+      `Dừng nhắc đợt này cho ${item.apartment.normalizedUnitCode || item.apartment.detailAddress || item.contact?.name || 'máy này'} (${CORE_GROUP_LABELS[item.coreGroup]})?`
+    );
+    if (!ok) return;
+    await stopReminderNoNeed(item, today);
+    onNotify('Đã chuyển vào danh sách "Đã dừng nhắc".');
+  }
+
+  async function handleReopen(cycleId: string) {
+    await reopenStoppedReminder(cycleId);
+    onNotify('Đã mở lại nhắc cho đợt này.');
+  }
+
+  function renderDueCard(item: EnrichedDueItem, accent: 'default' | 'owner' = 'default') {
+    const aptLabel =
+      item.apartment.normalizedUnitCode ||
+      item.apartment.unitCode ||
+      item.apartment.detailAddress ||
+      item.apartment.project;
+    const mapsUrl = buildGoogleMapsUrl(item.apartment);
+    const isSecondRemind = item.stage === 'can_nhac_2';
+    const showSnoozeMenu = snoozeTargetId === item.cycleId;
+
+    return (
+      <div
+        key={item.cycleId}
+        className={`rounded-3xl border bg-white p-4 shadow-xs space-y-3 ${
+          accent === 'owner'
+            ? 'border-violet-200 ring-1 ring-violet-100'
+            : isSecondRemind
+              ? 'border-rose-300 ring-1 ring-rose-100'
+              : 'border-slate-200'
+        }`}
+      >
+        {/* Dòng 1: Mã căn, Dự án, Vai trò, Nhãn Nhắc lần 2 */}
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="rounded-lg bg-sky-100 px-2.5 py-0.5 text-sm font-extrabold text-sky-900">
+                {aptLabel}
+              </span>
+              {item.apartment.project && aptLabel !== item.apartment.project && (
+                <span className="rounded-lg bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">
+                  {item.apartment.project}
+                </span>
+              )}
+              <span
+                className={`rounded-lg px-2 py-0.5 text-xs font-bold ${
+                  item.effectiveRole === 'chu_nha'
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : item.effectiveRole === 'khach_thue'
+                      ? 'bg-amber-100 text-amber-800'
+                      : 'bg-slate-100 text-slate-500'
+                }`}
+              >
+                {ROLE_LABELS[item.effectiveRole]}
+              </span>
+              {isSecondRemind && (
+                <span className="rounded-lg bg-rose-600 px-2 py-0.5 text-xs font-extrabold text-white">
+                  Nhắc lần 2
+                </span>
+              )}
+            </div>
+
+            <div className="mt-1.5 flex items-center gap-2">
+              <span className="truncate text-base font-bold text-slate-900">
+                {item.contact?.name || 'Khách chưa rõ tên'}
+              </span>
+              {accent === 'owner' && !item.ownerContact && (
+                <span className="shrink-0 rounded bg-violet-100 px-1.5 py-0.5 text-[10px] font-bold text-violet-800">
+                  Chưa lưu riêng SĐT chủ
+                </span>
+              )}
+            </div>
+            <div className="mt-0.5 text-xs text-slate-500">
+              {item.machine.brand}
+              {item.machine.model ? ` ${item.machine.model}` : ''}
+              {item.contact?.phone
+                ? ` • ${item.contact.phone}`
+                : item.contact?.zaloName
+                  ? ` • Zalo: ${item.contact.zaloName}`
+                  : ''}
+            </div>
+          </div>
+        </div>
+
+        {/* Dòng 2: Nhóm lõi & Quá hạn / Còn N ngày */}
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2 rounded-2xl px-3 py-2 text-xs font-bold ${
+            item.bucket === 'qua_han'
+              ? 'bg-rose-50 text-rose-800'
+              : item.bucket === 'trong_7_ngay'
+                ? 'bg-amber-50 text-amber-900'
+                : 'bg-sky-50 text-sky-900'
+          }`}
+        >
+          <div className="flex items-center gap-1.5">
+            <span>{CORE_GROUP_LABELS[item.coreGroup]}</span>
+            {item.isEstimated && (
+              <span className="rounded bg-white/80 px-1.5 py-0.5 text-[10px] font-semibold">
+                ước tính
+              </span>
+            )}
+          </div>
+          <span>{formatOverdueLabel(item)}</span>
+        </div>
+
+        {/* Dòng 3: Nút một chạm (Nhắn 2 chạm / Chép tin / Gọi / Bản đồ) */}
+        <div className="grid grid-cols-4 gap-1.5">
+          <button
+            type="button"
+            onClick={() => setMessageTarget({ dueItem: item })}
+            className="flex h-11 flex-col items-center justify-center rounded-xl bg-sky-600 text-[11px] font-bold text-white active:bg-sky-700"
+          >
+            <MessageCircle className="h-4 w-4" />
+            <span>Nhắn</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleQuickCopy(item)}
+            className="flex h-11 flex-col items-center justify-center rounded-xl border border-sky-200 bg-sky-50 text-[11px] font-bold text-sky-800 active:bg-sky-100"
+          >
+            <Copy className="h-4 w-4" />
+            <span>Chép tin</span>
+          </button>
+
+          {item.contact?.phone ? (
+            <a
+              href={`tel:${item.contact.phone}`}
+              className="flex h-11 flex-col items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 text-[11px] font-bold text-emerald-800 active:bg-emerald-100"
+            >
+              <Phone className="h-4 w-4" />
+              <span>Gọi</span>
+            </a>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onNotify('Khách này chưa lưu SĐT — dùng nút Nhắn (Zalo) nhé!')}
+              className="flex h-11 flex-col items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-400"
+            >
+              <Phone className="h-4 w-4" />
+              <span>Chưa SĐT</span>
+            </button>
+          )}
+
+          <a
+            href={mapsUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex h-11 flex-col items-center justify-center rounded-xl border border-slate-200 bg-white text-[11px] font-bold text-slate-700 active:bg-slate-50"
+          >
+            <MapPin className="h-4 w-4 text-rose-500" />
+            <span>Bản đồ</span>
+          </a>
+        </div>
+
+        {/* Dòng 4: Hành động quy trình nhắc */}
+        <div className="grid grid-cols-4 gap-1.5 border-t border-slate-100 pt-2.5">
+          <button
+            type="button"
+            onClick={() => handleMarkReminded(item)}
+            className="flex h-10 items-center justify-center gap-1 rounded-xl bg-emerald-50 px-1.5 text-[11px] font-bold text-emerald-800 border border-emerald-200 active:bg-emerald-100"
+          >
+            <Check className="h-3.5 w-3.5 shrink-0" />
+            <span>Đã nhắc</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              onOpenQuickJob({
+                apartmentId: item.apartmentId,
+                machineId: item.machineId,
+                contactId: item.contact?.id,
+                coreGroup: item.coreGroup,
+                status: 'hen',
+              })
+            }
+            className="flex h-10 items-center justify-center rounded-xl bg-sky-50 px-1.5 text-[11px] font-bold text-sky-800 border border-sky-200 active:bg-sky-100"
+          >
+            Đã hẹn
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSnoozeTargetId(showSnoozeMenu ? null : item.cycleId)}
+            className="flex h-10 items-center justify-center gap-1 rounded-xl bg-slate-50 px-1.5 text-[11px] font-bold text-slate-700 border border-slate-200 active:bg-slate-100"
+          >
+            <Clock className="h-3.5 w-3.5 shrink-0" />
+            <span>Hoãn</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleNoNeed(item)}
+            className="flex h-10 items-center justify-center rounded-xl bg-slate-50 px-1 text-[11px] font-semibold text-slate-500 border border-slate-200 active:bg-slate-100"
+          >
+            Không cần
+          </button>
+        </div>
+
+        {/* Tùy chọn Hoãn 1 tuần / 1 tháng */}
+        {showSnoozeMenu && (
+          <div className="grid grid-cols-2 gap-2 rounded-2xl bg-slate-50 p-2 border border-slate-200">
+            <button
+              type="button"
+              onClick={() => handleSnooze(item, 7)}
+              className="h-10 rounded-xl bg-white text-xs font-bold text-slate-800 border border-slate-200 active:bg-sky-50"
+            >
+              Hoãn 1 tuần (7 ngày)
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSnooze(item, 30)}
+              className="h-10 rounded-xl bg-white text-xs font-bold text-slate-800 border border-slate-200 active:bg-sky-50"
+            >
+              Hoãn 1 tháng (30 ngày)
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function renderJobCard(job: Job, badgeText: string, badgeColor: string) {
+    const apt = aptMap.get(job.apartmentId);
+    const contact = contactMap.get(job.contactId);
+    const aptLabel =
+      apt?.normalizedUnitCode || apt?.unitCode || apt?.detailAddress || apt?.project || 'Chưa rõ căn';
+    const mapsUrl = apt ? buildGoogleMapsUrl(apt) : undefined;
+
+    return (
+      <div
+        key={job.id}
+        className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-2.5"
+      >
+        <div className="flex items-start justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => onOpenQuickJob({ jobId: job.id })}
+            className="min-w-0 flex-1 text-left"
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className={`rounded-lg px-2 py-0.5 text-xs font-extrabold ${badgeColor}`}>
+                {badgeText}
+              </span>
+              <span className="rounded-lg bg-sky-100 px-2 py-0.5 text-xs font-extrabold text-sky-900">
+                {aptLabel}
+              </span>
+              {apt?.project && aptLabel !== apt.project && (
+                <span className="text-xs text-slate-500">{apt.project}</span>
+              )}
+            </div>
+            <div className="mt-1.5 text-base font-bold text-slate-900">
+              {contact?.name || 'Khách hàng'}
+            </div>
+            <div className="mt-0.5 text-xs text-slate-500">
+              {job.scheduledDate ? `Hẹn: ${formatDateVN(job.scheduledDate)}` : `Liên hệ: ${formatDateVN(job.contactDate)}`}
+              {job.collectedAmount > 0 ? ` • ${formatMoney(job.collectedAmount)}` : job.quotedPrice ? ` • Báo giá ${formatMoney(job.quotedPrice)}` : ''}
+            </div>
+            {job.notes && (
+              <p className="mt-1 line-clamp-2 text-xs text-slate-600">{job.notes}</p>
+            )}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-4 gap-1.5">
+          <button
+            type="button"
+            onClick={() =>
+              setMessageTarget({
+                contact,
+                subtitle: `${aptLabel} • ${STATUS_LABELS[job.status]}`,
+                initialMessage: `Chào anh/chị ${contact?.name || ''}, em bên dịch vụ máy lọc nước nhắn xác nhận lịch làm căn ${aptLabel} ạ.`,
+              })
+            }
+            className="flex h-10 items-center justify-center gap-1 rounded-xl bg-sky-600 text-xs font-bold text-white"
+          >
+            <MessageCircle className="h-3.5 w-3.5" />
+            Nhắn
+          </button>
+
+          {contact?.phone ? (
+            <a
+              href={`tel:${contact.phone}`}
+              className="flex h-10 items-center justify-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-bold text-emerald-800"
+            >
+              <Phone className="h-3.5 w-3.5" />
+              Gọi
+            </a>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onOpenQuickJob({ jobId: job.id })}
+              className="flex h-10 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-500"
+            >
+              Sửa
+            </button>
+          )}
+
+          {mapsUrl ? (
+            <a
+              href={mapsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex h-10 items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700"
+            >
+              <MapPin className="h-3.5 w-3.5 text-rose-500" />
+              Bản đồ
+            </a>
+          ) : (
+            <span />
+          )}
+
+          <button
+            type="button"
+            onClick={() => onOpenQuickJob({ jobId: job.id })}
+            className="flex h-10 items-center justify-center rounded-xl bg-emerald-600 text-xs font-extrabold text-white active:bg-emerald-700"
+          >
+            Cập nhật
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-5 pb-6">
+      {/* Nếu chưa có dữ liệu khách nào -> gợi ý nhập Excel nhanh */}
+      {isEmptyDB && (
+        <div className="rounded-3xl bg-gradient-to-br from-sky-600 to-sky-700 p-5 text-white shadow-md space-y-3">
+          <h2 className="text-lg font-extrabold">Chưa có dữ liệu khách hàng trên máy</h2>
+          <p className="text-sm text-sky-100 leading-relaxed">
+            Nhập file Excel công việc của bạn để app tự động tính toàn bộ danh sách máy quá hạn, đến hạn và nhắc thay lõi ngay hôm nay.
+          </p>
+          <button
+            type="button"
+            onClick={onOpenExcelImport}
+            className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-white text-sm font-extrabold text-sky-700 shadow-sm active:bg-sky-50"
+          >
+            <FileSpreadsheet className="h-5 w-5" />
+            Nhập file Excel ngay
+          </button>
+        </div>
+      )}
+
+      {/* Tóm tắt nhanh & Nút Nhắc hàng loạt */}
+      {!isEmptyDB && (
+        <section className="rounded-3xl bg-gradient-to-br from-sky-600 to-sky-700 p-4 text-white shadow-md space-y-3">
+          <div className="grid grid-cols-4 gap-1.5 text-center">
+            <div className="rounded-2xl bg-white/15 px-1 py-2">
+              <div className="text-xl font-extrabold">{dashboard.summary.overdueMachineCount}</div>
+              <div className="text-[10px] font-semibold text-sky-100">Quá hạn</div>
+            </div>
+            <div className="rounded-2xl bg-white/15 px-1 py-2">
+              <div className="text-xl font-extrabold">{dashboard.summary.due7MachineCount}</div>
+              <div className="text-[10px] font-semibold text-sky-100">7 ngày</div>
+            </div>
+            <div className="rounded-2xl bg-white/15 px-1 py-2">
+              <div className="text-xl font-extrabold">{dashboard.summary.due30MachineCount}</div>
+              <div className="text-[10px] font-semibold text-sky-100">30 ngày</div>
+            </div>
+            <div className="rounded-2xl bg-white/15 px-1 py-2">
+              <div className="text-xl font-extrabold">{dashboard.summary.needOwnerMachineCount}</div>
+              <div className="text-[10px] font-semibold text-sky-100">LH Chủ nhà</div>
+            </div>
+          </div>
+
+          {batchQueue.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowBatchModal(true)}
+              className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-white text-sm font-extrabold text-sky-700 shadow-sm active:bg-sky-50"
+            >
+              <Play className="h-4 w-4 fill-sky-700" />
+              Nhắc hàng loạt ({batchQueue.length} lượt cần nhắc)
+            </button>
+          )}
+        </section>
+      )}
+
+      {/* PHẦN 1: LỊCH THI CÔNG HÔM NAY & NGÀY MAI */}
+      <section className="space-y-2.5">
+        <div className="flex items-center justify-between">
+          <h2 className="flex items-center gap-2 text-base font-extrabold text-slate-900">
+            <CalendarClock className="h-5 w-5 text-sky-600" />
+            1. Lịch thi công hôm nay & ngày mai
+          </h2>
+          <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-extrabold text-sky-800">
+            {dashboard.scheduledToday.length + dashboard.scheduledTomorrow.length}
+          </span>
+        </div>
+
+        {dashboard.scheduledToday.length === 0 && dashboard.scheduledTomorrow.length === 0 ? (
+          <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-500">
+            Không có lịch hẹn nào cho hôm nay ({formatDateVN(today)}) và ngày mai.
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {dashboard.scheduledToday.map((j) =>
+              renderJobCard(j, 'Hôm nay', 'bg-emerald-600 text-white')
+            )}
+            {dashboard.scheduledTomorrow.map((j) =>
+              renderJobCard(j, 'Ngày mai', 'bg-sky-600 text-white')
+            )}
+          </div>
+        )}
+
+        {dashboard.scheduledOther.length > 0 && (
+          <div>
+            <button
+              type="button"
+              onClick={() => setShowOtherScheduled((v) => !v)}
+              className="flex w-full items-center justify-between rounded-2xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-bold text-slate-700"
+            >
+              <span>Lịch hẹn khác / chưa ghi ngày ({dashboard.scheduledOther.length})</span>
+              <ChevronDown
+                className={`h-4 w-4 transition-transform ${showOtherScheduled ? 'rotate-180' : ''}`}
+              />
+            </button>
+            {showOtherScheduled && (
+              <div className="mt-2 space-y-2">
+                {dashboard.scheduledOther.map((j) =>
+                  renderJobCard(j, 'Đang hẹn', 'bg-amber-100 text-amber-900')
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* PHẦN 2: CẦN NHẮC THAY LÕI (QUÁ HẠN / 7 NGÀY / 30 NGÀY) */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="flex items-center gap-2 text-base font-extrabold text-slate-900">
+            <AlertCircle className="h-5 w-5 text-rose-600" />
+            2. Cần nhắc thay lõi
+          </h2>
+          <span className="text-xs font-semibold text-slate-500">
+            {currentDueList.length} nhóm lõi
+          </span>
+        </div>
+
+        {/* 3 tab Quá hạn / 7 ngày / 30 ngày */}
+        <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-slate-200/70 p-1">
+          {(
+            [
+              { key: 'qua_han', label: `Quá hạn (${dashboard.overdueItems.length})` },
+              { key: 'trong_7_ngay', label: `7 ngày (${dashboard.due7Items.length})` },
+              { key: 'trong_30_ngay', label: `30 ngày (${dashboard.due30Items.length})` },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              onClick={() => {
+                setDueTab(t.key);
+                setVisibleLimit(20);
+              }}
+              className={`min-h-[42px] rounded-xl px-1 text-xs font-extrabold transition-all ${
+                dueTab === t.key
+                  ? t.key === 'qua_han'
+                    ? 'bg-rose-600 text-white shadow-xs'
+                    : 'bg-white text-sky-700 shadow-xs'
+                  : 'text-slate-600'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {currentDueList.length === 0 ? (
+          <div className="rounded-2xl border border-slate-200 bg-white px-4 py-4 text-center text-sm text-slate-500">
+            Không có máy nào trong mục này.
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {currentDueList.slice(0, visibleLimit).map((item) => renderDueCard(item, 'default'))}
+            {currentDueList.length > visibleLimit && (
+              <button
+                type="button"
+                onClick={() => setVisibleLimit((n) => n + 30)}
+                className="flex h-12 w-full items-center justify-center rounded-2xl border border-slate-300 bg-white text-sm font-bold text-slate-700 active:bg-slate-50"
+              >
+                Xem thêm ({currentDueList.length - visibleLimit} mục còn lại)
+              </button>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* PHẦN 3: CẦN LIÊN HỆ CHỦ NHÀ (CĂN KHÁCH THUÊ ĐẾN HẠN RO / CỤM CHỨC NĂNG) */}
+      <section className="space-y-2.5">
+        <div className="flex items-center justify-between">
+          <h2 className="flex items-center gap-2 text-base font-extrabold text-slate-900">
+            <Home className="h-5 w-5 text-violet-600" />
+            3. Cần liên hệ chủ nhà
+          </h2>
+          <span className="rounded-full bg-violet-100 px-2.5 py-0.5 text-xs font-extrabold text-violet-800">
+            {dashboard.needOwnerContactItems.length}
+          </span>
+        </div>
+        <p className="text-xs text-slate-500">
+          Căn đang có khách thuê nhưng lõi RO hoặc Cụm chức năng 5-10 đã đến hạn / quá hạn.
+        </p>
+
+        {dashboard.needOwnerContactItems.length === 0 ? (
+          <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-500">
+            Hiện chưa có căn khách thuê nào đến hạn RO / Cụm chức năng.
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {dashboard.needOwnerContactItems.map((item) => renderDueCard(item, 'owner'))}
+          </div>
+        )}
+      </section>
+
+      {/* PHẦN 4: ĐANG ĐỢI PHẢN HỒI */}
+      <section className="space-y-2.5">
+        <div className="flex items-center justify-between">
+          <h2 className="flex items-center gap-2 text-base font-extrabold text-slate-900">
+            <UserCheck className="h-5 w-5 text-amber-600" />
+            4. Đang đợi phản hồi
+          </h2>
+          <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-extrabold text-amber-900">
+            {dashboard.waitingFeedbackJobs.length + dashboard.waitingReminderItems.length}
+          </span>
+        </div>
+
+        {dashboard.waitingFeedbackJobs.length === 0 &&
+        dashboard.waitingReminderItems.length === 0 ? (
+          <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-500">
+            Chưa có khách nào đang chờ phản hồi.
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {dashboard.waitingFeedbackJobs.map((j) =>
+              renderJobCard(j, STATUS_LABELS[j.status], 'bg-amber-100 text-amber-900')
+            )}
+
+            {dashboard.waitingReminderItems.map((item) => {
+              const aptLabel =
+                item.apartment.normalizedUnitCode ||
+                item.apartment.unitCode ||
+                item.apartment.detailAddress ||
+                item.apartment.project;
+              return (
+                <div
+                  key={item.cycleId}
+                  className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">
+                        Đã nhắc lần {item.remindCount}
+                      </span>
+                      <span className="text-sm font-bold text-slate-900">{aptLabel}</span>
+                    </div>
+                    <div className="mt-0.5 text-xs text-slate-600">
+                      {item.contact?.name} • {CORE_GROUP_LABELS[item.coreGroup]} • Nhắc ngày{' '}
+                      {formatDateVN(item.lastRemindedAt)}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenQuickJob({
+                        apartmentId: item.apartmentId,
+                        machineId: item.machineId,
+                        contactId: item.contact?.id,
+                        coreGroup: item.coreGroup,
+                        status: 'hen',
+                      })
+                    }
+                    className="h-10 shrink-0 rounded-xl bg-sky-50 px-3 text-xs font-bold text-sky-800 border border-sky-200"
+                  >
+                    Tạo hẹn
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* PHẦN 5: NÚT XEM "ĐÃ DỪNG NHẮC" */}
+      <section>
+        <button
+          type="button"
+          onClick={() => setShowStoppedModal(true)}
+          className="flex h-13 w-full items-center justify-between rounded-2xl border border-slate-200 bg-white px-4 text-sm font-bold text-slate-700 shadow-xs active:bg-slate-50"
+        >
+          <span className="flex items-center gap-2.5">
+            <BellOff className="h-5 w-5 text-slate-400" />
+            Xem danh sách "Đã dừng nhắc"
+          </span>
+          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-extrabold text-slate-600">
+            {dashboard.stoppedItems.length}
+          </span>
+        </button>
+      </section>
+
+      {/* Modal danh sách Đã dừng nhắc */}
+      {showStoppedModal && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 sm:items-center sm:p-3">
+          <div className="max-h-[85vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-4 pb-6 shadow-2xl sm:rounded-3xl">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-lg font-extrabold text-slate-900">
+                  Đã dừng nhắc ({dashboard.stoppedItems.length})
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Chỉ dừng đợt hiện tại; đợt sau hoặc nhóm lõi khác vẫn nhắc bình thường.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowStoppedModal(false)}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-slate-600"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-2.5">
+              {dashboard.stoppedItems.length === 0 ? (
+                <p className="py-6 text-center text-sm text-slate-500">
+                  Chưa có máy nào bị dừng nhắc.
+                </p>
+              ) : (
+                dashboard.stoppedItems.map((item) => {
+                  const aptLabel =
+                    item.apartment.normalizedUnitCode ||
+                    item.apartment.unitCode ||
+                    item.apartment.detailAddress ||
+                    item.apartment.project;
+                  const reasonText =
+                    item.stoppedReason === 'khong_nhu_cau'
+                      ? `Không có nhu cầu – ngày ${formatDateVN(item.stoppedAt)}`
+                      : `Không phản hồi nhắc – ngày ${formatDateVN(item.stoppedAt)}`;
+                  return (
+                    <div
+                      key={item.cycleId}
+                      className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-3.5"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-900">
+                          {aptLabel} • {item.contact?.name || 'Khách'}
+                        </div>
+                        <div className="mt-0.5 text-xs text-slate-600">
+                          {CORE_GROUP_LABELS[item.coreGroup]} • {reasonText}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleReopen(item.cycleId)}
+                        className="flex h-10 shrink-0 items-center gap-1 rounded-xl border border-sky-200 bg-white px-3 text-xs font-bold text-sky-700 active:bg-sky-50"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        Nhắc lại
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bottom sheet Nhắn 2 chạm */}
+      {messageTarget && (
+        <MessageSheet
+          dueItem={messageTarget.dueItem}
+          contact={messageTarget.contact}
+          titleSubtitle={messageTarget.subtitle}
+          initialMessage={messageTarget.initialMessage}
+          templates={templates}
+          packages={packages}
+          materials={materials}
+          onClose={() => setMessageTarget(null)}
+          onMarkedReminded={messageTarget.dueItem ? handleMarkReminded : undefined}
+          onNotify={onNotify}
+        />
+      )}
+
+      {/* Modal Nhắc hàng loạt */}
+      {showBatchModal && (
+        <BatchReminderModal
+          queue={batchQueue}
+          templates={templates}
+          packages={packages}
+          materials={materials}
+          onClose={() => setShowBatchModal(false)}
+          onNotify={onNotify}
+        />
+      )}
+    </div>
+  );
+}

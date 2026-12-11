@@ -3,7 +3,7 @@ import type { AppSettings } from '../types/models';
 
 export interface FullBackupPayload {
   app: 'app-may-loc-nuoc';
-  version: 1 | 2;
+  version: 1 | 2 | 3;
   exportedAt: string;
   tables: {
     apartments: unknown[];
@@ -17,6 +17,7 @@ export interface FullBackupPayload {
     notebook: unknown[];
     inventory: unknown[];
     stockMovements?: unknown[];
+    reminderCycles?: unknown[];
     mergeCandidates: unknown[];
     settings: unknown[];
   };
@@ -36,7 +37,7 @@ export async function createFullBackupJSON(): Promise<{ filename: string; json: 
   const rawSettings = await db.settings.toArray();
   const payload: FullBackupPayload = {
     app: 'app-may-loc-nuoc',
-    version: 2,
+    version: 3,
     exportedAt,
     tables: {
       apartments: await db.apartments.toArray(),
@@ -50,6 +51,7 @@ export async function createFullBackupJSON(): Promise<{ filename: string; json: 
       notebook: await db.notebook.toArray(),
       inventory: await db.inventory.toArray(),
       stockMovements: await db.stockMovements.toArray(),
+      reminderCycles: await db.reminderCycles.toArray(),
       mergeCandidates: await db.mergeCandidates.toArray(),
       settings: sanitizeSettingsForExport(rawSettings),
     },
@@ -104,6 +106,7 @@ export async function restoreFromBackupJSON(text: string): Promise<{ jobsCount: 
       db.notebook,
       db.inventory,
       db.stockMovements,
+      db.reminderCycles,
       db.mergeCandidates,
       db.settings,
     ],
@@ -120,6 +123,7 @@ export async function restoreFromBackupJSON(text: string): Promise<{ jobsCount: 
         db.notebook.clear(),
         db.inventory.clear(),
         db.stockMovements.clear(),
+        db.reminderCycles.clear(),
         db.mergeCandidates.clear(),
         db.settings.clear(),
       ]);
@@ -135,8 +139,9 @@ export async function restoreFromBackupJSON(text: string): Promise<{ jobsCount: 
       if (t.templates?.length) await db.templates.bulkPut(t.templates as never[]);
       if (t.notebook?.length) await db.notebook.bulkPut(t.notebook as never[]);
       if (t.inventory?.length) await db.inventory.bulkPut(t.inventory as never[]);
-      // File sao lưu v1 cũ không có stockMovements -> vẫn khôi phục bình thường
+      // File sao lưu v1/v2 cũ không có stockMovements / reminderCycles -> vẫn khôi phục bình thường
       if (t.stockMovements?.length) await db.stockMovements.bulkPut(t.stockMovements as never[]);
+      if (t.reminderCycles?.length) await db.reminderCycles.bulkPut(t.reminderCycles as never[]);
       if (t.mergeCandidates?.length) await db.mergeCandidates.bulkPut(t.mergeCandidates as never[]);
       if (t.settings?.length) {
         const restoredSettings = (t.settings as AppSettings[]).map((s) => {

@@ -83,6 +83,32 @@ export interface ReminderTrack {
   stoppedAt?: string;
 }
 
+export type ReminderCycleStage =
+  | 'chua_nhac'
+  | 'da_nhac_1'
+  | 'can_nhac_2'
+  | 'da_nhac_2'
+  | 'hoan'
+  | 'da_dung'
+  | 'ket_thuc';
+
+export interface ReminderCycle {
+  /** Khóa duy nhất theo máy + nhóm lõi: `${machineId}__${coreGroup}` */
+  id: string;
+  machineId: string;
+  apartmentId: string;
+  coreGroup: CoreGroup;
+  /** Mốc ngày đến hạn (ISO YYYY-MM-DD) của đợt nhắc này */
+  forDueDate: string;
+  remindCount: number;
+  firstRemindedAt?: string;
+  lastRemindedAt?: string;
+  snoozedUntil?: string;
+  stoppedReason?: 'khong_phan_hoi' | 'khong_nhu_cau' | 'da_hen' | 'da_xong';
+  stoppedAt?: string;
+  updatedAt: string;
+}
+
 export interface Machine {
   id: string;
   apartmentId: string;

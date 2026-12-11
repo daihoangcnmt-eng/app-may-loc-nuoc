@@ -11,6 +11,7 @@ import type {
   MessageTemplate,
   NotebookEntry,
   Referrer,
+  ReminderCycle,
   ServicePackage,
   StockMovement,
 } from '../types/models';
@@ -33,6 +34,7 @@ export class WaterPurifierDB extends Dexie {
   notebook!: EntityTable<NotebookEntry, 'id'>;
   inventory!: EntityTable<InventoryItem, 'id'>;
   stockMovements!: EntityTable<StockMovement, 'id'>;
+  reminderCycles!: EntityTable<ReminderCycle, 'id'>;
   mergeCandidates!: EntityTable<MergeCandidate, 'id'>;
   settings!: EntityTable<AppSettings, 'id'>;
 
@@ -66,6 +68,24 @@ export class WaterPurifierDB extends Dexie {
       notebook: 'id, updatedAt',
       inventory: 'id, name, materialId',
       stockMovements: 'id, materialId, type, date, jobId, receiptId',
+      mergeCandidates: 'id, normalizedKey, resolved',
+      settings: 'id',
+    });
+
+    // Version 3: giữ nguyên toàn bộ dữ liệu cũ, thêm bảng reminderCycles lưu trạng thái đợt nhắc
+    this.version(3).stores({
+      apartments: 'id, project, normalizedUnitCode, ownerContactId, currentTenantContactId, updatedAt',
+      machines: 'id, apartmentId, brand, updatedAt',
+      contacts: 'id, name, phone, zaloName, role, source, referrerId',
+      jobs: 'id, apartmentId, machineId, contactId, status, contactDate, executionDate, scheduledDate, referrerId, commissionStatus',
+      materials: 'id, name, group, active',
+      packages: 'id, name, targetRole, isFullSet, active',
+      referrers: 'id, name, phone',
+      templates: 'id, key',
+      notebook: 'id, updatedAt',
+      inventory: 'id, name, materialId',
+      stockMovements: 'id, materialId, type, date, jobId, receiptId',
+      reminderCycles: 'id, machineId, apartmentId, coreGroup, forDueDate, updatedAt',
       mergeCandidates: 'id, normalizedKey, resolved',
       settings: 'id',
     });

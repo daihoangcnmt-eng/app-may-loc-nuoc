@@ -59,7 +59,7 @@
 - Việc cũ nhập từ Excel KHÔNG trừ kho.
 ### 3.7 Kho vật tư
 - Bảng mới: StockMovement (nhập/xuất/điều chỉnh, gắn jobId hoặc receiptId), PurchaseReceipt (ảnh bill nén, NCC, ngày, tổng), MaterialAlias (tên trên bill → vật tư). ServicePackage thêm danh sách thành phần vật tư. InventoryItem thêm ngưỡng tối thiểu.
-- Việc "Đã xong" → tự trừ kho; sửa/hủy việc → tự hoàn kho; tồn âm → không chặn, đưa vào "Cần kiểm tra". Vốn theo giá nhập bình quân.
+- Việc "Đã xong" → tự trừ kho; sửa/hủy việc → tự hoàn kho; tồn âm → không chặn, đưa vào "Cần kiểm tra". Vốn theo giá nhập bình quân. **Lưu ý:** chỉ trừ kho cho các việc hoàn thành SAU khi bật tính năng kho (Chặng 5), KHÔNG trừ ngược cho việc đã hoàn thành trước đó.
 - Nhắc sắp hết = ngưỡng tối thiểu + dự báo (tốc độ dùng 90 ngày + việc đã hẹn + máy đến hạn 30 ngày tới), hiện trên Hôm nay. Nút "Tạo danh sách đi mua" (chép gửi Zalo NCC).
 - Báo cáo tháng: Nhập–Xuất–Tồn (SL & tiền), top dùng nhiều, hàng tồn >90 ngày, kiểm kho & chênh lệch. Ngày 1 hàng tháng hiện nhắc khi mở app.
 ### 3.8 AI (Google Gemini)
@@ -80,7 +80,7 @@
 ## 4. Tiến độ
 - [x] Chặng 1: PWA offline, IndexedDB 12 bảng, Persistent Storage, 32 vật tư + 6 gói, Cài đặt, Sao lưu/Khôi phục, khung 5 tab. Đã lên GitHub Pages.
 - [x] Chặng 2: Nhập Excel thông minh (Xem trước, chống nhập trùng, tồn đầu kỳ từ Trang tính 3, Sổ tay từ Trang tính 2, script kiểm thử khớp 100% chỉ in số tổng hợp). Đã lên GitHub Pages.
-- [ ] Chặng 3: Hôm nay (quá hạn/7/30 ngày, nhắc 2 lần, Cần liên hệ chủ nhà, lịch thi công, đợi phản hồi) + Tạo/sửa việc nhanh (chọn vật tư) + Zalo/Gọi/Bản đồ/Chép tin + Nhắn 2 chạm + Nhắc hàng loạt.
+- [x] Chặng 3: Hôm nay (quá hạn/7/30 ngày, nhắc 2 lần, Cần liên hệ chủ nhà, lịch thi công, đợi phản hồi) + Tạo/sửa việc nhanh (chọn vật tư) + Zalo/Gọi/Bản đồ/Chép tin + Nhắn 2 chạm + Nhắc hàng loạt. Đã lên GitHub Pages.
 - [ ] Chặng 4: Khách & Căn hộ, Người giới thiệu & Hoa hồng, Thống kê tháng, Tin nhắn mẫu, Sổ tay, Cần kiểm tra, Xuất Excel sao lưu, nhắc sao lưu hàng tuần.
 - [ ] Chặng 5: Kho (nhập tay, thành phần gói, tự trừ/hoàn kho, giá bình quân, nhắc sắp hết, báo cáo tháng, kiểm kho).
 - [ ] Chặng 5b: Danh mục máy bán (mục 3.9).

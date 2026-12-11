@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
-  CheckCircle2,
   Droplets,
   FileSpreadsheet,
   ShieldAlert,
@@ -13,6 +12,8 @@ import { BottomNav, type TabKey } from './components/BottomNav';
 import { CatalogManager } from './components/CatalogManager';
 import { SettingsView } from './components/SettingsView';
 import { ExcelImportView } from './components/ExcelImportView';
+import { TodayView, type QuickJobPrefill } from './components/TodayView';
+import { QuickJobForm } from './components/QuickJobForm';
 import {
   requestPersistentStorage,
   type StorageProtectionStatus,
@@ -24,6 +25,9 @@ export default function App() {
   const [ready, setReady] = useState(false);
   const [activeTab, setActiveTab] = useState<TabKey>('today');
   const [moreSubView, setMoreSubView] = useState<MoreSubView>(null);
+  const [jobPrefill, setJobPrefill] = useState<QuickJobPrefill | undefined>(undefined);
+  const [jobFormKey, setJobFormKey] = useState(0);
+
   const [storageStatus, setStorageStatus] = useState<StorageProtectionStatus>({
     supported: true,
     persisted: false,
@@ -33,30 +37,9 @@ export default function App() {
   );
   const [toast, setToast] = useState<string | null>(null);
 
-  const counts = useLiveQuery(async () => {
-    const [apartments, machines, contacts, jobs, materials, packages, stockMovements, mergeCandidates] =
-      await Promise.all([
-        db.apartments.count(),
-        db.machines.count(),
-        db.contacts.count(),
-        db.jobs.count(),
-        db.materials.count(),
-        db.packages.count(),
-        db.stockMovements.count(),
-        db.mergeCandidates.where('resolved').equals(0).count().catch(() => 0),
-      ]);
-    const unresolvedMerges =
-      mergeCandidates || (await db.mergeCandidates.toArray()).filter((m) => !m.resolved).length;
-    return {
-      apartments,
-      machines,
-      contacts,
-      jobs,
-      materials,
-      packages,
-      stockMovements,
-      unresolvedMerges,
-    };
+  const unresolvedMerges = useLiveQuery(async () => {
+    const all = await db.mergeCandidates.toArray();
+    return all.filter((m) => !m.resolved).length;
   }, []);
 
   useEffect(() => {
@@ -90,12 +73,24 @@ export default function App() {
 
   function handleTabChange(tab: TabKey) {
     setMoreSubView(null);
+    if (tab === 'new_job') {
+      setJobPrefill(undefined);
+      setJobFormKey((k) => k + 1);
+    }
     setActiveTab(tab);
   }
 
   function openMoreSubView(sub: MoreSubView) {
     setActiveTab('more');
     setMoreSubView(sub);
+  }
+
+  function openQuickJob(prefill?: QuickJobPrefill) {
+    setJobPrefill(prefill);
+    setJobFormKey((k) => k + 1);
+    setMoreSubView(null);
+    setActiveTab('new_job');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   if (!ready) {
@@ -112,7 +107,7 @@ export default function App() {
   const pageTitle: Record<TabKey, string> = {
     today: 'Hôm nay',
     apartments: 'Khách & Căn hộ',
-    new_job: 'Tạo việc nhanh',
+    new_job: jobPrefill?.jobId ? 'Cập nhật công việc' : 'Tạo việc nhanh',
     stats: 'Thống kê',
     more: 'Quản lý & Cài đặt',
   };
@@ -188,80 +183,21 @@ export default function App() {
             onNotify={notify}
           />
         ) : activeTab === 'today' ? (
-          <div className="space-y-4">
-            {/* Banner trạng thái Chặng 2 */}
-            <div className="rounded-3xl bg-gradient-to-br from-sky-600 to-sky-700 p-5 text-white shadow-md">
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-bold">
-                <CheckCircle2 className="h-4 w-4" />
-                Chặng 2: Đã có Nhập Excel & Tồn đầu kỳ
-              </div>
-              <h2 className="mt-2.5 text-xl font-extrabold leading-snug">
-                {(counts?.jobs ?? 0) > 0
-                  ? `Đã nạp ${counts?.jobs} việc & ${counts?.apartments} căn hộ trên máy`
-                  : 'Sẵn sàng nhập dữ liệu từ file Excel thật'}
-              </h2>
-              <p className="mt-1.5 text-sm text-sky-100 leading-relaxed">
-                {(counts?.jobs ?? 0) > 0
-                  ? 'Dữ liệu khách hàng đang lưu offline trên điện thoại. Chặng 3 sẽ mở màn hình Nhắc thay lõi Hôm nay & Tạo việc nhanh.'
-                  : 'Bấm nút bên dưới để chọn file Excel trên điện thoại, xem trước số liệu khớp 100% rồi bấm xác nhận nhập.'}
-              </p>
-              <button
-                type="button"
-                onClick={() => openMoreSubView('excel_import')}
-                className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-white text-sm font-extrabold text-sky-700 shadow-sm active:bg-sky-50"
-              >
-                <FileSpreadsheet className="h-5 w-5" />
-                {(counts?.jobs ?? 0) > 0 ? 'Xem / Nhập lại file Excel' : 'Nhập file Excel ngay'}
-              </button>
-            </div>
-
-            {/* Số liệu hiện có trong IndexedDB */}
-            <div className="grid grid-cols-2 gap-3">
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-                <div className="text-xs font-semibold text-slate-500">Căn hộ / Địa điểm</div>
-                <div className="mt-1 text-2xl font-extrabold text-slate-900">
-                  {counts?.apartments ?? 0}
-                </div>
-                <div className="mt-1 text-xs text-slate-500">
-                  {counts?.machines ?? 0} máy • {counts?.contacts ?? 0} khách
-                </div>
-              </div>
-
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-                <div className="text-xs font-semibold text-slate-500">Công việc đã lưu</div>
-                <div className="mt-1 text-2xl font-extrabold text-sky-700">
-                  {counts?.jobs ?? 0}
-                </div>
-                <div className="mt-1 text-xs text-slate-500">
-                  {counts?.stockMovements ?? 0} dòng tồn đầu kỳ
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => openMoreSubView('materials')}
-                className="rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-xs active:bg-slate-50"
-              >
-                <div className="text-xs font-semibold text-slate-500">Bảng giá vật tư</div>
-                <div className="mt-1 text-2xl font-extrabold text-sky-700">
-                  {counts?.materials ?? 0}
-                </div>
-                <div className="mt-1 text-xs font-medium text-sky-600">Chạm để xem & sửa →</div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => openMoreSubView('packages')}
-                className="rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-xs active:bg-slate-50"
-              >
-                <div className="text-xs font-semibold text-slate-500">Gói dịch vụ mẫu</div>
-                <div className="mt-1 text-2xl font-extrabold text-emerald-700">
-                  {counts?.packages ?? 0}
-                </div>
-                <div className="mt-1 text-xs font-medium text-emerald-600">Gồm 3 gói Chủ nhà →</div>
-              </button>
-            </div>
-          </div>
+          <TodayView
+            onOpenQuickJob={openQuickJob}
+            onOpenExcelImport={() => openMoreSubView('excel_import')}
+            onNotify={notify}
+          />
+        ) : activeTab === 'new_job' ? (
+          <QuickJobForm
+            key={jobFormKey}
+            prefill={jobPrefill}
+            onDone={() => {
+              setJobPrefill(undefined);
+              setActiveTab('today');
+            }}
+            onNotify={notify}
+          />
         ) : (
           <div className="rounded-3xl border border-slate-200 bg-white p-6 text-center shadow-xs space-y-3">
             <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-sky-50 text-sky-600">
@@ -269,11 +205,9 @@ export default function App() {
             </div>
             <h2 className="text-lg font-bold text-slate-900">{pageTitle[activeTab]}</h2>
             <p className="text-sm text-slate-500 leading-relaxed">
-              {activeTab === 'new_job'
-                ? 'Chặng 3: Tạo/sửa việc nhanh (chọn vật tư, gợi ý gói Chủ nhà/Khách thuê, tự tính lợi nhuận & hoa hồng) cùng màn hình Hôm nay, Nhắn 2 chạm và Nhắc hàng loạt.'
-                : activeTab === 'apartments'
-                  ? 'Chặng 4: Quản lý Khách & Căn hộ (Chủ nhà / Khách thuê, đổi người thuê, lịch sử), Người giới thiệu & Hoa hồng, Sổ tay và mục Cần kiểm tra.'
-                  : 'Chặng 4–6: Thống kê tháng theo vai trò & nguồn (Chặng 4), Báo cáo Kho Nhập–Xuất–Tồn (Chặng 5), và Trợ lý AI Gemini phân tích báo cáo & đọc bill (Chặng 6).'}
+              {activeTab === 'apartments'
+                ? 'Chặng 4: Quản lý Khách & Căn hộ (Chủ nhà / Khách thuê, đổi người thuê, lịch sử), Người giới thiệu & Hoa hồng, Sổ tay và mục Cần kiểm tra.'
+                : 'Chặng 4–6: Thống kê tháng theo vai trò & nguồn (Chặng 4), Báo cáo Kho Nhập–Xuất–Tồn (Chặng 5), Danh mục máy bán (Chặng 5b) và Trợ lý AI Gemini (Chặng 6).'}
             </p>
             <div className="flex flex-col gap-2 pt-1">
               <button
@@ -282,14 +216,14 @@ export default function App() {
                 className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 text-sm font-bold text-white active:bg-emerald-700"
               >
                 <FileSpreadsheet className="h-4 w-4" />
-                Mở Nhập dữ liệu Excel (Chặng 2)
+                Mở Nhập dữ liệu Excel
               </button>
               <button
                 type="button"
-                onClick={() => handleTabChange('more')}
+                onClick={() => handleTabChange('today')}
                 className="flex h-11 w-full items-center justify-center rounded-xl border border-slate-200 bg-white px-5 text-sm font-bold text-slate-700 active:bg-slate-50"
               >
-                Mở Bảng giá & Cài đặt
+                Quay về màn hình Hôm nay
               </button>
             </div>
           </div>
@@ -307,7 +241,7 @@ export default function App() {
       <BottomNav
         activeTab={activeTab}
         onChange={handleTabChange}
-        reviewBadge={counts?.unresolvedMerges ?? 0}
+        reviewBadge={unresolvedMerges ?? 0}
       />
     </div>
   );

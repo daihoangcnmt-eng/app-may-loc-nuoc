@@ -1,0 +1,1503 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import {
+  Check,
+  CheckCircle2,
+  Minus,
+  Plus,
+  Search,
+  Sparkles,
+  Trash2,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import { db } from '../db/database';
+import { DEFAULT_SETTINGS } from '../data/defaultCatalog';
+import type {
+  Apartment,
+  Contact,
+  ContactRole,
+  CoreGroup,
+  CustomerSource,
+  Job,
+  JobItem,
+  JobStatus,
+  Machine,
+  Material,
+  Referrer,
+  ServicePackage,
+  ServiceType,
+} from '../types/models';
+import { normalizeUnitCode } from '../utils/excelImporter';
+import {
+  CORE_GROUP_LABELS,
+  formatMoney,
+  MATERIAL_GROUP_LABELS,
+  ROLE_LABELS,
+  SERVICE_LABELS,
+  SOURCE_LABELS,
+  STATUS_LABELS,
+  todayISO,
+} from '../utils/format';
+import { finishReminderCyclesForJob } from '../utils/reminderActions';
+import type { QuickJobPrefill } from './TodayView';
+
+interface QuickJobFormProps {
+  prefill?: QuickJobPrefill;
+  onDone: () => void;
+  onNotify: (msg: string) => void;
+}
+
+const POPULAR_PROJECTS = [
+  'Rivana',
+  'E home 4',
+  'Bcons Garden',
+  'Marina Tower',
+  'Sunview Town',
+  'Phú Hoàng Anh',
+  'Opal Skyline',
+  'Charm',
+  'Nhà riêng',
+];
+
+const ALL_SERVICES: ServiceType[] = [
+  'thay_loi',
+  'sua_chua',
+  'lap_dat',
+  'tu_van',
+  'bao_hanh',
+];
+
+const ALL_STATUSES: JobStatus[] = [
+  'moi_lien_he',
+  'da_bao_gia',
+  'hen',
+  'da_xong',
+  'doi_phan_hoi',
+  'khong_phan_hoi',
+  'huy',
+];
+
+const ALL_SOURCES: CustomerSource[] = [
+  'quang_cao_zalo',
+  'quang_cao_fb',
+  'zalo_tu_nhan',
+  'fb_tu_nhan',
+  'nguoi_gioi_thieu',
+  'zalo_chua_ro',
+  'fb_chua_ro',
+  'khac',
+];
+
+export function QuickJobForm({ prefill, onDone, onNotify }: QuickJobFormProps) {
+  const apartments = useLiveQuery(() => db.apartments.toArray(), []) ?? [];
+  const machines = useLiveQuery(() => db.machines.toArray(), []) ?? [];
+  const contacts = useLiveQuery(() => db.contacts.toArray(), []) ?? [];
+  const materials = useLiveQuery(() => db.materials.toArray(), []) ?? [];
+  const packages = useLiveQuery(() => db.packages.toArray(), []) ?? [];
+  const referrers = useLiveQuery(() => db.referrers.toArray(), []) ?? [];
+  const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
+
+  const isEditing = Boolean(prefill?.jobId);
+  const [loadedJobId, setLoadedJobId] = useState<string | null>(null);
+
+  // Mode chọn căn có sẵn hay tạo căn mới
+  const [aptMode, setAptMode] = useState<'existing' | 'new'>('existing');
+  const [aptSearch, setAptSearch] = useState('');
+  const [selectedAptId, setSelectedAptId] = useState<string>(prefill?.apartmentId ?? '');
+  const [selectedMachineId, setSelectedMachineId] = useState<string>(prefill?.machineId ?? '');
+  const [selectedContactId, setSelectedContactId] = useState<string>(prefill?.contactId ?? '');
+
+  // Trường tạo căn + khách + máy mới
+  const [newProject, setNewProject] = useState('Rivana');
+  const [newUnitCode, setNewUnitCode] = useState('');
+  const [newDetailAddr, setNewDetailAddr] = useState('');
+  const [newCustomerName, setNewCustomerName] = useState('');
+  const [newZaloName, setNewZaloName] = useState('');
+  const [newPhone, setNewPhone] = useState('');
+  const [newRole, setNewRole] = useState<ContactRole>('chua_ro');
+  const [newBrand, setNewBrand] = useState('');
+  const [newModel, setNewModel] = useState('');
+
+  // Thông tin việc
+  const [serviceTypes, setServiceTypes] = useState<ServiceType[]>(['thay_loi']);
+  const [selectedPackageId, setSelectedPackageId] = useState<string>('');
+  const [items, setItems] = useState<JobItem[]>([]);
+  const [coreGroups, setCoreGroups] = useState<CoreGroup[]>(
+    prefill?.coreGroup ? [prefill.coreGroup] : []
+  );
+  const [collectedInput, setCollectedInput] = useState('');
+  const [manualCostInput, setManualCostInput] = useState('');
+  const [costTouched, setCostTouched] = useState(false);
+
+  const [source, setSource] = useState<CustomerSource>('quang_cao_zalo');
+  const [referrerId, setReferrerId] = useState<string>('');
+  const [commissionInput, setCommissionInput] = useState('');
+  const [commissionTouched, setCommissionTouched] = useState(false);
+  const [repeatRefDecision, setRepeatRefDecision] = useState<'pending' | 'yes' | 'no'>('pending');
+  const [addingRef, setAddingRef] = useState(false);
+  const [newRefName, setNewRefName] = useState('');
+  const [newRefPhone, setNewRefPhone] = useState('');
+
+  const [status, setStatus] = useState<JobStatus>(prefill?.status ?? 'hen');
+  const [contactDate, setContactDate] = useState(todayISO());
+  const [scheduledDate, setScheduledDate] = useState(todayISO());
+  const [executionDate, setExecutionDate] = useState(todayISO());
+  const [notes, setNotes] = useState('');
+
+  // Picker vật tư lẻ
+  const [showMatPicker, setShowMatPicker] = useState(false);
+  const [matSearch, setMatSearch] = useState('');
+
+  // Hộp thoại hỏi bổ sung SĐT / Vai trò sau khi chuyển "Đã xong"
+  const [postDonePrompt, setPostDonePrompt] = useState<{
+    contactId: string;
+    apartmentId: string;
+    contactName: string;
+    needPhone: boolean;
+    needRole: boolean;
+    phoneValue: string;
+    roleValue: ContactRole;
+  } | null>(null);
+
+  const [saving, setSaving] = useState(false);
+
+  // Nạp dữ liệu nếu đang SỬA 1 việc có sẵn
+  useEffect(() => {
+    if (!prefill?.jobId || loadedJobId === prefill.jobId) return;
+    (async () => {
+      const existing = await db.jobs.get(prefill.jobId!);
+      if (!existing) return;
+      setLoadedJobId(existing.id);
+      setAptMode('existing');
+      setSelectedAptId(existing.apartmentId);
+      setSelectedMachineId(existing.machineId ?? '');
+      setSelectedContactId(existing.contactId);
+      setServiceTypes(existing.serviceTypes.length ? existing.serviceTypes : ['thay_loi']);
+      setSelectedPackageId(existing.packageId ?? '');
+      setItems(existing.items ?? []);
+      setCoreGroups(existing.coreGroupsReplaced ?? []);
+      setCollectedInput(existing.collectedAmount ? String(existing.collectedAmount) : '');
+      setManualCostInput(existing.totalCost ? String(existing.totalCost) : '');
+      setCostTouched(true);
+      setReferrerId(existing.referrerId ?? '');
+      setCommissionInput(existing.commissionAmount ? String(existing.commissionAmount) : '');
+      setCommissionTouched(true);
+      setRepeatRefDecision(existing.referrerId ? 'yes' : 'no');
+      setStatus(existing.status);
+      setContactDate(existing.contactDate || todayISO());
+      setScheduledDate(existing.scheduledDate || todayISO());
+      setExecutionDate(existing.executionDate || todayISO());
+      setNotes(existing.notes ?? '');
+
+      const ct = await db.contacts.get(existing.contactId);
+      if (ct) setSource(ct.source);
+    })();
+  }, [prefill?.jobId, loadedJobId]);
+
+  const contactById = useMemo(() => new Map(contacts.map((c) => [c.id, c])), [contacts]);
+  const referrerById = useMemo(() => new Map(referrers.map((r) => [r.id, r])), [referrers]);
+  const selectedApt = useMemo(
+    () => apartments.find((a) => a.id === selectedAptId),
+    [apartments, selectedAptId]
+  );
+  const aptMachines = useMemo(
+    () => machines.filter((m) => m.apartmentId === selectedAptId),
+    [machines, selectedAptId]
+  );
+
+  // Tự động chọn máy & khách mặc định khi chọn căn hộ có sẵn
+  useEffect(() => {
+    if (aptMode !== 'existing' || !selectedApt) return;
+    if (!selectedMachineId || !aptMachines.some((m) => m.id === selectedMachineId)) {
+      setSelectedMachineId(aptMachines[0]?.id ?? '');
+    }
+    if (!selectedContactId) {
+      const cid =
+        selectedApt.currentTenantContactId ||
+        selectedApt.ownerContactId ||
+        selectedApt.occupancyHistory?.[selectedApt.occupancyHistory.length - 1]?.contactId ||
+        '';
+      if (cid) {
+        setSelectedContactId(cid);
+        const ct = contactById.get(cid);
+        if (ct) setSource(ct.source);
+      }
+    }
+  }, [aptMode, selectedApt, aptMachines, selectedMachineId, selectedContactId, contactById]);
+
+  const activeContact = selectedContactId ? contactById.get(selectedContactId) : undefined;
+
+  // Vai trò hiện hành để gợi ý gói thông minh
+  const effectiveRole: ContactRole = useMemo(() => {
+    if (aptMode === 'new') return newRole;
+    if (selectedApt?.currentTenantContactId && selectedContactId === selectedApt.currentTenantContactId) {
+      return 'khach_thue';
+    }
+    if (selectedApt?.ownerContactId && selectedContactId === selectedApt.ownerContactId) {
+      return 'chu_nha';
+    }
+    if (activeContact?.role) return activeContact.role;
+    if (selectedApt?.currentTenantContactId) return 'khach_thue';
+    if (selectedApt?.ownerContactId) return 'chu_nha';
+    return 'chua_ro';
+  }, [aptMode, newRole, selectedApt, selectedContactId, activeContact]);
+
+  // Người giới thiệu vĩnh viễn đã lưu trên hồ sơ khách / căn (dùng để HỎI lại khi khách quay lại!)
+  const permanentReferrerId = useMemo(() => {
+    if (aptMode === 'new' || isEditing) return undefined;
+    return activeContact?.referrerId || selectedApt?.defaultReferrerId;
+  }, [aptMode, isEditing, activeContact, selectedApt]);
+
+  const permanentReferrer = permanentReferrerId ? referrerById.get(permanentReferrerId) : undefined;
+
+  // Sắp xếp gói dịch vụ mẫu theo vai trò Chủ nhà / Khách thuê
+  const sortedPackages = useMemo(() => {
+    const activePkgs = packages.filter((p) => p.active);
+    return [...activePkgs].sort((a, b) => {
+      const score = (p: ServicePackage) => {
+        if (effectiveRole === 'chu_nha') {
+          if (p.isFullSet) return 0;
+          if (p.targetRole === 'chu_nha') return 1;
+          return 2;
+        }
+        if (effectiveRole === 'khach_thue') {
+          if (!p.isFullSet && p.targetRole === 'khach_thue') return 0;
+          if (!p.isFullSet) return 1;
+          return 2;
+        }
+        return p.isFullSet ? 1 : 0;
+      };
+      return score(a) - score(b);
+    });
+  }, [packages, effectiveRole]);
+
+  // Tìm căn hộ theo mã căn (có chuẩn hóa!), dự án, tên khách, SĐT
+  const filteredApartments = useMemo(() => {
+    const rawQ = aptSearch.trim().toLowerCase();
+    if (!rawQ) return apartments.slice(0, 12);
+    const normQ = normalizeUnitCode(aptSearch).toLowerCase();
+    const compactQ = rawQ.replace(/[\s.,-]+/g, '');
+    return apartments
+      .filter((a) => {
+        const ctId =
+          a.currentTenantContactId ||
+          a.ownerContactId ||
+          a.occupancyHistory?.[a.occupancyHistory.length - 1]?.contactId;
+        const ct = ctId ? contactById.get(ctId) : undefined;
+        const unitCompact = (a.normalizedUnitCode || a.unitCode || '')
+          .toLowerCase()
+          .replace(/[\s.,-]+/g, '');
+        return (
+          (normQ && a.normalizedUnitCode.toLowerCase().includes(normQ)) ||
+          unitCompact.includes(compactQ) ||
+          a.project.toLowerCase().includes(rawQ) ||
+          a.detailAddress.toLowerCase().includes(rawQ) ||
+          (ct?.name.toLowerCase().includes(rawQ) ?? false) ||
+          (ct?.zaloName?.toLowerCase().includes(rawQ) ?? false) ||
+          (ct?.phone?.includes(compactQ) ?? false)
+        );
+      })
+      .slice(0, 15);
+  }, [apartments, aptSearch, contactById]);
+
+  const filteredMaterials = useMemo(() => {
+    const q = matSearch.trim().toLowerCase();
+    return materials.filter((m) => {
+      if (!m.active) return false;
+      if (!q) return true;
+      return (
+        m.name.toLowerCase().includes(q) ||
+        MATERIAL_GROUP_LABELS[m.group].toLowerCase().includes(q)
+      );
+    });
+  }, [materials, matSearch]);
+
+  // Tính tiền tự động
+  const itemsCostSum = useMemo(
+    () => items.reduce((s, it) => s + it.importPrice * it.quantity, 0),
+    [items]
+  );
+  const itemsRefSum = useMemo(
+    () => items.reduce((s, it) => s + it.refPrice * it.quantity, 0),
+    [items]
+  );
+
+  const collectedNum = Number(collectedInput.replace(/[^\d]/g, '')) || 0;
+  const effectiveCost = costTouched
+    ? Number(manualCostInput.replace(/[^\d]/g, '')) || 0
+    : itemsCostSum;
+
+  // Tính hoa hồng tự động khi chọn người giới thiệu (trừ khi đã sửa tay)
+  function computeDefaultCommission(refId: string, collected: number): number {
+    if (!refId) return 0;
+    const ref = referrerById.get(refId);
+    if (ref && ref.customCommissionType === 'fixed') {
+      return ref.customCommissionValue ?? settings.commissionFixedDefault;
+    }
+    if (ref && ref.customCommissionType === 'percent') {
+      const pct = ref.customCommissionValue ?? settings.commissionPercentDefault;
+      return Math.round((collected * pct) / 100);
+    }
+    if (settings.commissionMode === 'percent') {
+      return Math.round((collected * settings.commissionPercentDefault) / 100);
+    }
+    return settings.commissionFixedDefault;
+  }
+
+  const effectiveCommission = useMemo(() => {
+    if (!referrerId) return 0;
+    if (commissionTouched) return Number(commissionInput.replace(/[^\d]/g, '')) || 0;
+    return computeDefaultCommission(referrerId, collectedNum);
+  }, [referrerId, commissionTouched, commissionInput, collectedNum, referrerById, settings]);
+
+  const profit = collectedNum - effectiveCost - effectiveCommission;
+
+  function toggleService(sv: ServiceType) {
+    setServiceTypes((prev) =>
+      prev.includes(sv) ? (prev.length > 1 ? prev.filter((x) => x !== sv) : prev) : [...prev, sv]
+    );
+  }
+
+  function toggleCoreGroup(cg: CoreGroup) {
+    setCoreGroups((prev) => (prev.includes(cg) ? prev.filter((x) => x !== cg) : [...prev, cg]));
+  }
+
+  function applyPackage(pkg: ServicePackage) {
+    setSelectedPackageId(pkg.id);
+    setCollectedInput(String(pkg.price));
+
+    const matMap = new Map(materials.map((m) => [m.id, m]));
+    const pkgItems: JobItem[] = [];
+    const nextCores = new Set<CoreGroup>(coreGroups);
+
+    for (const mid of pkg.defaultMaterialIds ?? []) {
+      const m = matMap.get(mid);
+      if (!m) continue;
+      pkgItems.push({
+        materialId: m.id,
+        name: m.name,
+        group: m.group,
+        quantity: 1,
+        importPrice: m.importPrice,
+        refPrice: m.refPrice,
+        missingImportPrice: m.missingImportPrice,
+      });
+      if (m.group === 'loi_tho' || m.group === 'loi_ro' || m.group === 'cum_chuc_nang') {
+        nextCores.add(m.group);
+      }
+    }
+
+    if (pkgItems.length > 0) {
+      setItems(pkgItems);
+      setCostTouched(false);
+    }
+    setCoreGroups(Array.from(nextCores));
+    if (pkg.id === 'pkg_cong_lap_dat') {
+      setServiceTypes(['lap_dat']);
+    } else if (!serviceTypes.includes('thay_loi')) {
+      setServiceTypes((prev) => [...prev, 'thay_loi']);
+    }
+  }
+
+  function addMaterialItem(m: Material) {
+    setItems((prev) => {
+      const idx = prev.findIndex((x) => x.materialId === m.id);
+      if (idx >= 0) {
+        const clone = [...prev];
+        clone[idx] = { ...clone[idx], quantity: clone[idx].quantity + 1 };
+        return clone;
+      }
+      return [
+        ...prev,
+        {
+          materialId: m.id,
+          name: m.name,
+          group: m.group,
+          quantity: 1,
+          importPrice: m.importPrice,
+          refPrice: m.refPrice,
+          missingImportPrice: m.missingImportPrice,
+        },
+      ];
+    });
+    setCostTouched(false);
+    if (m.group === 'loi_tho' || m.group === 'loi_ro' || m.group === 'cum_chuc_nang') {
+      setCoreGroups((prev) => (prev.includes(m.group as CoreGroup) ? prev : [...prev, m.group as CoreGroup]));
+    }
+  }
+
+  function updateItemQty(idx: number, delta: number) {
+    setItems((prev) => {
+      const next = [...prev];
+      const q = next[idx].quantity + delta;
+      if (q <= 0) {
+        next.splice(idx, 1);
+      } else {
+        next[idx] = { ...next[idx], quantity: q };
+      }
+      return next;
+    });
+    setCostTouched(false);
+  }
+
+  async function handleQuickAddReferrer() {
+    if (!newRefName.trim()) return;
+    const ref: Referrer = {
+      id: `ref_${Date.now()}`,
+      name: newRefName.trim(),
+      phone: newRefPhone.replace(/\D/g, '') || undefined,
+      customCommissionType: 'default',
+      createdAt: new Date().toISOString(),
+    };
+    await db.referrers.put(ref);
+    setReferrerId(ref.id);
+    setCommissionTouched(false);
+    setAddingRef(false);
+    setNewRefName('');
+    setNewRefPhone('');
+    onNotify(`Đã thêm người giới thiệu "${ref.name}".`);
+  }
+
+  async function handleSaveJob() {
+    if (saving) return;
+
+    // Kiểm tra tối thiểu căn hộ / khách hàng
+    if (aptMode === 'existing' && !selectedAptId) {
+      onNotify('Hãy chọn 1 căn hộ hoặc chuyển sang "Tạo căn mới".');
+      return;
+    }
+    if (aptMode === 'new' && !newCustomerName.trim() && !newUnitCode.trim() && !newDetailAddr.trim()) {
+      onNotify('Hãy nhập ít nhất tên khách hoặc mã căn / địa chỉ.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const nowISO = new Date().toISOString();
+      let aptId = selectedAptId;
+      let machineId = selectedMachineId;
+      let contactId = selectedContactId;
+      let finalContactName = activeContact?.name || '';
+      let finalContactPhone = activeContact?.phone;
+      let finalRole: ContactRole = effectiveRole;
+
+      if (aptMode === 'new') {
+        const cleanPhone = newPhone.replace(/\D/g, '') || undefined;
+        const cleanUnit = newUnitCode.trim();
+        const normUnit = normalizeUnitCode(cleanUnit);
+        contactId = `ct_${Date.now()}`;
+        finalContactName = newCustomerName.trim() || newZaloName.trim() || 'Khách mới';
+        finalContactPhone = cleanPhone;
+        finalRole = newRole;
+
+        const newCt: Contact = {
+          id: contactId,
+          name: finalContactName,
+          phone: cleanPhone,
+          zaloName: newZaloName.trim() || (source.includes('zalo') ? finalContactName : undefined),
+          source,
+          role: newRole,
+          referrerId: referrerId || undefined,
+          createdAt: nowISO,
+          updatedAt: nowISO,
+        };
+
+        aptId = `apt_${Date.now()}`;
+        const newApt: Apartment = {
+          id: aptId,
+          project: newProject.trim() || 'Nhà riêng',
+          unitCode: cleanUnit,
+          normalizedUnitCode: normUnit,
+          detailAddress: newDetailAddr.trim() || cleanUnit,
+          ownerContactId: newRole === 'chu_nha' ? contactId : undefined,
+          currentTenantContactId: newRole === 'khach_thue' ? contactId : undefined,
+          occupancyHistory: [
+            {
+              contactId,
+              role: newRole,
+              fromDate: contactDate,
+              isCurrent: true,
+            },
+          ],
+          defaultReferrerId: referrerId || undefined,
+          createdAt: nowISO,
+          updatedAt: nowISO,
+        };
+
+        machineId = `mac_${Date.now()}`;
+        const newMac: Machine = {
+          id: machineId,
+          apartmentId: aptId,
+          brand: newBrand.trim() || 'Chưa rõ hãng',
+          model: newModel.trim(),
+          purchaseDate: serviceTypes.includes('lap_dat')
+            ? { isoDate: status === 'da_xong' ? executionDate : contactDate, precision: 'exact' }
+            : undefined,
+          createdAt: nowISO,
+          updatedAt: nowISO,
+        };
+
+        await db.transaction('rw', [db.contacts, db.apartments, db.machines], async () => {
+          await db.contacts.put(newCt);
+          await db.apartments.put(newApt);
+          await db.machines.put(newMac);
+        });
+      } else {
+        // Nếu căn chưa có máy nào -> tạo 1 máy mặc định
+        if (!machineId) {
+          machineId = `mac_${Date.now()}`;
+          await db.machines.put({
+            id: machineId,
+            apartmentId: aptId,
+            brand: 'Chưa rõ hãng',
+            model: '',
+            createdAt: nowISO,
+            updatedAt: nowISO,
+          });
+        }
+        // Lưu vĩnh viễn người giới thiệu lên hồ sơ khách/căn nếu mới chọn lần đầu
+        if (referrerId) {
+          if (contactId && !activeContact?.referrerId) {
+            await db.contacts.update(contactId, { referrerId, updatedAt: nowISO });
+          }
+          if (aptId && !selectedApt?.defaultReferrerId) {
+            await db.apartments.update(aptId, { defaultReferrerId: referrerId, updatedAt: nowISO });
+          }
+        }
+      }
+
+      const jobId = prefill?.jobId ?? `job_${Date.now()}`;
+      const existingJob = prefill?.jobId ? await db.jobs.get(prefill.jobId) : undefined;
+
+      const jobRecord: Job = {
+        ...(existingJob ?? {}),
+        id: jobId,
+        contactDate,
+        scheduledDate: status === 'hen' ? scheduledDate : existingJob?.scheduledDate,
+        executionDate: status === 'da_xong' ? executionDate : existingJob?.executionDate,
+        apartmentId: aptId,
+        machineId,
+        contactId,
+        serviceTypes,
+        items,
+        packageId: selectedPackageId || undefined,
+        quotedPrice: status === 'da_bao_gia' ? collectedNum : existingJob?.quotedPrice,
+        useCostOverride: costTouched,
+        totalCost: effectiveCost,
+        totalRefPrice: itemsRefSum,
+        collectedAmount: collectedNum,
+        referrerId: referrerId || undefined,
+        commissionAmount: effectiveCommission,
+        commissionStatus:
+          effectiveCommission > 0
+            ? existingJob?.commissionStatus ?? 'chua_tra'
+            : undefined,
+        profit,
+        status,
+        coreGroupsReplaced: coreGroups,
+        notes: notes.trim() || undefined,
+        createdAt: existingJob?.createdAt ?? nowISO,
+        updatedAt: nowISO,
+      };
+
+      await db.jobs.put(jobRecord);
+
+      // Cập nhật đợt nhắc nếu Hẹn hoặc Đã xong
+      await finishReminderCyclesForJob({
+        machineId,
+        apartmentId: aptId,
+        coreGroups,
+        status,
+      });
+
+      // Nếu chuyển "Đã xong" mà thiếu SĐT hoặc căn chưa rõ vai trò Chủ/Thuê -> hiện hộp thoại hỏi nhanh!
+      const needPhone = status === 'da_xong' && !finalContactPhone;
+      const needRole = status === 'da_xong' && finalRole === 'chua_ro';
+
+      if ((needPhone || needRole) && contactId) {
+        setPostDonePrompt({
+          contactId,
+          apartmentId: aptId,
+          contactName: finalContactName || 'Khách hàng',
+          needPhone,
+          needRole,
+          phoneValue: '',
+          roleValue: 'chua_ro',
+        });
+        onNotify('Đã lưu việc "Đã xong"!');
+      } else {
+        onNotify(isEditing ? 'Đã cập nhật công việc!' : 'Đã lưu công việc mới!');
+        onDone();
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleSavePostDone() {
+    if (!postDonePrompt) return;
+    const nowISO = new Date().toISOString();
+    const cleanPhone = postDonePrompt.phoneValue.replace(/\D/g, '');
+    const updates: Partial<Contact> = { updatedAt: nowISO };
+    if (cleanPhone.length >= 9) updates.phone = cleanPhone;
+    if (postDonePrompt.roleValue !== 'chua_ro') updates.role = postDonePrompt.roleValue;
+
+    await db.contacts.update(postDonePrompt.contactId, updates);
+
+    if (postDonePrompt.roleValue === 'chu_nha') {
+      await db.apartments.update(postDonePrompt.apartmentId, {
+        ownerContactId: postDonePrompt.contactId,
+        updatedAt: nowISO,
+      });
+    } else if (postDonePrompt.roleValue === 'khach_thue') {
+      await db.apartments.update(postDonePrompt.apartmentId, {
+        currentTenantContactId: postDonePrompt.contactId,
+        updatedAt: nowISO,
+      });
+    }
+
+    setPostDonePrompt(null);
+    onNotify('Đã bổ sung thông tin khách hàng!');
+    onDone();
+  }
+
+  const normalizedPreview = newUnitCode.trim() ? normalizeUnitCode(newUnitCode) : '';
+
+  return (
+    <div className="space-y-4 pb-8">
+      {/* 1. CHỌN CĂN HỘ / TẠO CĂN MỚI */}
+      <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-extrabold text-slate-900">1. Căn hộ & Khách hàng</h2>
+          {!isEditing && (
+            <div className="flex rounded-xl bg-slate-100 p-0.5 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => setAptMode('existing')}
+                className={`rounded-lg px-2.5 py-1.5 ${
+                  aptMode === 'existing' ? 'bg-white text-sky-700 shadow-xs' : 'text-slate-500'
+                }`}
+              >
+                Chọn có sẵn
+              </button>
+              <button
+                type="button"
+                onClick={() => setAptMode('new')}
+                className={`rounded-lg px-2.5 py-1.5 ${
+                  aptMode === 'new' ? 'bg-white text-sky-700 shadow-xs' : 'text-slate-500'
+                }`}
+              >
+                + Căn mới
+              </button>
+            </div>
+          )}
+        </div>
+
+        {aptMode === 'existing' ? (
+          <div className="space-y-2.5">
+            {selectedApt ? (
+              <div className="flex items-start justify-between gap-2 rounded-2xl border border-sky-200 bg-sky-50 p-3">
+                <div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="rounded-lg bg-sky-600 px-2 py-0.5 text-xs font-extrabold text-white">
+                      {selectedApt.normalizedUnitCode ||
+                        selectedApt.unitCode ||
+                        selectedApt.detailAddress ||
+                        selectedApt.project}
+                    </span>
+                    <span className="text-xs font-bold text-sky-900">{selectedApt.project}</span>
+                    <span className="rounded bg-white px-2 py-0.5 text-[11px] font-bold text-slate-700">
+                      {ROLE_LABELS[effectiveRole]}
+                    </span>
+                  </div>
+                  <div className="mt-1 text-sm font-bold text-slate-900">
+                    {activeContact?.name || 'Khách hàng'}
+                    {activeContact?.phone ? ` • ${activeContact.phone}` : ''}
+                  </div>
+                </div>
+                {!isEditing && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedAptId('');
+                      setSelectedMachineId('');
+                      setSelectedContactId('');
+                      setRepeatRefDecision('pending');
+                    }}
+                    className="rounded-xl bg-white px-2.5 py-1.5 text-xs font-bold text-slate-600 border border-slate-200"
+                  >
+                    Đổi căn
+                  </button>
+                )}
+              </div>
+            ) : (
+              <>
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={aptSearch}
+                    onChange={(e) => setAptSearch(e.target.value)}
+                    placeholder="Gõ mã căn (vd: A22308), tên, SĐT..."
+                    className="h-12 w-full rounded-xl border border-slate-300 bg-white pl-10 pr-3 text-base focus:border-sky-500 focus:outline-none"
+                  />
+                </div>
+                <div className="max-h-52 space-y-1.5 overflow-y-auto">
+                  {filteredApartments.length === 0 ? (
+                    <div className="rounded-xl bg-slate-50 p-3 text-center text-xs text-slate-500">
+                      Không thấy căn phù hợp — bấm <strong>"+ Căn mới"</strong> ở góc trên để tạo ngay!
+                    </div>
+                  ) : (
+                    filteredApartments.map((a) => {
+                      const ctId =
+                        a.currentTenantContactId ||
+                        a.ownerContactId ||
+                        a.occupancyHistory?.[a.occupancyHistory.length - 1]?.contactId;
+                      const ct = ctId ? contactById.get(ctId) : undefined;
+                      return (
+                        <button
+                          key={a.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedAptId(a.id);
+                            setSelectedContactId(ct?.id ?? '');
+                            if (ct) setSource(ct.source);
+                            setRepeatRefDecision('pending');
+                          }}
+                          className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-left active:bg-sky-50"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-bold text-slate-900">
+                              {a.normalizedUnitCode || a.unitCode || a.detailAddress || a.project}{' '}
+                              <span className="text-xs font-normal text-slate-500">({a.project})</span>
+                            </div>
+                            <div className="truncate text-xs text-slate-600">
+                              {ct?.name || 'Khách'} {ct?.phone ? `• ${ct.phone}` : ''}
+                            </div>
+                          </div>
+                          <span className="shrink-0 text-xs font-bold text-sky-700">Chọn</span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </>
+            )}
+
+            {/* Chọn máy trong căn (nếu căn có nhiều máy) */}
+            {selectedApt && aptMachines.length > 0 && (
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Máy lọc nước</label>
+                <select
+                  value={selectedMachineId}
+                  onChange={(e) => setSelectedMachineId(e.target.value)}
+                  className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold"
+                >
+                  {aptMachines.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.brand} {m.model ? `— ${m.model}` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {/* Chip chọn nhanh dự án */}
+            <div className="flex gap-1.5 overflow-x-auto pb-1">
+              {POPULAR_PROJECTS.map((proj) => (
+                <button
+                  key={proj}
+                  type="button"
+                  onClick={() => setNewProject(proj)}
+                  className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold ${
+                    newProject === proj
+                      ? 'bg-sky-600 text-white'
+                      : 'border border-slate-200 bg-slate-50 text-slate-600'
+                  }`}
+                >
+                  {proj}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Dự án / Khu vực</label>
+                <input
+                  type="text"
+                  value={newProject}
+                  onChange={(e) => setNewProject(e.target.value)}
+                  className="h-11 w-full rounded-xl border border-slate-300 px-3"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">
+                  Mã căn {normalizedPreview && <span className="text-sky-700">→ {normalizedPreview}</span>}
+                </label>
+                <input
+                  type="text"
+                  value={newUnitCode}
+                  onChange={(e) => setNewUnitCode(e.target.value)}
+                  placeholder="vd: A2.23.08"
+                  className="h-11 w-full rounded-xl border border-slate-300 px-3"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">
+                Địa chỉ chi tiết (nếu là nhà riêng)
+              </label>
+              <input
+                type="text"
+                value={newDetailAddr}
+                onChange={(e) => setNewDetailAddr(e.target.value)}
+                placeholder="Số nhà, đường..."
+                className="h-11 w-full rounded-xl border border-slate-300 px-3"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Tên khách</label>
+                <input
+                  type="text"
+                  value={newCustomerName}
+                  onChange={(e) => setNewCustomerName(e.target.value)}
+                  placeholder="Chị Mai..."
+                  className="h-11 w-full rounded-xl border border-slate-300 px-3"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">SĐT</label>
+                <input
+                  type="tel"
+                  inputMode="tel"
+                  value={newPhone}
+                  onChange={(e) => setNewPhone(e.target.value)}
+                  placeholder="09..."
+                  className="h-11 w-full rounded-xl border border-slate-300 px-3"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Tên Zalo</label>
+                <input
+                  type="text"
+                  value={newZaloName}
+                  onChange={(e) => setNewZaloName(e.target.value)}
+                  placeholder="Đúng tên trên Zalo"
+                  className="h-11 w-full rounded-xl border border-slate-300 px-3"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Vai trò</label>
+                <select
+                  value={newRole}
+                  onChange={(e) => setNewRole(e.target.value as ContactRole)}
+                  className="h-11 w-full rounded-xl border border-slate-300 bg-white px-2.5"
+                >
+                  <option value="chu_nha">Chủ nhà</option>
+                  <option value="khach_thue">Khách thuê</option>
+                  <option value="chua_ro">Chưa rõ</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Hãng máy</label>
+                <input
+                  type="text"
+                  value={newBrand}
+                  onChange={(e) => setNewBrand(e.target.value)}
+                  placeholder="Karofi / Geyser..."
+                  className="h-11 w-full rounded-xl border border-slate-300 px-3"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Model máy</label>
+                <input
+                  type="text"
+                  value={newModel}
+                  onChange={(e) => setNewModel(e.target.value)}
+                  placeholder="U95 / GS107..."
+                  className="h-11 w-full rounded-xl border border-slate-300 px-3"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* 2. DỊCH VỤ, GÓI MẪU & VẬT TƯ */}
+      <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-3.5">
+        <h2 className="text-base font-extrabold text-slate-900">2. Dịch vụ, Gói & Vật tư</h2>
+
+        {/* Loại dịch vụ (chọn nhiều) */}
+        <div className="flex flex-wrap gap-1.5">
+          {ALL_SERVICES.map((sv) => {
+            const active = serviceTypes.includes(sv);
+            return (
+              <button
+                key={sv}
+                type="button"
+                onClick={() => toggleService(sv)}
+                className={`rounded-xl px-3 py-2 text-xs font-bold ${
+                  active
+                    ? 'bg-sky-600 text-white'
+                    : 'border border-slate-200 bg-slate-50 text-slate-600'
+                }`}
+              >
+                {SERVICE_LABELS[sv]}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Gói mẫu gợi ý theo Chủ nhà / Khách thuê */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-bold text-slate-600">
+              Chọn nhanh Gói mẫu{' '}
+              {effectiveRole !== 'chua_ro' && (
+                <span className="text-sky-700">(gợi ý cho {ROLE_LABELS[effectiveRole]})</span>
+              )}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-2">
+            {sortedPackages.map((pkg) => {
+              const selected = selectedPackageId === pkg.id;
+              const isHighlighted =
+                (effectiveRole === 'chu_nha' && pkg.isFullSet) ||
+                (effectiveRole === 'khach_thue' && !pkg.isFullSet && pkg.targetRole === 'khach_thue');
+              return (
+                <button
+                  key={pkg.id}
+                  type="button"
+                  onClick={() => applyPackage(pkg)}
+                  className={`flex items-center justify-between gap-2 rounded-2xl border p-3 text-left transition-all ${
+                    selected
+                      ? 'border-sky-600 bg-sky-50 ring-1 ring-sky-200'
+                      : isHighlighted
+                        ? 'border-emerald-200 bg-emerald-50/40'
+                        : 'border-slate-200 bg-white'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate text-sm font-bold text-slate-900">{pkg.name}</span>
+                      {isHighlighted && (
+                        <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                          <Sparkles className="h-2.5 w-2.5" />
+                          Gợi ý
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <span className="shrink-0 text-sm font-extrabold text-sky-700">
+                    {formatMoney(pkg.price)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Vật tư lẻ có số lượng */}
+        <div className="space-y-2 border-t border-slate-100 pt-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-slate-600">
+              Vật tư sử dụng ({items.length} món • Vốn: {formatMoney(itemsCostSum)})
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowMatPicker(true)}
+              className="flex h-9 items-center gap-1 rounded-xl bg-sky-50 px-3 text-xs font-extrabold text-sky-700 border border-sky-200 active:bg-sky-100"
+            >
+              <Plus className="h-4 w-4" />
+              Thêm vật tư
+            </button>
+          </div>
+
+          {items.length > 0 && (
+            <div className="space-y-1.5">
+              {items.map((it, idx) => (
+                <div
+                  key={`${it.materialId ?? it.name}_${idx}`}
+                  className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-semibold text-slate-900">{it.name}</div>
+                    <div className="text-[11px] text-slate-500">
+                      Nhập {formatMoney(it.importPrice)} × {it.quantity} ={' '}
+                      <strong>{formatMoney(it.importPrice * it.quantity)}</strong>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => updateItemQty(idx, -1)}
+                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700"
+                    >
+                      {it.quantity === 1 ? <Trash2 className="h-3.5 w-3.5 text-rose-500" /> : <Minus className="h-3.5 w-3.5" />}
+                    </button>
+                    <span className="w-6 text-center text-sm font-bold">{it.quantity}</span>
+                    <button
+                      type="button"
+                      onClick={() => updateItemQty(idx, 1)}
+                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Nhóm lõi đã thay (để tính hạn nhắc) */}
+          <div className="pt-1">
+            <div className="mb-1.5 text-xs font-semibold text-slate-500">
+              Nhóm lõi thay (dùng tính hạn nhắc lần sau):
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(['loi_tho', 'cum_chuc_nang', 'loi_ro'] as CoreGroup[]).map((cg) => {
+                const active = coreGroups.includes(cg);
+                return (
+                  <button
+                    key={cg}
+                    type="button"
+                    onClick={() => toggleCoreGroup(cg)}
+                    className={`min-h-[40px] rounded-xl px-2 text-xs font-bold ${
+                      active
+                        ? 'bg-emerald-600 text-white'
+                        : 'border border-slate-200 bg-slate-50 text-slate-600'
+                    }`}
+                  >
+                    {CORE_GROUP_LABELS[cg]}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 3. TIỀN, HOA HỒNG & LỢI NHUẬN */}
+      <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+        <h2 className="text-base font-extrabold text-slate-900">3. Tiền, Nguồn & Hoa hồng</h2>
+
+        <div className="grid grid-cols-2 gap-2.5">
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-600">Giá thu khách (đ)</label>
+            <input
+              type="number"
+              inputMode="numeric"
+              value={collectedInput}
+              onChange={(e) => setCollectedInput(e.target.value)}
+              placeholder="300000"
+              className="h-12 w-full rounded-xl border border-slate-300 px-3 text-base font-extrabold text-sky-800"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-600">
+              Tổng vốn nhập (đ)
+            </label>
+            <input
+              type="number"
+              inputMode="numeric"
+              value={costTouched ? manualCostInput : itemsCostSum ? String(itemsCostSum) : ''}
+              onChange={(e) => {
+                setCostTouched(true);
+                setManualCostInput(e.target.value);
+              }}
+              placeholder="0"
+              className="h-12 w-full rounded-xl border border-slate-300 px-3 text-base font-bold text-slate-800"
+            />
+          </div>
+        </div>
+
+        {/* Hỏi lại khi khách quay lại từng có người giới thiệu */}
+        {permanentReferrer && repeatRefDecision === 'pending' && (
+          <div className="rounded-2xl border-2 border-amber-300 bg-amber-50 p-3.5 space-y-2.5">
+            <div className="text-sm font-bold text-amber-950">
+              Khách này trước do <strong>{permanentReferrer.name}</strong> giới thiệu — Có tính hoa hồng lần này không?
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setRepeatRefDecision('yes');
+                  setReferrerId(permanentReferrer.id);
+                  setCommissionTouched(false);
+                }}
+                className="h-11 rounded-xl bg-amber-600 text-xs font-extrabold text-white"
+              >
+                Có, tính hoa hồng
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRepeatRefDecision('no');
+                  setReferrerId('');
+                  setCommissionInput('0');
+                }}
+                className="h-11 rounded-xl border border-amber-300 bg-white text-xs font-bold text-amber-950"
+              >
+                Không tính lần này
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-2.5">
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-600">Nguồn khách</label>
+            <select
+              value={source}
+              onChange={(e) => setSource(e.target.value as CustomerSource)}
+              className="h-11 w-full rounded-xl border border-slate-300 bg-white px-2.5 text-sm"
+            >
+              {ALL_SOURCES.map((s) => (
+                <option key={s} value={s}>
+                  {SOURCE_LABELS[s]}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <div className="mb-1 flex items-center justify-between">
+              <label className="text-xs font-semibold text-slate-600">Người giới thiệu</label>
+              <button
+                type="button"
+                onClick={() => setAddingRef((v) => !v)}
+                className="inline-flex items-center gap-0.5 text-[11px] font-bold text-sky-700"
+              >
+                <UserPlus className="h-3 w-3" />
+                Thêm
+              </button>
+            </div>
+            <select
+              value={referrerId}
+              onChange={(e) => {
+                setReferrerId(e.target.value);
+                setCommissionTouched(false);
+              }}
+              className="h-11 w-full rounded-xl border border-slate-300 bg-white px-2.5 text-sm"
+            >
+              <option value="">Không có</option>
+              {referrers.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {addingRef && (
+          <div className="rounded-2xl border border-sky-200 bg-sky-50 p-3 space-y-2">
+            <div className="text-xs font-bold text-sky-900">Thêm nhanh người giới thiệu</div>
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="text"
+                value={newRefName}
+                onChange={(e) => setNewRefName(e.target.value)}
+                placeholder="Tên (vd: Uyên)"
+                className="h-10 rounded-xl border border-slate-300 bg-white px-3 text-sm"
+              />
+              <input
+                type="tel"
+                value={newRefPhone}
+                onChange={(e) => setNewRefPhone(e.target.value)}
+                placeholder="SĐT (tùy chọn)"
+                className="h-10 rounded-xl border border-slate-300 bg-white px-3 text-sm"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={handleQuickAddReferrer}
+              className="h-10 w-full rounded-xl bg-sky-600 text-xs font-bold text-white"
+            >
+              Lưu người giới thiệu
+            </button>
+          </div>
+        )}
+
+        {referrerId && (
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-600">
+              Hoa hồng giới thiệu (đ — sửa tay được)
+            </label>
+            <input
+              type="number"
+              inputMode="numeric"
+              value={commissionTouched ? commissionInput : String(effectiveCommission)}
+              onChange={(e) => {
+                setCommissionTouched(true);
+                setCommissionInput(e.target.value);
+              }}
+              className="h-11 w-full rounded-xl border border-amber-300 bg-amber-50/40 px-3 font-bold text-amber-900"
+            />
+          </div>
+        )}
+
+        {/* Thanh Lợi nhuận dự kiến */}
+        <div
+          className={`flex items-center justify-between rounded-2xl px-4 py-3 ${
+            profit >= 0 ? 'bg-emerald-50 text-emerald-900' : 'bg-rose-50 text-rose-900'
+          }`}
+        >
+          <div>
+            <div className="text-xs font-semibold">Lợi nhuận</div>
+            <div className="text-[11px] opacity-80">
+              Thu {formatMoney(collectedNum)} − Vốn {formatMoney(effectiveCost)}
+              {effectiveCommission > 0 ? ` − HH ${formatMoney(effectiveCommission)}` : ''}
+            </div>
+          </div>
+          <div className="text-xl font-extrabold">{formatMoney(profit)}</div>
+        </div>
+      </section>
+
+      {/* 4. TRẠNG THÁI, NGÀY & GHI CHÚ */}
+      <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+        <h2 className="text-base font-extrabold text-slate-900">4. Trạng thái & Lịch</h2>
+
+        <div className="flex flex-wrap gap-1.5">
+          {ALL_STATUSES.map((st) => (
+            <button
+              key={st}
+              type="button"
+              onClick={() => setStatus(st)}
+              className={`rounded-xl px-3 py-2 text-xs font-bold ${
+                status === st
+                  ? st === 'da_xong'
+                    ? 'bg-emerald-600 text-white'
+                    : st === 'hen'
+                      ? 'bg-sky-600 text-white'
+                      : 'bg-slate-800 text-white'
+                  : 'border border-slate-200 bg-slate-50 text-slate-600'
+              }`}
+            >
+              {STATUS_LABELS[st]}
+            </button>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5">
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-600">Ngày liên hệ</label>
+            <input
+              type="date"
+              value={contactDate}
+              onChange={(e) => setContactDate(e.target.value)}
+              className="h-11 w-full rounded-xl border border-slate-300 px-3 text-sm"
+            />
+          </div>
+          {status === 'hen' ? (
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-sky-700">Ngày hẹn làm</label>
+              <input
+                type="date"
+                value={scheduledDate}
+                onChange={(e) => setScheduledDate(e.target.value)}
+                className="h-11 w-full rounded-xl border border-sky-400 bg-sky-50/40 px-3 text-sm font-bold"
+              />
+            </div>
+          ) : (
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-emerald-700">Ngày thi công</label>
+              <input
+                type="date"
+                value={executionDate}
+                onChange={(e) => setExecutionDate(e.target.value)}
+                className="h-11 w-full rounded-xl border border-slate-300 px-3 text-sm"
+              />
+            </div>
+          )}
+        </div>
+
+        <div>
+          <label className="mb-1 block text-xs font-semibold text-slate-600">Ghi chú</label>
+          <textarea
+            rows={2}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Tình trạng máy, giờ hẹn, lưu ý..."
+            className="w-full rounded-xl border border-slate-300 p-3 text-sm focus:border-sky-500 focus:outline-none"
+          />
+        </div>
+      </section>
+
+      {/* Nút Lưu lớn 1 tay */}
+      <button
+        type="button"
+        disabled={saving}
+        onClick={handleSaveJob}
+        className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-sky-600 text-base font-extrabold text-white shadow-md active:bg-sky-700 disabled:opacity-60"
+      >
+        <CheckCircle2 className="h-5 w-5" />
+        {saving
+          ? 'Đang lưu...'
+          : isEditing
+            ? 'Lưu cập nhật công việc'
+            : status === 'da_xong'
+              ? 'Lưu & Hoàn thành việc'
+              : 'Lưu công việc'}
+      </button>
+
+      {/* Modal chọn vật tư từ bảng giá */}
+      {showMatPicker && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 sm:items-center sm:p-3">
+          <div className="flex max-h-[85vh] w-full max-w-md flex-col rounded-t-3xl bg-white p-4 shadow-2xl sm:rounded-3xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-extrabold text-slate-900">Chọn vật tư từ bảng giá</h3>
+              <button
+                type="button"
+                onClick={() => setShowMatPicker(false)}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-slate-600"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="relative mt-3">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={matSearch}
+                onChange={(e) => setMatSearch(e.target.value)}
+                placeholder="Tìm tên lõi, van, phụ kiện..."
+                className="h-11 w-full rounded-xl border border-slate-300 pl-9 pr-3 text-sm"
+              />
+            </div>
+            <div className="mt-3 flex-1 space-y-1.5 overflow-y-auto pb-2">
+              {filteredMaterials.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => addMaterialItem(m)}
+                  className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-left active:bg-sky-50"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-bold text-slate-900">{m.name}</div>
+                    <div className="text-[11px] text-slate-500">
+                      {MATERIAL_GROUP_LABELS[m.group]} • Nhập {formatMoney(m.importPrice)} • TK{' '}
+                      {formatMoney(m.refPrice)}
+                    </div>
+                  </div>
+                  <span className="ml-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-600 text-white">
+                    <Plus className="h-4 w-4" />
+                  </span>
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowMatPicker(false)}
+              className="mt-2 h-12 w-full rounded-xl bg-slate-900 text-sm font-bold text-white"
+            >
+              Xong ({items.length} món đã chọn)
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Hộp thoại hỏi nhanh SĐT & Vai trò sau khi chốt "Đã xong" */}
+      {postDonePrompt && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-3 sm:items-center">
+          <div className="w-full max-w-md rounded-3xl bg-white p-5 shadow-2xl space-y-4">
+            <div className="flex items-center gap-2.5 text-emerald-700">
+              <Check className="h-6 w-6 shrink-0" />
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">
+                  Việc đã xong! Bổ sung nhanh cho {postDonePrompt.contactName}
+                </h3>
+                <p className="text-xs text-slate-500">Giúp lần nhắc sau nhanh hơn (có thể bỏ qua)</p>
+              </div>
+            </div>
+
+            {postDonePrompt.needPhone && (
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">
+                  Số điện thoại khách (chưa lưu)
+                </label>
+                <input
+                  type="tel"
+                  inputMode="tel"
+                  value={postDonePrompt.phoneValue}
+                  onChange={(e) =>
+                    setPostDonePrompt((p) => (p ? { ...p, phoneValue: e.target.value } : null))
+                  }
+                  placeholder="Nhập SĐT 10 số..."
+                  className="h-12 w-full rounded-xl border border-slate-300 px-3.5 text-base font-bold"
+                />
+              </div>
+            )}
+
+            {postDonePrompt.needRole && (
+              <div>
+                <label className="mb-1.5 block text-xs font-bold text-slate-700">
+                  Khách này là Chủ nhà hay Khách thuê?
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPostDonePrompt((p) => (p ? { ...p, roleValue: 'chu_nha' } : null))
+                    }
+                    className={`h-12 rounded-xl border text-sm font-bold ${
+                      postDonePrompt.roleValue === 'chu_nha'
+                        ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                        : 'border-slate-200 bg-white text-slate-700'
+                    }`}
+                  >
+                    Chủ nhà
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPostDonePrompt((p) => (p ? { ...p, roleValue: 'khach_thue' } : null))
+                    }
+                    className={`h-12 rounded-xl border text-sm font-bold ${
+                      postDonePrompt.roleValue === 'khach_thue'
+                        ? 'border-amber-500 bg-amber-50 text-amber-900'
+                        : 'border-slate-200 bg-white text-slate-700'
+                    }`}
+                  >
+                    Khách thuê
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setPostDonePrompt(null);
+                  onDone();
+                }}
+                className="h-12 rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-600"
+              >
+                Bỏ qua
+              </button>
+              <button
+                type="button"
+                onClick={handleSavePostDone}
+                className="h-12 rounded-xl bg-emerald-600 text-sm font-extrabold text-white active:bg-emerald-700"
+              >
+                Lưu bổ sung
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
