@@ -34,6 +34,7 @@ import { ReferrersView } from './components/ReferrersView';
 import { TemplatesManagerView } from './components/TemplatesManagerView';
 import { NotebookView } from './components/NotebookView';
 import { InventoryView, type InventorySubTab } from './components/InventoryView';
+import { MachineCatalogView, type MachineCatalogSubTab } from './components/MachineCatalogView';
 import { StatsView } from './components/StatsView';
 import { InitialMergeModal } from './components/InitialMergeModal';
 import { computeReviewSummary } from './utils/reviewEngine';
@@ -51,6 +52,7 @@ type MoreSubView =
   | 'excel_import'
   | 'review'
   | 'inventory'
+  | 'machine_catalog'
   | 'referrers'
   | 'templates'
   | 'notebook';
@@ -68,6 +70,11 @@ export default function App() {
   const [showScheduleView, setShowScheduleView] = useState(false);
   const [moreSubView, setMoreSubView] = useState<MoreSubView>(null);
   const [inventoryInitialTab, setInventoryInitialTab] = useState<InventorySubTab>('stock');
+  const [machineCatalogSeed, setMachineCatalogSeed] = useState<{
+    tab: MachineCatalogSubTab;
+    apartmentId?: string;
+    nonce: number;
+  }>({ tab: 'catalog', nonce: 0 });
   const [selectedApartmentId, setSelectedApartmentId] = useState<string | null>(null);
   const [apartmentsFilterSeed, setApartmentsFilterSeed] = useState<{
     role: 'all' | ContactRole;
@@ -106,6 +113,8 @@ export default function App() {
     useLiveQuery(() => db.stockMovements.filter((x) => !x.deleted).toArray(), []) ?? [];
   const inventory =
     useLiveQuery(() => db.inventory.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const machineProducts =
+    useLiveQuery(() => db.machineProducts.filter((x) => !x.deleted).toArray(), []) ?? [];
   const appSettings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
 
   const urgentReviewCount = useMemo(() => {
@@ -123,8 +132,11 @@ export default function App() {
       settings: appSettings,
       todayISO: todayISO(),
     }).negativeItems.length;
-    return base + negStock;
-  }, [apartments, machines, contacts, jobs, mergeCandidates, materials, stockMovements, inventory, appSettings]);
+    const missingDealerPrice = machineProducts.filter(
+      (p) => p.status === 'dang_ban' && (p.dealerPrice <= 0 || p.missingDealerPrice)
+    ).length;
+    return base + negStock + missingDealerPrice;
+  }, [apartments, machines, contacts, jobs, mergeCandidates, materials, stockMovements, inventory, machineProducts, appSettings]);
 
   useEffect(() => {
     let mounted = true;
@@ -207,6 +219,13 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
+  function openMachineCatalogSubView(tab: MachineCatalogSubTab = 'catalog', apartmentId?: string) {
+    setMachineCatalogSeed((s) => ({ tab, apartmentId, nonce: s.nonce + 1 }));
+    setActiveTab('more');
+    setMoreSubView('machine_catalog');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
   function openApartmentDetail(aptId: string) {
     setMoreSubView(null);
     setSelectedApartmentId(aptId);
@@ -263,7 +282,9 @@ export default function App() {
       ? 'Cần kiểm tra'
       : activeTab === 'more' && moreSubView === 'inventory'
         ? 'Kho vật tư'
-        : activeTab === 'more' && moreSubView === 'referrers'
+        : activeTab === 'more' && moreSubView === 'machine_catalog'
+          ? 'Máy bán & Tư vấn'
+          : activeTab === 'more' && moreSubView === 'referrers'
           ? 'Người giới thiệu & Hoa hồng'
           : activeTab === 'more' && moreSubView === 'templates'
             ? 'Tin nhắn mẫu'
@@ -414,6 +435,7 @@ export default function App() {
               setActiveTab('apartments');
             }}
             onOpenInventory={() => openInventorySubView('stock')}
+            onOpenMachineCatalog={() => openMachineCatalogSubView('catalog')}
             onNotify={notify}
           />
         ) : activeTab === 'more' && moreSubView === 'inventory' ? (
@@ -425,6 +447,33 @@ export default function App() {
               openQuickJob(prefill, { tab: 'more', moreSubView: 'inventory' })
             }
             onOpenCatalog={(sec) => setMoreSubView(sec)}
+            onNotify={notify}
+          />
+        ) : activeTab === 'more' && moreSubView === 'machine_catalog' ? (
+          <MachineCatalogView
+            key={machineCatalogSeed.nonce}
+            initialTab={machineCatalogSeed.tab}
+            preselectedApartmentId={machineCatalogSeed.apartmentId}
+            onBack={() => {
+              if (machineCatalogSeed.apartmentId) {
+                openApartmentDetail(machineCatalogSeed.apartmentId);
+              } else {
+                setMoreSubView(null);
+              }
+            }}
+            onSellMachine={({ product, apartmentId }) =>
+              openQuickJob(
+                {
+                  apartmentId,
+                  serviceTypes: ['lap_dat'],
+                  soldMachineProductId: product.id,
+                  status: 'hen',
+                },
+                apartmentId
+                  ? { tab: 'apartments', apartmentId }
+                  : { tab: 'more', moreSubView: 'machine_catalog' }
+              )
+            }
             onNotify={notify}
           />
         ) : activeTab === 'more' && moreSubView === 'referrers' ? (
@@ -462,6 +511,7 @@ export default function App() {
             onStorageStatusChange={setStorageStatus}
             onOpenReview={() => setMoreSubView('review')}
             onOpenInventory={() => openInventorySubView('stock')}
+            onOpenMachineCatalog={() => openMachineCatalogSubView('catalog')}
             onOpenReferrers={() => setMoreSubView('referrers')}
             onOpenTemplates={() => setMoreSubView('templates')}
             onOpenNotebook={() => setMoreSubView('notebook')}
@@ -501,6 +551,7 @@ export default function App() {
                   apartmentId: selectedApartmentId,
                 })
               }
+              onOpenSellMachine={(aptId) => openMachineCatalogSubView('catalog', aptId)}
               onNotify={notify}
             />
           ) : (

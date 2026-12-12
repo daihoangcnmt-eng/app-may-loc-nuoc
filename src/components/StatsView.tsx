@@ -471,6 +471,76 @@ export function StatsView({ onOpenQuickJob, onNotify }: StatsViewProps) {
         </div>
       </section>
 
+      {/* Phân tích tách riêng: Bán máy mới & Dịch vụ thay lõi/sửa chữa (Chặng 5b) */}
+      <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-2.5">
+        <div>
+          <h2 className="text-sm font-extrabold text-slate-900">
+            Phân tích Bán máy & Dịch vụ
+          </h2>
+          <p className="text-[11px] text-slate-500">
+            Tách riêng doanh thu, vốn & lợi nhuận bán máy mới — chạm để xem danh sách việc
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              openDrilldown(
+                `Bán máy mới • ${periodLabel}`,
+                stats.machineSales.jobs,
+                `${stats.machineSales.jobCount} máy • Doanh thu ${formatMoney(stats.machineSales.revenue)} • Lãi ${formatMoney(stats.machineSales.profit)}`
+              )
+            }
+            className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3 text-left active:bg-emerald-100/70 space-y-1.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="rounded-lg bg-emerald-600 px-2 py-0.5 text-xs font-extrabold text-white">
+                Bán máy ({stats.machineSales.jobCount})
+              </span>
+              <span className="text-sm font-black text-emerald-800">
+                Lãi {formatMoney(stats.machineSales.profit)}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] font-semibold text-emerald-950">
+              <span>Thu: {formatMoney(stats.machineSales.revenue)}</span>
+              <span>Vốn: {formatMoney(stats.machineSales.cost)}</span>
+              {stats.machineSales.commission > 0 && (
+                <span>HH: {formatMoney(stats.machineSales.commission)}</span>
+              )}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              openDrilldown(
+                `Dịch vụ thay lõi & sửa chữa • ${periodLabel}`,
+                stats.serviceOnly.jobs,
+                `${stats.serviceOnly.jobCount} việc • Doanh thu ${formatMoney(stats.serviceOnly.revenue)} • Lãi ${formatMoney(stats.serviceOnly.profit)}`
+              )
+            }
+            className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 text-left active:bg-slate-100 space-y-1.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="rounded-lg bg-sky-100 px-2 py-0.5 text-xs font-extrabold text-sky-900">
+                Thay lõi & Dịch vụ ({stats.serviceOnly.jobCount})
+              </span>
+              <span className="text-sm font-black text-slate-900">
+                Lãi {formatMoney(stats.serviceOnly.profit)}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] font-semibold text-slate-600">
+              <span>Thu: {formatMoney(stats.serviceOnly.revenue)}</span>
+              <span>Vốn: {formatMoney(stats.serviceOnly.cost)}</span>
+              {stats.serviceOnly.commission > 0 && (
+                <span>HH: {formatMoney(stats.serviceOnly.commission)}</span>
+              )}
+            </div>
+          </button>
+        </div>
+      </section>
+
       {/* Phân tích theo Vai trò: Chủ nhà / Khách thuê / Chưa rõ */}
       <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
         <div>

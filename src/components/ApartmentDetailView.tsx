@@ -17,6 +17,7 @@ import {
   Pencil,
   Phone,
   Plus,
+  ShoppingBag,
   Sparkles,
   Trash2,
   UserCheck,
@@ -82,6 +83,7 @@ interface ApartmentDetailViewProps {
   apartmentId: string;
   onBack: () => void;
   onOpenQuickJob: (prefill?: QuickJobPrefill) => void;
+  onOpenSellMachine?: (apartmentId: string) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -135,6 +137,7 @@ export function ApartmentDetailView({
   apartmentId,
   onBack,
   onOpenQuickJob,
+  onOpenSellMachine,
   onNotify,
 }: ApartmentDetailViewProps) {
   const apartment = useLiveQuery(() => db.apartments.get(apartmentId).then((a) => (a && !a.deleted ? a : undefined)), [apartmentId]);
@@ -1026,14 +1029,26 @@ export function ApartmentDetailView({
               Máy lọc nước ({aptMachines.length})
             </h3>
           </div>
-          <button
-            type="button"
-            onClick={() => openMachineModal()}
-            className="flex h-9 items-center gap-1 rounded-xl bg-sky-600 px-3 text-xs font-extrabold text-white active:bg-sky-700"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Thêm máy
-          </button>
+          <div className="flex items-center gap-1.5">
+            {onOpenSellMachine && (
+              <button
+                type="button"
+                onClick={() => onOpenSellMachine(apartment.id)}
+                className="flex h-9 items-center gap-1 rounded-xl bg-emerald-600 px-2.5 text-xs font-extrabold text-white active:bg-emerald-700"
+              >
+                <ShoppingBag className="h-3.5 w-3.5" />
+                Bán máy
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => openMachineModal()}
+              className="flex h-9 items-center gap-1 rounded-xl bg-sky-600 px-3 text-xs font-extrabold text-white active:bg-sky-700"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Thêm máy
+            </button>
+          </div>
         </div>
 
         {aptMachines.length === 0 ? (

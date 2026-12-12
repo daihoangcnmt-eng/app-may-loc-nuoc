@@ -26,6 +26,7 @@ export async function readAllSyncTables(): Promise<SyncTablesDataset> {
     stockMovements,
     purchaseReceipts,
     materialAliases,
+    machineProducts,
     reminderCycles,
     mergeCandidates,
   ] = await Promise.all([
@@ -43,6 +44,7 @@ export async function readAllSyncTables(): Promise<SyncTablesDataset> {
     db.stockMovements.toArray(),
     db.purchaseReceipts.toArray(),
     db.materialAliases.toArray(),
+    db.machineProducts.toArray(),
     db.reminderCycles.toArray(),
     db.mergeCandidates.toArray(),
   ]);
@@ -62,6 +64,7 @@ export async function readAllSyncTables(): Promise<SyncTablesDataset> {
     stockMovements,
     purchaseReceipts,
     materialAliases,
+    machineProducts,
     reminderCycles,
     mergeCandidates,
   };
@@ -79,12 +82,15 @@ export async function ensureUuidMigrationOnDevice(options?: {
     const existingSettings = await db.settings.get('main');
     const nowISO = new Date().toISOString();
     let backedUpV7 = false;
-    // Tự động sao lưu 1 lần khi nâng lên Dexie v7 (Chặng 5) nếu máy đã có dữ liệu khách
+    // Tự động sao lưu 1 lần khi nâng lên Dexie v7/v8 (Chặng 5 / 5b) nếu máy đã có dữ liệu khách
     const hasData =
       dataset.jobs.length > 0 || dataset.apartments.length > 0 || dataset.contacts.length > 0;
+    const needsUpgradeBackup =
+      Boolean(existingSettings) &&
+      (!existingSettings!.stage5BackedUpAt || !existingSettings!.stage5bBackedUpAt);
     if (
       existingSettings &&
-      !existingSettings.stage5BackedUpAt &&
+      needsUpgradeBackup &&
       hasData &&
       options?.autoDownloadBackup !== false
     ) {
@@ -95,11 +101,16 @@ export async function ensureUuidMigrationOnDevice(options?: {
         // Không chặn khởi động nếu trình duyệt chặn auto-download
       }
       await db.settings.update('main', {
-        stage5BackedUpAt: nowISO,
+        stage5BackedUpAt: existingSettings.stage5BackedUpAt || nowISO,
+        stage5bBackedUpAt: nowISO,
         ...(!existingSettings.uuidMigratedAt ? { uuidMigratedAt: nowISO } : {}),
       });
-    } else if (existingSettings && !existingSettings.uuidMigratedAt) {
-      await db.settings.update('main', { uuidMigratedAt: nowISO, stage5BackedUpAt: nowISO });
+    } else if (existingSettings && (!existingSettings.uuidMigratedAt || !existingSettings.stage5bBackedUpAt)) {
+      await db.settings.update('main', {
+        uuidMigratedAt: existingSettings.uuidMigratedAt || nowISO,
+        stage5BackedUpAt: existingSettings.stage5BackedUpAt || nowISO,
+        stage5bBackedUpAt: nowISO,
+      });
     }
     return { migrated: false, remappedCount: 0, backupTriggered: backedUpV7 };
   }

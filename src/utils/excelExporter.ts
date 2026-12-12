@@ -6,6 +6,7 @@ import type {
   InventoryItem,
   Job,
   Machine,
+  MachineProduct,
   Material,
   MessageTemplate,
   NotebookEntry,
@@ -51,6 +52,7 @@ export interface FullExcelExportDataset {
   notebook: NotebookEntry[];
   stockMovements?: StockMovement[];
   inventory?: InventoryItem[];
+  machineProducts?: MachineProduct[];
   settings?: Pick<AppSettings, 'defaultMinStock'>;
   todayISO?: string;
 }
@@ -529,6 +531,57 @@ export function buildFullExportWorkbook(dataset: FullExcelExportDataset): XLSX.W
     'Sổ nhập xuất'
   );
 
+  // 11. Máy bán (Danh mục máy lọc nước kinh doanh — Chặng 5b)
+  const activeProducts = (dataset.machineProducts ?? []).filter((p) => !p.deleted);
+  const mpHeaders = [
+    'Hãng',
+    'Model',
+    'Tên đầy đủ',
+    'Loại máy',
+    'Số lõi',
+    'Công suất',
+    'Bảo hành',
+    'Giá nhập / ĐL (đ)',
+    'Giá bán (đ)',
+    'Lãi dự kiến (đ)',
+    'Giá web PA (đ)',
+    'Chênh lệch vs Web (đ)',
+    'Trạng thái',
+    'Ngày cập nhật giá',
+    'Link sản phẩm',
+    'Ghi chú',
+  ];
+  const mpRows: Array<Array<string | number>> = activeProducts.map((p) => {
+    const dealer = Number(p.dealerPrice) || 0;
+    const selling = Number(p.sellingPrice) || 0;
+    const web = Number(p.webPrice) || 0;
+    const profit = selling > 0 && dealer > 0 ? selling - dealer : 0;
+    const diffWeb = web > 0 && selling > 0 ? selling - web : 0;
+    return [
+      p.brand || '',
+      p.model || '',
+      p.fullName || '',
+      MACHINE_TYPE_LABELS[p.machineType] || p.machineType,
+      p.coreCount ?? '',
+      p.capacity || '',
+      p.warranty || '',
+      dealer,
+      selling,
+      profit,
+      web,
+      diffWeb,
+      p.status === 'ngung_ban' ? 'Ngừng bán' : 'Đang bán',
+      formatDateForExcel(p.priceUpdatedDate),
+      p.webUrl || '',
+      p.notes || '',
+    ];
+  });
+  XLSX.utils.book_append_sheet(
+    wb,
+    createSheetFromAoA(mpHeaders, mpRows, [7, 8, 9, 10, 11]),
+    'Máy bán'
+  );
+
   return wb;
 }
 
@@ -617,6 +670,20 @@ export function buildPeriodStatsWorkbook(params: {
     ['Lợi nhuận (đ)', stats.profit, '', ''],
     ['Khách mới (số việc)', stats.newCustomerJobs.length, '', ''],
     ['Khách quay lại (số việc)', stats.returningCustomerJobs.length, '', ''],
+    ['', '', '', ''],
+    ['PHÂN TÍCH BÁN MÁY & DỊCH VỤ', 'Số việc', 'Doanh thu (đ)', 'Lợi nhuận (đ)'],
+    [
+      'Bán máy mới',
+      stats.machineSales.jobCount,
+      stats.machineSales.revenue,
+      stats.machineSales.profit,
+    ],
+    [
+      'Thay lõi & Dịch vụ',
+      stats.serviceOnly.jobCount,
+      stats.serviceOnly.revenue,
+      stats.serviceOnly.profit,
+    ],
     ['', '', '', ''],
     ['PHÂN TÍCH THEO VAI TRÒ', 'Số việc', 'Tỷ lệ thay toàn bộ (%)', 'Lợi nhuận TB (đ)'],
     ...stats.byRole.map((r) => [

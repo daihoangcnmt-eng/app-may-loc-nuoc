@@ -395,6 +395,7 @@ export function mergeAllRemoteSnapshots(params: {
     stockMovements: [...params.localDataset.stockMovements],
     purchaseReceipts: [...(params.localDataset.purchaseReceipts ?? [])],
     materialAliases: [...(params.localDataset.materialAliases ?? [])],
+    machineProducts: [...(params.localDataset.machineProducts ?? [])],
     reminderCycles: [...params.localDataset.reminderCycles],
     mergeCandidates: [...params.localDataset.mergeCandidates],
   };
@@ -418,6 +419,7 @@ export function mergeAllRemoteSnapshots(params: {
     stockMovements: new Map(),
     purchaseReceipts: new Map(),
     materialAliases: new Map(),
+    machineProducts: new Map(),
     reminderCycles: new Map(),
     mergeCandidates: new Map(),
   };

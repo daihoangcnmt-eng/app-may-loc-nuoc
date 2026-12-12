@@ -21,6 +21,11 @@ export const TEMPLATE_VARIABLES: TemplateVariableDef[] = [
   { token: '{ngay}', label: 'Ngày hẹn', example: '15/12/2026' },
   { token: '{gio}', label: 'Giờ hẹn', example: '09:00' },
   { token: '{danh_sach_vat_tu}', label: 'DS vật tư', example: '- Thay 3 lõi thô: 300.000đ' },
+  { token: '{ten_may}', label: 'Tên máy bán', example: 'Karofi KAQ-U95 PRO' },
+  { token: '{gia_ban}', label: 'Giá bán máy', example: '5.500.000đ' },
+  { token: '{bao_hanh}', label: 'Bảo hành', example: '36 tháng chính hãng' },
+  { token: '{thong_so}', label: 'Thông số máy', example: '10 lõi • 20 L/giờ • RO để gầm' },
+  { token: '{link_web}', label: 'Link tham khảo', example: 'https://phuonganhwater.com/...' },
 ];
 
 const DEFAULT_TEMPLATE_ID_SET = new Set(DEFAULT_TEMPLATES.map((t) => t.id));
@@ -85,6 +90,11 @@ export function renderTemplatePreview(
     scheduledDateVN?: string;
     scheduledTime?: string;
     itemsListText?: string;
+    machineName?: string;
+    machinePriceText?: string;
+    machineWarranty?: string;
+    machineSpecs?: string;
+    machineWebUrl?: string;
   }
 ): string {
   const maCan = formatPlaceName(sample.unitCode || sample.detailAddress || 'A2.23.08');
@@ -108,7 +118,12 @@ export function renderTemplatePreview(
     .replace(
       /\{danh_sach_vat_tu\}/g,
       sample.itemsListText || '- Thay 3 lõi thô máy thường: 300.000đ'
-    );
+    )
+    .replace(/\{ten_may\}/g, sample.machineName || 'Karofi KAQ-U95 PRO')
+    .replace(/\{gia_ban\}/g, sample.machinePriceText || '5.500.000đ')
+    .replace(/\{bao_hanh\}/g, sample.machineWarranty || '36 tháng chính hãng')
+    .replace(/\{thong_so\}/g, sample.machineSpecs || '10 lõi • 20 L/giờ • RO để gầm')
+    .replace(/\{link_web\}/g, sample.machineWebUrl || 'https://phuonganhwater.com/');
 
   return cleanMessageText(rendered);
 }

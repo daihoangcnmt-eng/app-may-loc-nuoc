@@ -100,6 +100,7 @@ export const MACHINE_TYPE_LABELS: Record<MachineType, string> = {
   nong_lanh: 'Nóng lạnh',
   ion_kiem: 'ION kiềm',
   nano_uf: 'Nano UF',
+  loc_tong: 'Lọc tổng',
   khac: 'Khác',
 };
 

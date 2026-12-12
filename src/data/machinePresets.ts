@@ -17,6 +17,7 @@ export const ALL_MACHINE_TYPES: MachineType[] = [
   'nong_lanh',
   'ion_kiem',
   'nano_uf',
+  'loc_tong',
   'khac',
 ];
 
@@ -27,6 +28,7 @@ export const MACHINE_TYPE_LABEL_MAP: Record<MachineType, string> = {
   nong_lanh: 'Nóng lạnh',
   ion_kiem: 'ION kiềm',
   nano_uf: 'Nano UF',
+  loc_tong: 'Lọc tổng',
   khac: 'Khác',
 };
 

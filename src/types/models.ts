@@ -125,6 +125,7 @@ export type MachineType =
   | 'nong_lanh'
   | 'ion_kiem'
   | 'nano_uf'
+  | 'loc_tong'
   | 'khac';
 
 export interface Machine extends SyncMeta {
@@ -137,6 +138,10 @@ export interface Machine extends SyncMeta {
   purchaseDate?: ApproxDate;
   purchaseNote?: string;
   warrantyStatus?: string;
+  /** Chu kỳ thay lõi riêng của máy này (nếu bán từ danh mục máy có chu kỳ riêng) */
+  coreMonths?: Partial<Record<CoreGroup, number>>;
+  /** Liên kết tới mẫu máy trong danh mục máy bán (nếu lắp qua mình) */
+  machineProductId?: string;
   externalLastReplaced?: Partial<Record<CoreGroup, ApproxDate>>;
   reminderTracks?: Partial<Record<CoreGroup, ReminderTrack>>;
   notes?: string;
@@ -216,6 +221,10 @@ export interface Job extends SyncMeta {
   importedFromExcel?: boolean;
   /** Đánh dấu việc đã tham gia tự trừ/hoàn kho từ Chặng 5 (việc cũ từ Excel chưa bật thì không trừ ngược) */
   inventoryTracked?: boolean;
+  /** Mẫu máy bán được chọn khi tạo việc bán / lắp đặt máy mới (Chặng 5b) */
+  soldMachineProductId?: string;
+  /** ID máy đã tự động gắn vào căn hộ khi hoàn thành việc bán máy (tránh tạo trùng khi lưu lại) */
+  soldMachineCreatedId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -270,7 +279,8 @@ export type DefaultTemplateKey =
   | 'nhac_chu_nha_can_cho_thue'
   | 'bao_gia'
   | 'khach_moi_chuyen_den'
-  | 'xac_nhan_lich_hen';
+  | 'xac_nhan_lich_hen'
+  | 'bao_gia_may';
 
 export interface MessageTemplate extends SyncMeta {
   id: string;
@@ -378,6 +388,62 @@ export interface MaterialAlias extends SyncMeta {
   createdAt: string;
 }
 
+export interface MachinePriceHistoryEntry {
+  date: string; // ISO YYYY-MM-DD
+  dealerPrice: number;
+  source?: 'csv' | 'manual' | 'crawl';
+}
+
+export type MachineProductStatus = 'dang_ban' | 'ngung_ban';
+
+export interface MachineProduct extends SyncMeta {
+  id: string;
+  brand: string;
+  model: string;
+  fullName: string;
+  machineType: MachineType;
+  /** Nhóm theo báo giá đại lý */
+  priceGroup?: string;
+  coreCount?: number;
+  /** Công suất lọc (vd: "20 L/giờ") */
+  capacity?: string;
+  /** Thông số chính ngắn gọn */
+  specs?: string;
+  /** Bảo hành (vd: "36 tháng chính hãng") */
+  warranty?: string;
+  /** Giá niêm yết hãng / báo giá (đ) */
+  listPrice?: number;
+  /** Giá nhập / Giá đại lý (đ) */
+  dealerPrice: number;
+  /** Giá bán của mình (đ) */
+  sellingPrice: number;
+  /** Người dùng đã tự sửa giá bán tay -> nhập JSON/web KHÔNG ghi đè */
+  manualSellingPrice?: boolean;
+  /** Giá bán thực tế trên web Phương Anh (đ) — dùng so sánh chênh lệch */
+  webPrice?: number;
+  /** Giá niêm yết trên web Phương Anh (đ) */
+  webListPrice?: number;
+  /** Link sản phẩm trên web Phương Anh */
+  webUrl?: string;
+  /** Link ảnh sản phẩm (chỉ lưu URL, không tải ảnh vào app) */
+  imageUrl?: string;
+  /** Ghi chú riêng của chủ app (không bị ghi đè khi nhập JSON/web) */
+  notes?: string;
+  /** Ngày cập nhật báo giá đại lý (YYYY-MM-DD) */
+  priceUpdatedDate?: string;
+  /** Chu kỳ thay lõi mặc định theo máy (tháng) */
+  defaultCoreMonths?: Partial<Record<CoreGroup, number>>;
+  /** Lịch sử giá đại lý để hiện tăng/giảm khi nhập báo giá mới */
+  dealerPriceHistory?: MachinePriceHistoryEntry[];
+  /** Liên kết vật tư nhóm 'may' trong Kho vật tư (nếu quản lý tồn máy trong Kho) */
+  linkedMaterialId?: string;
+  /** Đang bán / Ngừng bán (máy không còn ở nguồn thì chuyển ngung_ban, không xóa) */
+  status: MachineProductStatus;
+  /** Đánh dấu thiếu giá nhập/đại lý để hiện trong Cần kiểm tra */
+  missingDealerPrice?: boolean;
+  createdAt: string;
+}
+
 export interface MergeCandidate extends SyncMeta {
   id: string;
   normalizedKey: string;
@@ -452,6 +518,8 @@ export interface AppSettings {
   syncInitialCompleted?: boolean;
   lastSyncedAt?: string;
   uuidMigratedAt?: string;
+  /** Đã tự sao lưu JSON 1 lần trước khi nâng lên Dexie v8 (Chặng 5b) */
+  stage5bBackedUpAt?: string;
 }
 
 export interface SyncDeviceInfo {

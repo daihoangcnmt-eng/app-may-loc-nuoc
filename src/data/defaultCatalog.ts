@@ -231,4 +231,11 @@ export const DEFAULT_TEMPLATES: MessageTemplate[] = [
     description: 'Nhắn khách trước giờ hẹn để xác nhận lịch qua làm.',
     body: 'Chào anh/chị {ten}, em xin phép xác nhận lịch hẹn qua làm máy lọc nước căn {ma_can} vào lúc {gio} ngày {ngay} ạ. Anh/chị xác nhận giúp em để em chuẩn bị đầy đủ lõi qua đúng giờ nhé!',
   },
+  {
+    id: 'tpl_bao_gia_may',
+    key: 'bao_gia_may',
+    title: 'Báo giá máy lọc nước',
+    description: 'Dùng khi tư vấn bán máy mới — chèn tên máy, giá bán, bảo hành, thông số & link tham khảo.',
+    body: 'Chào anh/chị {ten}, em gửi thông tin mẫu máy lọc nước phù hợp nhu cầu nhà mình:\n- Mẫu máy: {ten_may}\n- Thông số nổi bật: {thong_so}\n- Bảo hành: {bao_hanh}\n- Giá trọn gói giao lắp tận nhà: {gia_ban}\n- Link tham khảo: {link_web}\nAnh/chị xem ưng mẫu này nhắn em sắp lịch giao lắp tận nơi ạ!',
+  },
 ];

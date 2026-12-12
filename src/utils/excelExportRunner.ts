@@ -30,6 +30,7 @@ export async function exportFullDataToExcel(options?: {
     notebook,
     stockMovements,
     inventory,
+    machineProducts,
     settings,
   ] = await Promise.all([
     db.apartments.toArray(),
@@ -43,6 +44,7 @@ export async function exportFullDataToExcel(options?: {
     db.notebook.toArray(),
     db.stockMovements.toArray(),
     db.inventory.toArray(),
+    db.machineProducts.toArray(),
     db.settings.get('main'),
   ]);
 
@@ -58,6 +60,7 @@ export async function exportFullDataToExcel(options?: {
     notebook,
     stockMovements,
     inventory,
+    machineProducts,
     settings,
   });
 

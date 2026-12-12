@@ -13,6 +13,7 @@ import {
   Info,
   Pencil,
   Sparkles,
+  Store,
   Wrench,
 } from 'lucide-react';
 import { db } from '../db/database';
@@ -53,6 +54,7 @@ interface ReviewCenterViewProps {
   onOpenApartment: (apartmentId: string) => void;
   onOpenApartmentsUnknownRole: () => void;
   onOpenInventory: () => void;
+  onOpenMachineCatalog: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -79,6 +81,7 @@ export function ReviewCenterView({
   onOpenApartment,
   onOpenApartmentsUnknownRole,
   onOpenInventory,
+  onOpenMachineCatalog,
   onNotify,
 }: ReviewCenterViewProps) {
   const apartments =
@@ -98,6 +101,8 @@ export function ReviewCenterView({
     useLiveQuery(() => db.stockMovements.filter((x) => !x.deleted).toArray(), []) ?? [];
   const inventory =
     useLiveQuery(() => db.inventory.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const machineProducts =
+    useLiveQuery(() => db.machineProducts.filter((x) => !x.deleted).toArray(), []) ?? [];
   const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
 
   const summary = useMemo(
@@ -124,7 +129,16 @@ export function ReviewCenterView({
     [materials, stockMovements, inventory, settings]
   );
 
-  const totalUrgentWithStock = summary.urgentTotalCount + negativeStockItems.length;
+  const missingDealerMachineProducts = useMemo(
+    () =>
+      machineProducts.filter(
+        (p) => p.status === 'dang_ban' && (p.dealerPrice <= 0 || p.missingDealerPrice)
+      ),
+    [machineProducts]
+  );
+
+  const totalUrgentWithStock =
+    summary.urgentTotalCount + negativeStockItems.length + missingDealerMachineProducts.length;
 
   const aptById = useMemo(() => new Map(apartments.map((a) => [a.id, a])), [apartments]);
   const contactById = useMemo(() => new Map(contacts.map((c) => [c.id, c])), [contacts]);
@@ -880,6 +894,89 @@ export function ReviewCenterView({
                         </button>
                       </div>
                     ))}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+          {/* Mục gập: Máy bán thiếu giá nhập / đại lý (Chặng 5b) */}
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+            <button
+              type="button"
+              onClick={() =>
+                setOpenCategories((prev) => ({
+                  ...prev,
+                  may_ban_thieu_gia: !prev.may_ban_thieu_gia,
+                }))
+              }
+              className="flex w-full items-center justify-between gap-2 px-3.5 py-3 text-left active:bg-slate-50"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-extrabold text-slate-900">
+                    Máy bán thiếu giá nhập
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold ${
+                      missingDealerMachineProducts.length === 0
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-amber-100 text-amber-900'
+                    }`}
+                  >
+                    {missingDealerMachineProducts.length}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-500 line-clamp-1">
+                  Mẫu máy đang bán chưa có giá đại lý — cần bổ sung để tính đúng tiền lãi
+                </p>
+              </div>
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${
+                  openCategories.may_ban_thieu_gia ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {openCategories.may_ban_thieu_gia && (
+              <div className="border-t border-slate-100 bg-slate-50/70 p-3 space-y-2">
+                {missingDealerMachineProducts.length === 0 ? (
+                  <div className="py-2 text-center text-xs font-semibold text-emerald-700">
+                    Tất cả mẫu máy đang bán đều đã có giá nhập ✓
+                  </div>
+                ) : (
+                  <>
+                    {missingDealerMachineProducts.slice(0, 8).map((mp) => (
+                      <div
+                        key={mp.id}
+                        className="flex items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-white p-3"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm font-extrabold text-slate-900">
+                            {mp.brand} {mp.model}
+                          </div>
+                          <div className="text-xs text-slate-500 truncate">
+                            {mp.fullName}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={onOpenMachineCatalog}
+                          className="flex h-9 shrink-0 items-center gap-1 rounded-xl bg-sky-600 px-3 text-xs font-extrabold text-white active:bg-sky-700"
+                        >
+                          <Store className="h-3.5 w-3.5" />
+                          Mở Máy bán
+                        </button>
+                      </div>
+                    ))}
+                    {missingDealerMachineProducts.length > 8 && (
+                      <button
+                        type="button"
+                        onClick={onOpenMachineCatalog}
+                        className="w-full rounded-xl bg-amber-100 py-2 text-xs font-extrabold text-amber-900"
+                      >
+                        Xem tất cả {missingDealerMachineProducts.length} mẫu trong Máy bán →
+                      </button>
+                    )}
                   </>
                 )}
               </div>

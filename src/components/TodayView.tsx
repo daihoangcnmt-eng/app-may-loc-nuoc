@@ -78,6 +78,8 @@ export interface QuickJobPrefill {
   contactId?: string;
   coreGroup?: 'loi_tho' | 'cum_chuc_nang' | 'loi_ro';
   status?: Job['status'];
+  serviceTypes?: Job['serviceTypes'];
+  soldMachineProductId?: string;
   scheduledDate?: string;
   scheduledTime?: string;
 }

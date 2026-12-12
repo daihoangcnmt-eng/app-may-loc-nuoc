@@ -274,6 +274,15 @@ export interface MonthSeriesPoint {
   jobs: Job[];
 }
 
+export interface SegmentStatsSlice {
+  jobCount: number;
+  revenue: number;
+  cost: number;
+  commission: number;
+  profit: number;
+  jobs: Job[];
+}
+
 export interface PeriodStatsResult {
   mode: 'month' | 'year';
   periodKey: string; // YYYY-MM hoặc YYYY
@@ -292,6 +301,16 @@ export interface PeriodStatsResult {
   returningCustomerJobs: Job[];
   byRole: RoleStatsRow[];
   bySource: SourceStatsRow[];
+  /** Tách riêng doanh thu / vốn / hoa hồng / lãi Bán máy mới (Chặng 5b) */
+  machineSales: SegmentStatsSlice;
+  /** Phần dịch vụ thay lõi / sửa chữa / bảo trì còn lại */
+  serviceOnly: SegmentStatsSlice;
+}
+
+/** Xác định 1 công việc có phải việc Bán máy mới hay không */
+export function isMachineSaleJob(job: Pick<Job, 'soldMachineProductId' | 'items'>): boolean {
+  if (job.soldMachineProductId) return true;
+  return (job.items ?? []).some((it) => it.group === 'may');
 }
 
 /**
@@ -382,6 +401,8 @@ export function computePeriodStats(params: {
   const commissionJobs: Job[] = [];
   const newCustomerJobs: Job[] = [];
   const returningCustomerJobs: Job[] = [];
+  const machineSaleJobs: Job[] = [];
+  const serviceOnlyJobs: Job[] = [];
 
   const roleBuckets: Record<ContactRole, Job[]> = {
     chu_nha: [],
@@ -399,6 +420,9 @@ export function computePeriodStats(params: {
     if ((job.commissionAmount || 0) > 0) commissionJobs.push(job);
     if (returningJobIds.has(job.id)) returningCustomerJobs.push(job);
     else newCustomerJobs.push(job);
+
+    if (isMachineSaleJob(job)) machineSaleJobs.push(job);
+    else serviceOnlyJobs.push(job);
 
     const role = resolveJobEffectiveRole(job, aptById, contactById);
     roleBuckets[role].push(job);
@@ -449,6 +473,15 @@ export function computePeriodStats(params: {
       return b.totalRevenue - a.totalRevenue;
     });
 
+  const summarizeSlice = (list: Job[]): SegmentStatsSlice => ({
+    jobCount: list.length,
+    revenue: list.reduce((s, j) => s + (j.collectedAmount || 0), 0),
+    cost: list.reduce((s, j) => s + (j.totalCost || 0), 0),
+    commission: list.reduce((s, j) => s + (j.commissionAmount || 0), 0),
+    profit: list.reduce((s, j) => s + (j.profit || 0), 0),
+    jobs: list,
+  });
+
   return {
     mode,
     periodKey,
@@ -463,6 +496,8 @@ export function computePeriodStats(params: {
     returningCustomerJobs,
     byRole,
     bySource,
+    machineSales: summarizeSlice(machineSaleJobs),
+    serviceOnly: summarizeSlice(serviceOnlyJobs),
   };
 }
 

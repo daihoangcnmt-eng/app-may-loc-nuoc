@@ -451,6 +451,7 @@ async function applyRemoteWritesToDexie(
         db.stockMovements,
         db.purchaseReceipts,
         db.materialAliases,
+        db.machineProducts,
         db.reminderCycles,
         db.mergeCandidates,
         db.settings,
@@ -811,6 +812,7 @@ export async function resolveInitialMergeChoice(
       stockMovements: [],
       purchaseReceipts: [],
       materialAliases: [],
+      machineProducts: [],
       reminderCycles: [],
       mergeCandidates: [],
     };
@@ -839,6 +841,7 @@ export async function resolveInitialMergeChoice(
           db.stockMovements,
           db.purchaseReceipts,
           db.materialAliases,
+          db.machineProducts,
           db.reminderCycles,
           db.mergeCandidates,
           db.settings,

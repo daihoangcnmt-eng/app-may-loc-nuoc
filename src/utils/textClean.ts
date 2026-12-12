@@ -10,7 +10,7 @@ export function cleanMessageText(text: string): string {
     .map((line) =>
       line
         .replace(/[ \t]+([,.;:!?])/g, '$1')
-        .replace(/([,;:])([^\s\d\n])/g, '$1 $2')
+        .replace(/([,;:])(?!\/\/)([^\s\d\n])/g, '$1 $2')
         .replace(/\(\s+/g, '(')
         .replace(/\s+\)/g, ')')
         .replace(/[ \t]{2,}/g, ' ')

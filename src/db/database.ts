@@ -7,6 +7,7 @@ import type {
   Job,
   JobPhoto,
   Machine,
+  MachineProduct,
   Material,
   MaterialAlias,
   MergeCandidate,
@@ -73,6 +74,7 @@ export const SYNCED_TABLE_NAMES = [
   'stockMovements',
   'purchaseReceipts',
   'materialAliases',
+  'machineProducts',
   'reminderCycles',
   'mergeCandidates',
 ] as const;
@@ -94,6 +96,7 @@ export class WaterPurifierDB extends Dexie {
   stockMovements!: EntityTable<StockMovement, 'id'>;
   purchaseReceipts!: EntityTable<PurchaseReceipt, 'id'>;
   materialAliases!: EntityTable<MaterialAlias, 'id'>;
+  machineProducts!: EntityTable<MachineProduct, 'id'>;
   reminderCycles!: EntityTable<ReminderCycle, 'id'>;
   mergeCandidates!: EntityTable<MergeCandidate, 'id'>;
   settings!: EntityTable<AppSettings, 'id'>;
@@ -223,6 +226,28 @@ export class WaterPurifierDB extends Dexie {
       stockMovements: 'id, materialId, type, date, jobId, receiptId, updatedAt',
       purchaseReceipts: 'id, date, supplier, updatedAt',
       materialAliases: 'id, aliasKey, materialId, updatedAt',
+      reminderCycles: 'id, machineId, apartmentId, coreGroup, forDueDate, updatedAt',
+      mergeCandidates: 'id, normalizedKey, resolved, updatedAt',
+      settings: 'id',
+    });
+
+    // Version 8: giữ nguyên toàn bộ dữ liệu cũ, thêm bảng machineProducts (Danh mục máy bán — Chặng 5b)
+    this.version(8).stores({
+      apartments: 'id, project, normalizedUnitCode, ownerContactId, currentTenantContactId, updatedAt',
+      machines: 'id, apartmentId, brand, machineType, updatedAt',
+      contacts: 'id, name, phone, zaloName, role, source, referrerId, updatedAt',
+      jobs: 'id, apartmentId, machineId, contactId, status, contactDate, executionDate, scheduledDate, referrerId, commissionStatus, updatedAt',
+      jobPhotos: 'id, jobId, machineId, apartmentId, category, takenAt, updatedAt',
+      materials: 'id, name, group, active, updatedAt',
+      packages: 'id, name, targetRole, isFullSet, active, updatedAt',
+      referrers: 'id, name, phone, updatedAt',
+      templates: 'id, key, updatedAt',
+      notebook: 'id, updatedAt',
+      inventory: 'id, name, materialId, updatedAt',
+      stockMovements: 'id, materialId, type, date, jobId, receiptId, updatedAt',
+      purchaseReceipts: 'id, date, supplier, updatedAt',
+      materialAliases: 'id, aliasKey, materialId, updatedAt',
+      machineProducts: 'id, brand, model, machineType, status, updatedAt',
       reminderCycles: 'id, machineId, apartmentId, coreGroup, forDueDate, updatedAt',
       mergeCandidates: 'id, normalizedKey, resolved, updatedAt',
       settings: 'id',

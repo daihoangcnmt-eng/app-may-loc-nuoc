@@ -29,6 +29,7 @@ import type {
   JobItem,
   JobStatus,
   Machine,
+  MachineProduct,
   Material,
   Referrer,
   ServicePackage,
@@ -36,7 +37,8 @@ import type {
 } from '../types/models';
 import { normalizeUnitCode } from '../utils/excelImporter';
 import { buildZaloAutoKeyword, normalizePhoneVN } from '../utils/zalo';
-import { newUUID } from '../utils/uuid';
+import { getLocalDeviceId, newUUID } from '../utils/uuid';
+import { buildInstalledMachineFromSale } from '../utils/machineCatalogEngine';
 import {
   CORE_GROUP_LABELS,
   formatDateVN,
@@ -139,6 +141,8 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
     useLiveQuery(() => db.referrers.filter((x) => !x.deleted).toArray(), []) ?? [];
   const stockMovements =
     useLiveQuery(() => db.stockMovements.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const machineProducts =
+    useLiveQuery(() => db.machineProducts.filter((x) => !x.deleted).toArray(), []) ?? [];
   const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
 
   const avgCostByMaterial = useMemo(
@@ -174,8 +178,18 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
   const [newModel, setNewModel] = useState('');
 
   // Thông tin việc
-  const [serviceTypes, setServiceTypes] = useState<ServiceType[]>(['thay_loi']);
+  const [serviceTypes, setServiceTypes] = useState<ServiceType[]>(
+    prefill?.serviceTypes?.length
+      ? prefill.serviceTypes
+      : prefill?.soldMachineProductId
+        ? ['lap_dat']
+        : ['thay_loi']
+  );
   const [selectedPackageId, setSelectedPackageId] = useState<string>('');
+  const [soldMachineProductId, setSoldMachineProductId] = useState<string>(
+    prefill?.soldMachineProductId ?? ''
+  );
+  const [prefillProductApplied, setPrefillProductApplied] = useState(false);
   const [items, setItems] = useState<JobItem[]>([]);
   const [coreGroups, setCoreGroups] = useState<CoreGroup[]>(
     prefill?.coreGroup ? [prefill.coreGroup] : []
@@ -255,6 +269,7 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
       setSelectedContactId(existing.contactId);
       setServiceTypes(existing.serviceTypes.length ? existing.serviceTypes : ['thay_loi']);
       setSelectedPackageId(existing.packageId ?? '');
+      setSoldMachineProductId(existing.soldMachineProductId ?? '');
       setItems(existing.items ?? []);
       setCoreGroups(existing.coreGroupsReplaced ?? []);
       setCollectedInput(existing.collectedAmount ? String(existing.collectedAmount) : '');
@@ -282,6 +297,67 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
       if (ct) setSource(ct.source);
     })();
   }, [prefill?.jobId, loadedJobId]);
+
+  function applySoldMachineProduct(prod: MachineProduct) {
+    setSoldMachineProductId(prod.id);
+    setSelectedPackageId('');
+    setServiceTypes((prev) => (prev.includes('lap_dat') ? prev : ['lap_dat']));
+    if (prod.sellingPrice > 0) {
+      setCollectedInput(String(prod.sellingPrice));
+    }
+
+    // Nếu mẫu máy liên kết với 1 vật tư trong Kho -> đưa vào items để Chặng 5 tự trừ/hoàn kho!
+    if (prod.linkedMaterialId) {
+      const linkedMat = materials.find((m) => m.id === prod.linkedMaterialId);
+      const unitCost =
+        avgCostByMaterial.get(prod.linkedMaterialId) ||
+        linkedMat?.importPrice ||
+        prod.dealerPrice ||
+        0;
+      setItems([
+        {
+          materialId: prod.linkedMaterialId,
+          name: linkedMat?.name || prod.fullName || `${prod.brand} ${prod.model}`,
+          group: 'may',
+          quantity: 1,
+          importPrice: unitCost,
+          refPrice: prod.sellingPrice || prod.webPrice || 0,
+        },
+      ]);
+      setCostTouched(false);
+    } else {
+      setItems([
+        {
+          name: prod.fullName || `${prod.brand} ${prod.model}`,
+          group: 'may',
+          quantity: 1,
+          importPrice: prod.dealerPrice || 0,
+          refPrice: prod.sellingPrice || prod.webPrice || 0,
+        },
+      ]);
+      setManualCostInput(String(prod.dealerPrice || 0));
+      setCostTouched(true);
+    }
+
+    if (!notes.trim()) {
+      setNotes(
+        `Bán & lắp máy ${prod.brand} ${prod.model}${prod.warranty ? ` (BH ${prod.warranty})` : ''}`
+      );
+    }
+    if (aptMode === 'new') {
+      setNewBrand(prod.brand);
+      setNewModel(prod.model);
+    }
+  }
+
+  // Tự áp dụng mẫu máy khi đi từ nút "Chốt bán" ở màn Danh mục / Tư vấn
+  useEffect(() => {
+    if (prefill?.jobId || !prefill?.soldMachineProductId || prefillProductApplied) return;
+    const prod = machineProducts.find((p) => p.id === prefill.soldMachineProductId);
+    if (!prod) return;
+    setPrefillProductApplied(true);
+    applySoldMachineProduct(prod);
+  }, [prefill?.jobId, prefill?.soldMachineProductId, prefillProductApplied, machineProducts]);
 
   const contactById = useMemo(() => new Map(contacts.map((c) => [c.id, c])), [contacts]);
   const aptById = useMemo(() => new Map(apartments.map((a) => [a.id, a])), [apartments]);
@@ -735,6 +811,45 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
       const jobId = prefill?.jobId ?? newUUID();
       const existingJob = prefill?.jobId ? await db.jobs.get(prefill.jobId) : undefined;
 
+      // Chặng 5b: Khi hoàn thành việc Bán / Lắp máy mới -> tự thêm máy vào căn hộ với ngày lắp = ngày thi công & bắt đầu chu kỳ lõi!
+      let soldMachineCreatedId = existingJob?.soldMachineCreatedId;
+      const soldProduct = soldMachineProductId
+        ? machineProducts.find((p) => p.id === soldMachineProductId)
+        : undefined;
+
+      if (soldProduct && status === 'da_xong') {
+        const installDate = executionDate || todayISO();
+        if (!soldMachineCreatedId) {
+          // Nếu vừa tạo căn mới ở trên và máy mặc định trùng tên thì cập nhật luôn máy đó, còn căn cũ thì tạo máy mới (1 căn có thể nhiều máy)
+          const reuseNewAptMachine = aptMode === 'new' && Boolean(machineId);
+          const installedMachine = buildInstalledMachineFromSale({
+            product: soldProduct,
+            apartmentId: aptId,
+            installDate,
+            deviceId: getLocalDeviceId(),
+            nowISO,
+            existingMachineId: reuseNewAptMachine ? machineId : undefined,
+          });
+          await db.machines.put(installedMachine);
+          machineId = installedMachine.id;
+          soldMachineCreatedId = installedMachine.id;
+        } else {
+          // Đã từng tạo máy cho việc bán này -> chỉ cập nhật lại ngày lắp nếu người dùng đổi ngày thi công (không tạo trùng!)
+          const prevMac = await db.machines.get(soldMachineCreatedId);
+          if (prevMac && !prevMac.deleted) {
+            await db.machines.update(soldMachineCreatedId, {
+              purchaseDate: {
+                isoDate: installDate,
+                precision: 'exact',
+                label: `Lắp máy mới (${installDate})`,
+              },
+              updatedAt: nowISO,
+            });
+            machineId = soldMachineCreatedId;
+          }
+        }
+      }
+
       const jobRecord: Job = {
         ...(existingJob ?? {}),
         id: jobId,
@@ -749,6 +864,8 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
         serviceTypes,
         items,
         packageId: selectedPackageId || undefined,
+        soldMachineProductId: soldMachineProductId || undefined,
+        soldMachineCreatedId,
         quotedPrice: status === 'da_bao_gia' ? collectedNum : existingJob?.quotedPrice,
         useCostOverride: costTouched,
         totalCost: effectiveCost,
@@ -1300,6 +1417,51 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
             );
           })}
         </div>
+
+        {/* Chọn Mẫu máy bán (hiện khi chọn Lắp đặt hoặc đang chốt bán máy mới) */}
+        {(serviceTypes.includes('lap_dat') || Boolean(soldMachineProductId)) &&
+          machineProducts.length > 0 && (
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-extrabold text-emerald-950">
+                  Bán / Lắp máy mới từ Danh mục
+                </span>
+                {soldMachineProductId && (
+                  <button
+                    type="button"
+                    onClick={() => setSoldMachineProductId('')}
+                    className="text-[11px] font-bold text-slate-500 underline"
+                  >
+                    Bỏ chọn
+                  </button>
+                )}
+              </div>
+              <select
+                value={soldMachineProductId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setSoldMachineProductId(id);
+                  const prod = machineProducts.find((p) => p.id === id);
+                  if (prod) applySoldMachineProduct(prod);
+                }}
+                className="h-10 w-full rounded-xl border border-emerald-300 bg-white px-2.5 text-xs font-bold text-slate-900"
+              >
+                <option value="">-- Không chọn (chỉ làm công lắp đặt) --</option>
+                {machineProducts
+                  .filter((p) => p.status === 'dang_ban' || p.id === soldMachineProductId)
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.brand} {p.model} — Bán {formatMoney(p.sellingPrice)} (Vốn {formatMoney(p.dealerPrice)})
+                    </option>
+                  ))}
+              </select>
+              {soldMachineProductId && (
+                <p className="text-[11px] font-semibold text-emerald-900">
+                  Khi chuyển việc sang <strong>Đã xong</strong>, app sẽ tự gắn máy này vào căn hộ với ngày lắp = ngày thi công để bắt đầu tính chu kỳ thay lõi (và tự trừ kho nếu máy có liên kết Kho).
+                </p>
+              )}
+            </div>
+          )}
 
         {/* Gói mẫu gợi ý theo Chủ nhà / Khách thuê */}
         <div className="space-y-1.5">

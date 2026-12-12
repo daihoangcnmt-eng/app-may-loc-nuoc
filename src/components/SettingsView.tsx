@@ -24,6 +24,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
+  Store,
   Upload,
   Wrench,
 } from 'lucide-react';
@@ -100,6 +101,7 @@ interface SettingsViewProps {
   onStorageStatusChange: (status: StorageProtectionStatus) => void;
   onOpenReview: () => void;
   onOpenInventory: () => void;
+  onOpenMachineCatalog: () => void;
   onOpenReferrers: () => void;
   onOpenTemplates: () => void;
   onOpenNotebook: () => void;
@@ -114,6 +116,7 @@ export function SettingsView({
   onStorageStatusChange,
   onOpenReview,
   onOpenInventory,
+  onOpenMachineCatalog,
   onOpenReferrers,
   onOpenTemplates,
   onOpenNotebook,
@@ -132,6 +135,11 @@ export function SettingsView({
     useLiveQuery(() => db.templates.filter((x) => !x.deleted).count(), []) ?? 0;
   const notebookCount =
     useLiveQuery(() => db.notebook.filter((x) => !x.deleted).count(), []) ?? 0;
+  const machineProductSummaryMini = useLiveQuery(async () => {
+    const all = await db.machineProducts.filter((x) => !x.deleted).toArray();
+    const active = all.filter((x) => x.status === 'dang_ban').length;
+    return { total: all.length, active };
+  }, []) ?? { total: 0, active: 0 };
   const referrerSummaryMini = useLiveQuery(async () => {
     const [refs, allJobs] = await Promise.all([
       db.referrers.filter((x) => !x.deleted).count(),
@@ -914,6 +922,32 @@ export function SettingsView({
               <div className="text-xs text-slate-500 truncate">
                 Tồn {inventorySummaryMini.totalStockQty} • Giá trị{' '}
                 {formatMoney(inventorySummaryMini.totalStockValue)} • Nhập, kiểm kho & báo cáo
+              </div>
+            </div>
+          </div>
+          <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenMachineCatalog}
+          className="flex min-h-[68px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700">
+              <Store className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-slate-900">Máy bán & Tư vấn</span>
+                {machineProductSummaryMini.active > 0 && (
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-extrabold text-emerald-800">
+                    {machineProductSummaryMini.active} mẫu
+                  </span>
+                )}
+              </div>
+              <div className="text-xs text-slate-500 truncate">
+                Danh mục máy bán, tư vấn 3 gợi ý, so sánh, nhập JSON/CSV & gửi báo giá
               </div>
             </div>
           </div>

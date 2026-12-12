@@ -5,6 +5,7 @@ import type {
   Job,
   JobPhoto,
   Machine,
+  MachineProduct,
   Material,
   MaterialAlias,
   MergeCandidate,
@@ -38,6 +39,7 @@ export interface SyncTablesDataset {
   stockMovements: StockMovement[];
   purchaseReceipts?: PurchaseReceipt[];
   materialAliases?: MaterialAlias[];
+  machineProducts?: MachineProduct[];
   reminderCycles: ReminderCycle[];
   mergeCandidates: MergeCandidate[];
 }
@@ -416,6 +418,7 @@ export function findRecordsMissingSyncMeta(ds: SyncTablesDataset): string[] {
   check('stockMovements', ds.stockMovements);
   if (ds.purchaseReceipts?.length) check('purchaseReceipts', ds.purchaseReceipts);
   if (ds.materialAliases?.length) check('materialAliases', ds.materialAliases);
+  if (ds.machineProducts?.length) check('machineProducts', ds.machineProducts);
   check('reminderCycles', ds.reminderCycles);
   check('mergeCandidates', ds.mergeCandidates);
   return missing;

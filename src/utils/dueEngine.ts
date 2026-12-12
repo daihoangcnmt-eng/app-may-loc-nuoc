@@ -177,8 +177,11 @@ export function evaluateMachineCoreDue(params: {
     };
   }
 
-  // 2. Tính ngày đến hạn = mốc + chu kỳ trong Cài đặt
-  const months = settings.coreMonths[coreGroup] ?? (coreGroup === 'loi_tho' ? 9 : coreGroup === 'cum_chuc_nang' ? 18 : 24);
+  // 2. Tính ngày đến hạn = mốc + chu kỳ (ưu tiên chu kỳ riêng của máy nếu có, không thì lấy Cài đặt)
+  const months =
+    machine.coreMonths?.[coreGroup] ??
+    settings.coreMonths[coreGroup] ??
+    (coreGroup === 'loi_tho' ? 9 : coreGroup === 'cum_chuc_nang' ? 18 : 24);
   const dueDate = addMonthsISO(baseDate, months);
   const daysUntilDue = diffDaysISO(today, dueDate);
   const overdueDays = daysUntilDue < 0 ? Math.abs(daysUntilDue) : 0;
