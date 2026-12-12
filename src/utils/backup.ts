@@ -9,7 +9,7 @@ export interface SerializedJobPhoto extends Omit<JobPhoto, 'blob'> {
 
 export interface FullBackupPayload {
   app: 'app-may-loc-nuoc';
-  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
   exportedAt: string;
   includesPhotos?: boolean;
   tables: {
@@ -28,6 +28,8 @@ export interface FullBackupPayload {
     purchaseReceipts?: unknown[];
     materialAliases?: unknown[];
     machineProducts?: unknown[];
+    aiLearningExamples?: unknown[];
+    aiPeriodicRuns?: unknown[];
     reminderCycles?: unknown[];
     mergeCandidates: unknown[];
     settings: unknown[];
@@ -72,7 +74,7 @@ export async function createFullBackupJSON(options?: {
 
   const payload: FullBackupPayload = {
     app: 'app-may-loc-nuoc',
-    version: 8,
+    version: 9,
     exportedAt,
     includesPhotos: includePhotos,
     tables: {
@@ -91,6 +93,8 @@ export async function createFullBackupJSON(options?: {
       purchaseReceipts: await active(db.purchaseReceipts.toArray()),
       materialAliases: await active(db.materialAliases.toArray()),
       machineProducts: await active(db.machineProducts.toArray()),
+      aiLearningExamples: await active(db.aiLearningExamples.toArray()),
+      aiPeriodicRuns: await active(db.aiPeriodicRuns.toArray()),
       reminderCycles: await active(db.reminderCycles.toArray()),
       mergeCandidates: await active(db.mergeCandidates.toArray()),
       settings: sanitizeSettingsForExport(rawSettings),
@@ -211,6 +215,8 @@ export async function restoreFromBackupJSON(
       db.purchaseReceipts,
       db.materialAliases,
       db.machineProducts,
+      db.aiLearningExamples,
+      db.aiPeriodicRuns,
       db.reminderCycles,
       db.mergeCandidates,
       db.settings,
@@ -232,6 +238,8 @@ export async function restoreFromBackupJSON(
         purchaseReceipts: stampRestored(t.purchaseReceipts),
         materialAliases: stampRestored(t.materialAliases),
         machineProducts: stampRestored(t.machineProducts),
+        aiLearningExamples: stampRestored(t.aiLearningExamples),
+        aiPeriodicRuns: stampRestored(t.aiPeriodicRuns),
         reminderCycles: stampRestored(t.reminderCycles),
         mergeCandidates: stampRestored(t.mergeCandidates),
         ...(hasPhotoTable ? { jobPhotos: restoredPhotos as unknown as Array<Record<string, unknown>> } : {}),

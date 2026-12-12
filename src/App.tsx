@@ -35,6 +35,8 @@ import { TemplatesManagerView } from './components/TemplatesManagerView';
 import { NotebookView } from './components/NotebookView';
 import { InventoryView, type InventorySubTab } from './components/InventoryView';
 import { MachineCatalogView, type MachineCatalogSubTab } from './components/MachineCatalogView';
+import { AiSettingsView } from './components/AiSettingsView';
+import { AiQuickHubModal, type AiHubTab } from './components/AiQuickHubModal';
 import { StatsView } from './components/StatsView';
 import { InitialMergeModal } from './components/InitialMergeModal';
 import { computeReviewSummary } from './utils/reviewEngine';
@@ -53,6 +55,7 @@ type MoreSubView =
   | 'review'
   | 'inventory'
   | 'machine_catalog'
+  | 'ai_settings'
   | 'referrers'
   | 'templates'
   | 'notebook';
@@ -75,6 +78,7 @@ export default function App() {
     apartmentId?: string;
     nonce: number;
   }>({ tab: 'catalog', nonce: 0 });
+  const [aiHubTab, setAiHubTab] = useState<AiHubTab | null>(null);
   const [selectedApartmentId, setSelectedApartmentId] = useState<string | null>(null);
   const [apartmentsFilterSeed, setApartmentsFilterSeed] = useState<{
     role: 'all' | ContactRole;
@@ -284,7 +288,9 @@ export default function App() {
         ? 'Kho vật tư'
         : activeTab === 'more' && moreSubView === 'machine_catalog'
           ? 'Máy bán & Tư vấn'
-          : activeTab === 'more' && moreSubView === 'referrers'
+          : activeTab === 'more' && moreSubView === 'ai_settings'
+            ? 'Trợ lý AI & Hồ sơ'
+            : activeTab === 'more' && moreSubView === 'referrers'
           ? 'Người giới thiệu & Hoa hồng'
           : activeTab === 'more' && moreSubView === 'templates'
             ? 'Tin nhắn mẫu'
@@ -447,6 +453,12 @@ export default function App() {
               openQuickJob(prefill, { tab: 'more', moreSubView: 'inventory' })
             }
             onOpenCatalog={(sec) => setMoreSubView(sec)}
+            onOpenAiBillScanner={() => setAiHubTab('bill')}
+            onNotify={notify}
+          />
+        ) : activeTab === 'more' && moreSubView === 'ai_settings' ? (
+          <AiSettingsView
+            onBack={() => setMoreSubView(null)}
             onNotify={notify}
           />
         ) : activeTab === 'more' && moreSubView === 'machine_catalog' ? (
@@ -512,6 +524,7 @@ export default function App() {
             onOpenReview={() => setMoreSubView('review')}
             onOpenInventory={() => openInventorySubView('stock')}
             onOpenMachineCatalog={() => openMachineCatalogSubView('catalog')}
+            onOpenAiSettings={() => setMoreSubView('ai_settings')}
             onOpenReferrers={() => setMoreSubView('referrers')}
             onOpenTemplates={() => setMoreSubView('templates')}
             onOpenNotebook={() => setMoreSubView('notebook')}
@@ -537,6 +550,7 @@ export default function App() {
               }}
               onOpenExcelImport={() => openMoreSubView('excel_import')}
               onOpenInventory={(tab) => openInventorySubView(tab ?? 'stock')}
+              onOpenAiHub={(tab) => setAiHubTab(tab ?? 'voice')}
               onNotify={notify}
             />
           )
@@ -577,6 +591,18 @@ export default function App() {
           />
         )}
       </main>
+
+      {/* Modal Trợ lý AI Nói / Chụp / Dán (Chặng 6A) */}
+      {aiHubTab && (
+        <AiQuickHubModal
+          initialTab={aiHubTab}
+          onClose={() => setAiHubTab(null)}
+          onOpenQuickJob={(prefill) => openQuickJob(prefill, { tab: 'today' })}
+          onOpenAiSettings={() => openMoreSubView('ai_settings')}
+          onOpenMachineConsult={() => openMachineCatalogSubView('consult')}
+          onNotify={notify}
+        />
+      )}
 
       {/* Màn hình Xác nhận gộp lần đầu khi cả máy và Google Drive đều có dữ liệu */}
       {syncState.pendingInitialMerge && (

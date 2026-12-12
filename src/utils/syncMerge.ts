@@ -32,6 +32,13 @@ export interface SharedAppSettings {
   driveBackupFolderName?: string;
   lastDriveBackupAt?: string;
   lastDriveBackupDeviceName?: string;
+  businessProfile?: AppSettings['businessProfile'];
+  aiModel?: string;
+  aiProModel?: string;
+  aiFeatures?: AppSettings['aiFeatures'];
+  syncApiKeyEnabled?: boolean;
+  /** CHỈ điền khi người dùng chủ động bật tùy chọn đồng bộ khóa sang máy 2 */
+  sharedApiKey?: string;
   updatedAt: string;
   deviceId: string;
 }
@@ -123,6 +130,12 @@ export function extractSharedSettings(
     driveBackupFolderName: settings.driveBackupFolderName,
     lastDriveBackupAt: settings.lastDriveBackupAt,
     lastDriveBackupDeviceName: settings.lastDriveBackupDeviceName,
+    businessProfile: settings.businessProfile ? { ...settings.businessProfile } : undefined,
+    aiModel: settings.aiModel,
+    aiProModel: settings.aiProModel,
+    aiFeatures: settings.aiFeatures ? { ...settings.aiFeatures } : undefined,
+    syncApiKeyEnabled: settings.syncApiKeyEnabled || undefined,
+    ...(settings.syncApiKeyEnabled && settings.apiKey ? { sharedApiKey: settings.apiKey } : {}),
     updatedAt: settings.sharedSettingsUpdatedAt || '2020-01-01T00:00:00.000Z',
     deviceId: settings.sharedSettingsDeviceId || deviceId,
   };
@@ -174,6 +187,14 @@ export function mergeSharedSettings(
       lastDriveBackupAt: remote.lastDriveBackupAt ?? local.lastDriveBackupAt,
       lastDriveBackupDeviceName:
         remote.lastDriveBackupDeviceName ?? local.lastDriveBackupDeviceName,
+      businessProfile: remote.businessProfile ?? local.businessProfile,
+      aiModel: remote.aiModel ?? local.aiModel,
+      aiProModel: remote.aiProModel ?? local.aiProModel,
+      aiFeatures: remote.aiFeatures ?? local.aiFeatures,
+      syncApiKeyEnabled: remote.syncApiKeyEnabled ?? local.syncApiKeyEnabled,
+      ...(remote.syncApiKeyEnabled && remote.sharedApiKey
+        ? { apiKey: remote.sharedApiKey }
+        : {}),
       sharedSettingsUpdatedAt: remote.updatedAt,
       sharedSettingsDeviceId: remote.deviceId,
     },
@@ -396,6 +417,8 @@ export function mergeAllRemoteSnapshots(params: {
     purchaseReceipts: [...(params.localDataset.purchaseReceipts ?? [])],
     materialAliases: [...(params.localDataset.materialAliases ?? [])],
     machineProducts: [...(params.localDataset.machineProducts ?? [])],
+    aiLearningExamples: [...(params.localDataset.aiLearningExamples ?? [])],
+    aiPeriodicRuns: [...(params.localDataset.aiPeriodicRuns ?? [])],
     reminderCycles: [...params.localDataset.reminderCycles],
     mergeCandidates: [...params.localDataset.mergeCandidates],
   };
@@ -420,6 +443,8 @@ export function mergeAllRemoteSnapshots(params: {
     purchaseReceipts: new Map(),
     materialAliases: new Map(),
     machineProducts: new Map(),
+    aiLearningExamples: new Map(),
+    aiPeriodicRuns: new Map(),
     reminderCycles: new Map(),
     mergeCandidates: new Map(),
   };

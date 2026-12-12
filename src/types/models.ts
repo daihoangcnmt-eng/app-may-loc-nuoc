@@ -388,6 +388,51 @@ export interface MaterialAlias extends SyncMeta {
   createdAt: string;
 }
 
+export type AiFeatureKey =
+  | 'voice_quick_entry'
+  | 'bill_scanner'
+  | 'machine_label_scanner'
+  | 'message_rewrite'
+  | 'customer_chat_reader';
+
+export type AiFeatureToggles = Record<AiFeatureKey, boolean>;
+
+export interface AiModelOption {
+  id: string;
+  displayName: string;
+  description?: string;
+}
+
+export type DefaultVoiceTone = 'than_thien' | 'lich_su' | 'ngan_gon';
+
+export interface BusinessProfile {
+  displayName: string;
+  phone: string;
+  zaloPhone?: string;
+  serviceArea: string;
+  shortBio: string;
+  defaultTone: DefaultVoiceTone;
+}
+
+/** Ví dụ học từ chỗ chủ app sửa kết quả AI trước khi Lưu (mỗi tính năng giữ tối đa 20 ví dụ gần nhất) */
+export interface AiLearningExample extends SyncMeta {
+  id: string;
+  feature: AiFeatureKey;
+  inputSummary: string;
+  correctedOutput: string;
+  createdAt: string;
+}
+
+/** Đánh dấu kỳ chạy định kỳ của AI (6C/6D) để chống tạo trùng giữa 2 máy */
+export interface AiPeriodicRun extends SyncMeta {
+  /** Khóa duy nhất `${feature}__${periodKey}` */
+  id: string;
+  feature: string;
+  periodKey: string;
+  createdByDeviceId: string;
+  createdAt: string;
+}
+
 export interface MachinePriceHistoryEntry {
   date: string; // ISO YYYY-MM-DD
   dealerPrice: number;
@@ -520,6 +565,17 @@ export interface AppSettings {
   uuidMigratedAt?: string;
   /** Đã tự sao lưu JSON 1 lần trước khi nâng lên Dexie v8 (Chặng 5b) */
   stage5bBackedUpAt?: string;
+  /** Đã tự sao lưu JSON 1 lần trước khi nâng lên Dexie v9 (Chặng 6A) */
+  stage6aBackedUpAt?: string;
+  /** Cấu hình AI Gemini (Chặng 6A) */
+  aiModel?: string;
+  aiProModel?: string;
+  aiAvailableModels?: AiModelOption[];
+  aiFeatures?: AiFeatureToggles;
+  /** Mặc định false: khóa API chỉ lưu trên máy, không đồng bộ; bật true nếu muốn chia sẻ sang máy 2 */
+  syncApiKeyEnabled?: boolean;
+  /** Hồ sơ cá nhân dùng chung cho tin nhắn, phiếu dịch vụ, bài đăng */
+  businessProfile?: BusinessProfile;
 }
 
 export interface SyncDeviceInfo {

@@ -1,4 +1,6 @@
 import type {
+  AiLearningExample,
+  AiPeriodicRun,
   Apartment,
   Contact,
   InventoryItem,
@@ -40,6 +42,8 @@ export interface SyncTablesDataset {
   purchaseReceipts?: PurchaseReceipt[];
   materialAliases?: MaterialAlias[];
   machineProducts?: MachineProduct[];
+  aiLearningExamples?: AiLearningExample[];
+  aiPeriodicRuns?: AiPeriodicRun[];
   reminderCycles: ReminderCycle[];
   mergeCandidates: MergeCandidate[];
 }
@@ -419,6 +423,8 @@ export function findRecordsMissingSyncMeta(ds: SyncTablesDataset): string[] {
   if (ds.purchaseReceipts?.length) check('purchaseReceipts', ds.purchaseReceipts);
   if (ds.materialAliases?.length) check('materialAliases', ds.materialAliases);
   if (ds.machineProducts?.length) check('machineProducts', ds.machineProducts);
+  if (ds.aiLearningExamples?.length) check('aiLearningExamples', ds.aiLearningExamples);
+  if (ds.aiPeriodicRuns?.length) check('aiPeriodicRuns', ds.aiPeriodicRuns);
   check('reminderCycles', ds.reminderCycles);
   check('mergeCandidates', ds.mergeCandidates);
   return missing;

@@ -24,6 +24,7 @@ import {
   Play,
   RotateCcw,
   ShieldAlert,
+  Sparkles,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -70,6 +71,7 @@ import { performBackupNow, type BackupNowResult } from '../utils/driveBackup';
 import { isBackupReminderDue } from '../utils/driveBackupLogic';
 import { buildPurchaseListText, computeInventorySnapshot } from '../utils/inventoryEngine';
 import { signInAndEnableSync } from '../utils/syncEngine';
+import { getAiAvailability } from '../ai/aiActions';
 
 export interface QuickJobPrefill {
   jobId?: string;
@@ -77,11 +79,19 @@ export interface QuickJobPrefill {
   machineId?: string;
   contactId?: string;
   coreGroup?: 'loi_tho' | 'cum_chuc_nang' | 'loi_ro';
+  coreGroups?: Array<'loi_tho' | 'cum_chuc_nang' | 'loi_ro'>;
   status?: Job['status'];
   serviceTypes?: Job['serviceTypes'];
   soldMachineProductId?: string;
   scheduledDate?: string;
   scheduledTime?: string;
+  collectedAmount?: number;
+  notes?: string;
+  newProject?: string;
+  newUnitCode?: string;
+  newCustomerName?: string;
+  newPhone?: string;
+  newSource?: Contact['source'];
 }
 
 interface TodayViewProps {
@@ -89,6 +99,7 @@ interface TodayViewProps {
   onOpenSchedule: () => void;
   onOpenExcelImport: () => void;
   onOpenInventory: (tab?: 'stock' | 'audit') => void;
+  onOpenAiHub: (tab?: 'voice' | 'bill' | 'chat' | 'label') => void;
   onNotify: (msg: string) => void;
 }
 
@@ -99,6 +110,7 @@ export function TodayView({
   onOpenSchedule,
   onOpenExcelImport,
   onOpenInventory,
+  onOpenAiHub,
   onNotify,
 }: TodayViewProps) {
   const apartments = useLiveQuery(() => db.apartments.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
@@ -1316,6 +1328,31 @@ export function TodayView({
           onNotify={onNotify}
         />
       )}
+      {/* Nút AI nổi "Nói / Chụp / Dán" to, dễ bấm 1 tay trên màn Hôm nay (Chặng 6A) */}
+      {(() => {
+        const aiAvail = getAiAvailability(settings);
+        return (
+          <button
+            type="button"
+            onClick={() => {
+              if (!aiAvail.available && typeof navigator !== 'undefined' && !navigator.onLine) {
+                onNotify('Đang mất mạng — AI cần Internet (các mục khác vẫn dùng offline bình thường).');
+                return;
+              }
+              onOpenAiHub('voice');
+            }}
+            className={`fixed bottom-20 right-4 z-30 flex h-13 items-center gap-2 rounded-full px-4 text-xs font-extrabold shadow-xl transition active:scale-95 ${
+              aiAvail.available
+                ? 'bg-gradient-to-r from-violet-600 to-sky-600 text-white'
+                : 'border border-slate-300 bg-slate-200/95 text-slate-500'
+            }`}
+            title={aiAvail.reason || 'Mở trợ lý AI Nói / Chụp / Dán'}
+          >
+            <Sparkles className="h-4 w-4 shrink-0" />
+            <span>{aiAvail.available ? 'Nói / Chụp / Dán' : 'AI (chưa bật)'}</span>
+          </button>
+        );
+      })()}
     </div>
   );
 }

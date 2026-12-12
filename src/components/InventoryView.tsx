@@ -20,6 +20,7 @@ import {
   ReceiptText,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -59,6 +60,7 @@ interface InventoryViewProps {
   onBack: () => void;
   onOpenQuickJob: (prefill?: QuickJobPrefill) => void;
   onOpenCatalog: (section: 'materials' | 'packages') => void;
+  onOpenAiBillScanner?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -81,6 +83,7 @@ export function InventoryView({
   onBack,
   onOpenQuickJob,
   onOpenCatalog,
+  onOpenAiBillScanner,
   onNotify,
 }: InventoryViewProps) {
   const materials =
@@ -998,16 +1001,28 @@ export function InventoryView({
       {subTab === 'purchase' && (
         <div className="space-y-4">
           <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-3.5">
-            <div className="flex items-center gap-2">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
-                <PackagePlus className="h-5 w-5" />
-              </span>
-              <div>
-                <h2 className="text-base font-extrabold text-slate-900">Tạo phiếu nhập kho</h2>
-                <p className="text-xs text-slate-500">
-                  Nhập nhiều vật tư trong 1 phiếu • Tự tính lại giá vốn bình quân
-                </p>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
+                  <PackagePlus className="h-5 w-5" />
+                </span>
+                <div>
+                  <h2 className="text-base font-extrabold text-slate-900">Tạo phiếu nhập kho</h2>
+                  <p className="text-xs text-slate-500">
+                    Nhập nhiều vật tư trong 1 phiếu • Tự tính lại giá vốn bình quân
+                  </p>
+                </div>
               </div>
+              {onOpenAiBillScanner && (
+                <button
+                  type="button"
+                  onClick={onOpenAiBillScanner}
+                  className="flex h-9 shrink-0 items-center gap-1 rounded-xl bg-violet-600 px-2.5 text-[11px] font-extrabold text-white active:bg-violet-700"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Chụp bill AI
+                </button>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">

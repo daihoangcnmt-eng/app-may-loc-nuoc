@@ -24,6 +24,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Store,
   Upload,
   Wrench,
@@ -94,6 +95,12 @@ import {
 import { fetchDriveUserInfo, listAppDataFiles } from '../utils/driveClient';
 import { GoogleSyncSection } from './GoogleSyncSection';
 import { RestoreBackupModal } from './RestoreBackupModal';
+import {
+  AI_FEATURE_LABELS,
+  clearAiLogs,
+  getCurrentMonthAiUsage,
+  loadAiLogs,
+} from '../ai/aiLogs';
 
 interface SettingsViewProps {
   storageStatus: StorageProtectionStatus;
@@ -102,6 +109,7 @@ interface SettingsViewProps {
   onOpenReview: () => void;
   onOpenInventory: () => void;
   onOpenMachineCatalog: () => void;
+  onOpenAiSettings: () => void;
   onOpenReferrers: () => void;
   onOpenTemplates: () => void;
   onOpenNotebook: () => void;
@@ -117,6 +125,7 @@ export function SettingsView({
   onOpenReview,
   onOpenInventory,
   onOpenMachineCatalog,
+  onOpenAiSettings,
   onOpenReferrers,
   onOpenTemplates,
   onOpenNotebook,
@@ -213,6 +222,8 @@ export function SettingsView({
   const [showZaloTester, setShowZaloTester] = useState(false);
   const [showCalendarTester, setShowCalendarTester] = useState(false);
   const [showGoogleTester, setShowGoogleTester] = useState(false);
+  const [showAiLogs, setShowAiLogs] = useState(false);
+  const [aiLogsRefresh, setAiLogsRefresh] = useState(0);
   const [googleTestOutput, setGoogleTestOutput] = useState<{
     ok: boolean;
     summary: string;
@@ -922,6 +933,42 @@ export function SettingsView({
               <div className="text-xs text-slate-500 truncate">
                 Tồn {inventorySummaryMini.totalStockQty} • Giá trị{' '}
                 {formatMoney(inventorySummaryMini.totalStockValue)} • Nhập, kiểm kho & báo cáo
+              </div>
+            </div>
+          </div>
+          <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenAiSettings}
+          className="flex min-h-[68px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
+                settings.apiKey
+                  ? 'bg-violet-100 text-violet-700'
+                  : 'bg-slate-100 text-slate-600'
+              }`}
+            >
+              <Sparkles className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-slate-900">Trợ lý AI & Hồ sơ của tôi</span>
+                {settings.apiKey ? (
+                  <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-extrabold text-violet-800">
+                    {getCurrentMonthAiUsage().total} lượt/tháng
+                  </span>
+                ) : (
+                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                    Chưa cài khóa
+                  </span>
+                )}
+              </div>
+              <div className="text-xs text-slate-500 truncate">
+                Khóa Gemini miễn phí, chọn model, bật/tắt AI & Hồ sơ chủ app
               </div>
             </div>
           </div>
@@ -1895,6 +1942,94 @@ export function SettingsView({
                 )}
               </div>
             )}
+
+            {/* NHẬT KÝ AI & MỨC DÙNG THÁNG NÀY (50 lần gọi gần nhất — Chặng 6A) */}
+            <button
+              type="button"
+              onClick={() => {
+                setShowAiLogs((v) => !v);
+                setAiLogsRefresh((n) => n + 1);
+              }}
+              className="flex w-full items-center justify-between rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-left text-sm font-bold text-slate-800"
+            >
+              <span>Nhật ký AI & Mức dùng tháng này ({getCurrentMonthAiUsage().total} lượt)</span>
+              <ChevronDown
+                className={`h-4 w-4 text-slate-500 transition-transform ${showAiLogs ? 'rotate-180' : ''}`}
+              />
+            </button>
+
+            {showAiLogs && (() => {
+              void aiLogsRefresh;
+              const logs = loadAiLogs();
+              const usage = getCurrentMonthAiUsage();
+              return (
+                <div className="space-y-2.5 pt-1 text-xs">
+                  <div className="flex items-center justify-between rounded-2xl border border-violet-200 bg-violet-50/70 p-3">
+                    <div>
+                      <div className="font-extrabold text-violet-950">
+                        Tháng này: {usage.total} lần gọi ({usage.success} OK • {usage.errors} lỗi)
+                      </div>
+                      <div className="text-[11px] text-violet-800">
+                        Lưu tối đa 50 lần gọi gần nhất trên máy này
+                      </div>
+                    </div>
+                    {logs.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearAiLogs();
+                          setAiLogsRefresh((n) => n + 1);
+                          onNotify('Đã xóa nhật ký AI.');
+                        }}
+                        className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-slate-600 border border-slate-200"
+                      >
+                        Xóa log
+                      </button>
+                    )}
+                  </div>
+
+                  {logs.length === 0 ? (
+                    <div className="rounded-xl bg-slate-50 p-3 text-center text-slate-500">
+                      Chưa có lượt gọi AI nào.
+                    </div>
+                  ) : (
+                    <div className="max-h-64 space-y-1.5 overflow-y-auto pr-1">
+                      {logs.map((entry) => (
+                        <div
+                          key={entry.id}
+                          className={`rounded-xl border p-2.5 ${
+                            entry.ok
+                              ? 'border-emerald-200 bg-emerald-50/40'
+                              : 'border-rose-200 bg-rose-50/50'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-extrabold text-slate-900">
+                              {entry.feature === 'test_key'
+                                ? 'Kiểm tra khóa & Tải model'
+                                : AI_FEATURE_LABELS[entry.feature] || entry.feature}
+                            </span>
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold ${
+                                entry.ok
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-rose-100 text-rose-800'
+                              }`}
+                            >
+                              {entry.ok ? `OK ${(entry.durationMs / 1000).toFixed(1)}s` : entry.errorCode || 'Lỗi'}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-slate-700">{entry.summary}</div>
+                          <div className="mt-0.5 text-[10px] text-slate-400">
+                            {formatDateTimeVN(entry.timestamp)} • {entry.model}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         )}
       </section>

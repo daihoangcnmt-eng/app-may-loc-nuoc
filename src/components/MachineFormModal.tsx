@@ -1,6 +1,10 @@
-import { useMemo, useState } from 'react';
-import { CheckCircle2, Sparkles, X } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { Camera, CheckCircle2, Loader2, Sparkles, X } from 'lucide-react';
 import { db } from '../db/database';
+import { DEFAULT_SETTINGS } from '../data/defaultCatalog';
+import { getAiAvailability, runMachineLabelScannerAI } from '../ai/aiActions';
+import { compressImageForAI } from '../utils/photoUtils';
 import {
   ALL_MACHINE_TYPES,
   filterMachineModelPresets,
@@ -79,6 +83,62 @@ export function MachineFormModal({
   );
   const [notes, setNotes] = useState<string>(machine?.notes || '');
   const [saving, setSaving] = useState(false);
+
+  // Chụp tem máy lọc nước (AI — Chặng 6A #5)
+  const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
+  const labelFileRef = useRef<HTMLInputElement | null>(null);
+  const [scanningLabel, setScanningLabel] = useState(false);
+  const [uncertainAiFields, setUncertainAiFields] = useState<string[]>([]);
+  const aiLabelAvail = getAiAvailability(settings, 'machine_label_scanner');
+
+  async function handleScanMachineLabel(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || scanningLabel) return;
+    setScanningLabel(true);
+    try {
+      const c = await compressImageForAI(file);
+      const res = await runMachineLabelScannerAI({
+        image: { mimeType: c.mimeType, base64Data: c.base64 },
+      });
+      if (res.model) handleModelChange(res.model);
+      if (res.brand) {
+        if (KNOWN_BRAND_SET.has(res.brand)) {
+          setBrandChip(res.brand);
+          setCustomBrand('');
+        } else {
+          setBrandChip('Khác');
+          setCustomBrand(res.brand);
+        }
+      }
+      if (res.machineType) setMachineType(res.machineType);
+      if (res.coreCount) setCoreCountInput(String(res.coreCount));
+      if (res.manufactureDate) {
+        const mFull = res.manufactureDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        const mMonth = res.manufactureDate.match(/^(\d{4})-(\d{2})$/);
+        const mYear = res.manufactureDate.match(/^(\d{4})$/);
+        if (mFull) {
+          setPurchaseMode('exact');
+          setPurchaseExact(res.manufactureDate);
+        } else if (mMonth) {
+          setPurchaseMode('month');
+          setPurchaseYear(mMonth[1]);
+          setPurchaseMonth(String(Number(mMonth[2])));
+        } else if (mYear) {
+          setPurchaseMode('year');
+          setPurchaseYear(mYear[1]);
+        }
+      }
+      setUncertainAiFields(res.uncertainFields ?? []);
+      onNotify(
+        `AI đã đọc tem máy${res.model ? `: ${res.brand || ''} ${res.model}` : ''} — bạn kiểm tra rồi bấm Lưu nhé!`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Không đọc được ảnh tem máy.');
+    } finally {
+      setScanningLabel(false);
+    }
+  }
 
   const effectiveBrand = useMemo(() => {
     if (brandChip === 'Khác') return customBrand.trim();
@@ -214,16 +274,56 @@ export function MachineFormModal({
           </button>
         </div>
 
-        {/* Xem trước tên hiển thị máy */}
-        <div className="rounded-2xl border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs">
-          <span className="text-slate-500">Hiển thị: </span>
-          <strong className="text-sm font-extrabold text-sky-900">{previewLabel}</strong>
-          {coreCountInput && Number(coreCountInput) > 0 && (
-            <span className="ml-1.5 rounded bg-white px-1.5 py-0.5 text-[11px] font-bold text-slate-600">
-              {coreCountInput} lõi
-            </span>
-          )}
+        {/* Xem trước tên hiển thị máy + nút Chụp tem máy (AI) */}
+        <div className="flex items-center justify-between gap-2 rounded-2xl border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs">
+          <div className="min-w-0">
+            <span className="text-slate-500">Hiển thị: </span>
+            <strong className="text-sm font-extrabold text-sky-900">{previewLabel}</strong>
+            {coreCountInput && Number(coreCountInput) > 0 && (
+              <span className="ml-1.5 rounded bg-white px-1.5 py-0.5 text-[11px] font-bold text-slate-600">
+                {coreCountInput} lõi
+              </span>
+            )}
+          </div>
+          <input
+            ref={labelFileRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={(e) => void handleScanMachineLabel(e)}
+            className="hidden"
+          />
+          <button
+            type="button"
+            disabled={scanningLabel}
+            onClick={() => {
+              if (!aiLabelAvail.available) {
+                onNotify(aiLabelAvail.reason || 'Chưa sẵn sàng dùng AI.');
+                return;
+              }
+              labelFileRef.current?.click();
+            }}
+            className={`flex h-9 shrink-0 items-center gap-1 rounded-xl px-2.5 text-[11px] font-extrabold ${
+              aiLabelAvail.available
+                ? 'bg-violet-600 text-white active:bg-violet-700'
+                : 'bg-slate-200 text-slate-400'
+            }`}
+            title={aiLabelAvail.reason || 'Chụp ảnh tem máy để AI tự điền'}
+          >
+            {scanningLabel ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Camera className="h-3.5 w-3.5" />
+            )}
+            {scanningLabel ? 'Đang đọc...' : 'Chụp tem (AI)'}
+          </button>
         </div>
+
+        {uncertainAiFields.length > 0 && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] font-bold text-amber-950">
+            AI chưa chắc chắn các ô: {uncertainAiFields.join(', ')} — bạn kiểm tra lại trước khi Lưu nhé!
+          </div>
+        )}
 
         {/* 1. MODEL (có gợi ý danh sách model — chọn model tự điền Hãng & Loại máy) */}
         <div className="relative space-y-1.5">

@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Check,
   Copy,
+  Loader2,
   MessageCircle,
   Pencil,
   Phone,
@@ -41,6 +42,15 @@ import {
   normalizePhoneVN,
   resolveZaloSearchKeyword,
 } from '../utils/zalo';
+import {
+  getAiAvailability,
+  recordAiLearningCorrection,
+  runMessageRewriteAI,
+} from '../ai/aiActions';
+import {
+  MESSAGE_REWRITE_STYLE_LABELS,
+  type MessageRewriteStyle,
+} from '../ai/schemas';
 
 interface MessageSheetProps {
   dueItem?: EnrichedDueItem;
@@ -110,6 +120,50 @@ export function MessageSheet({
 
   const [step2Hint, setStep2Hint] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  // AI viết lại tin nhắn (Chặng 6A #6)
+  const [showAiRewrite, setShowAiRewrite] = useState(false);
+  const [aiRewriteBusy, setAiRewriteBusy] = useState(false);
+  const [aiRewriteDraft, setAiRewriteDraft] = useState<{
+    original: string;
+    rewritten: string;
+    style: MessageRewriteStyle;
+    explanation?: string;
+  } | null>(null);
+  const aiRewriteAvail = getAiAvailability(settings, 'message_rewrite');
+
+  async function handleRunAiRewrite(style: MessageRewriteStyle) {
+    if (aiRewriteBusy) return;
+    if (!aiRewriteAvail.available) {
+      onNotify(aiRewriteAvail.reason || 'Chưa sẵn sàng dùng AI.');
+      return;
+    }
+    setAiRewriteBusy(true);
+    try {
+      const ctx = [
+        activeContact?.name ? `Khách: ${activeContact.name}` : '',
+        activeContact?.role ? `Vai trò: ${ROLE_LABELS[activeContact.role]}` : '',
+        activeApartment?.normalizedUnitCode ? `Căn: ${activeApartment.normalizedUnitCode}` : '',
+      ]
+        .filter(Boolean)
+        .join(', ');
+      const res = await runMessageRewriteAI({
+        originalMessage: message,
+        style,
+        customerContext: ctx || undefined,
+      });
+      setAiRewriteDraft({
+        original: message,
+        rewritten: res.rewrittenMessage,
+        style,
+        explanation: res.explanation,
+      });
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Không viết lại được tin nhắn.');
+    } finally {
+      setAiRewriteBusy(false);
+    }
+  }
 
   useEffect(() => {
     setZaloNameInput(activeContact?.zaloName || '');
@@ -342,11 +396,103 @@ export function MessageSheet({
           </div>
         )}
 
-        {/* Nội dung tin nhắn */}
-        <div className="mt-2.5">
-          <label className="mb-1 block text-xs font-semibold text-slate-500">
-            Nội dung tin nhắn (có thể sửa nhanh trước khi gửi)
-          </label>
+        {/* Nội dung tin nhắn + AI viết lại (Chặng 6A) */}
+        <div className="mt-2.5 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <label className="block text-xs font-semibold text-slate-500">
+              Nội dung tin nhắn (có thể sửa nhanh trước khi gửi)
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                if (!aiRewriteAvail.available) {
+                  onNotify(aiRewriteAvail.reason || 'Chưa sẵn sàng dùng AI.');
+                  return;
+                }
+                setShowAiRewrite((v) => !v);
+              }}
+              className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-extrabold ${
+                aiRewriteAvail.available
+                  ? 'bg-violet-100 text-violet-800 active:bg-violet-200'
+                  : 'bg-slate-100 text-slate-400'
+              }`}
+              title={aiRewriteAvail.reason || 'Nhờ AI viết lại tin nhắn'}
+            >
+              <Sparkles className="h-3 w-3" />
+              AI viết lại
+            </button>
+          </div>
+
+          {showAiRewrite && (
+            <div className="rounded-2xl border border-violet-200 bg-violet-50/70 p-2.5 space-y-2">
+              <div className="flex flex-wrap gap-1.5">
+                {(Object.keys(MESSAGE_REWRITE_STYLE_LABELS) as MessageRewriteStyle[]).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    disabled={aiRewriteBusy}
+                    onClick={() => void handleRunAiRewrite(st)}
+                    className="rounded-xl border border-violet-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-violet-900 active:bg-violet-100 disabled:opacity-50"
+                  >
+                    {MESSAGE_REWRITE_STYLE_LABELS[st]}
+                  </button>
+                ))}
+              </div>
+              {aiRewriteBusy && (
+                <div className="flex items-center gap-1.5 text-xs font-bold text-violet-700">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Đang nhờ Gemini viết lại...
+                </div>
+              )}
+              {aiRewriteDraft && (
+                <div className="space-y-1.5 rounded-xl border border-emerald-200 bg-white p-2.5 text-xs">
+                  <div className="font-extrabold text-emerald-800">
+                    Gợi ý ({MESSAGE_REWRITE_STYLE_LABELS[aiRewriteDraft.style]}):
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={aiRewriteDraft.rewritten}
+                    onChange={(e) =>
+                      setAiRewriteDraft({ ...aiRewriteDraft, rewritten: e.target.value })
+                    }
+                    className="w-full rounded-lg border border-slate-200 p-2 text-xs"
+                  />
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const finalMsg = cleanMessageText(aiRewriteDraft.rewritten);
+                        setMessage(finalMsg);
+                        // Nếu chủ app chỉnh tay bản AI viết lại -> lưu ví dụ học
+                        if (finalMsg !== cleanMessageText(aiRewriteDraft.original)) {
+                          await recordAiLearningCorrection({
+                            feature: 'message_rewrite',
+                            inputSummary: `${aiRewriteDraft.style}: ${aiRewriteDraft.original.slice(0, 120)}`,
+                            correctedOutput: finalMsg.slice(0, 260),
+                          });
+                        }
+                        setAiRewriteDraft(null);
+                        setShowAiRewrite(false);
+                        onNotify('Đã áp dụng tin nhắn AI viết lại!');
+                      }}
+                      className="flex h-8 flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-600 text-[11px] font-extrabold text-white"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      Áp dụng
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAiRewriteDraft(null)}
+                      className="h-8 rounded-lg bg-slate-100 px-3 text-[11px] font-bold text-slate-600"
+                    >
+                      Bỏ qua
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           <textarea
             rows={5}
             value={message}

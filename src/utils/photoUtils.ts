@@ -74,6 +74,29 @@ export async function compressImageFile(
   }
 }
 
+/**
+ * Nén ảnh RIÊNG cho AI đọc chữ (hóa đơn, tem máy, ảnh chụp chat Zalo):
+ * - Cạnh dài ~1600px, JPEG quality 0.82 (đủ sắc nét để OCR model/giá/chữ nhỏ)
+ * - KHÔNG dùng chung bản nén ~200KB của ảnh hiện trạng và KHÔNG tự lưu vào IndexedDB.
+ */
+export async function compressImageForAI(
+  file: File | Blob
+): Promise<{ base64: string; mimeType: string; sizeBytes: number; width: number; height: number }> {
+  const compressed = await compressImageFile(file, {
+    maxLongEdge: 1600,
+    quality: 0.82,
+    targetBytes: 550 * 1024,
+  });
+  const base64 = await blobToBase64(compressed.blob);
+  return {
+    base64,
+    mimeType: compressed.mimeType,
+    sizeBytes: compressed.sizeBytes,
+    width: compressed.width,
+    height: compressed.height,
+  };
+}
+
 export function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();

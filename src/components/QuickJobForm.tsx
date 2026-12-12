@@ -160,19 +160,25 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
   const [loadedJobId, setLoadedJobId] = useState<string | null>(null);
 
   // Mode chọn căn có sẵn hay tạo căn mới
-  const [aptMode, setAptMode] = useState<'existing' | 'new'>('existing');
+  const [aptMode, setAptMode] = useState<'existing' | 'new'>(
+    !prefill?.jobId &&
+      !prefill?.apartmentId &&
+      Boolean(prefill?.newProject || prefill?.newUnitCode || prefill?.newCustomerName)
+      ? 'new'
+      : 'existing'
+  );
   const [aptSearch, setAptSearch] = useState('');
   const [selectedAptId, setSelectedAptId] = useState<string>(prefill?.apartmentId ?? '');
   const [selectedMachineId, setSelectedMachineId] = useState<string>(prefill?.machineId ?? '');
   const [selectedContactId, setSelectedContactId] = useState<string>(prefill?.contactId ?? '');
 
   // Trường tạo căn + khách + máy mới
-  const [newProject, setNewProject] = useState('Rivana');
-  const [newUnitCode, setNewUnitCode] = useState('');
+  const [newProject, setNewProject] = useState(prefill?.newProject || 'Rivana');
+  const [newUnitCode, setNewUnitCode] = useState(prefill?.newUnitCode || '');
   const [newDetailAddr, setNewDetailAddr] = useState('');
-  const [newCustomerName, setNewCustomerName] = useState('');
+  const [newCustomerName, setNewCustomerName] = useState(prefill?.newCustomerName || '');
   const [newZaloName, setNewZaloName] = useState('');
-  const [newPhone, setNewPhone] = useState('');
+  const [newPhone, setNewPhone] = useState(prefill?.newPhone || '');
   const [newRole, setNewRole] = useState<ContactRole>('chua_ro');
   const [newBrand, setNewBrand] = useState('');
   const [newModel, setNewModel] = useState('');
@@ -192,13 +198,19 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
   const [prefillProductApplied, setPrefillProductApplied] = useState(false);
   const [items, setItems] = useState<JobItem[]>([]);
   const [coreGroups, setCoreGroups] = useState<CoreGroup[]>(
-    prefill?.coreGroup ? [prefill.coreGroup] : []
+    prefill?.coreGroups?.length
+      ? prefill.coreGroups
+      : prefill?.coreGroup
+        ? [prefill.coreGroup]
+        : []
   );
-  const [collectedInput, setCollectedInput] = useState('');
+  const [collectedInput, setCollectedInput] = useState(
+    prefill?.collectedAmount ? String(prefill.collectedAmount) : ''
+  );
   const [manualCostInput, setManualCostInput] = useState('');
   const [costTouched, setCostTouched] = useState(false);
 
-  const [source, setSource] = useState<CustomerSource>('quang_cao_zalo');
+  const [source, setSource] = useState<CustomerSource>(prefill?.newSource ?? 'quang_cao_zalo');
   const [referrerId, setReferrerId] = useState<string>('');
   const [commissionInput, setCommissionInput] = useState('');
   const [commissionTouched, setCommissionTouched] = useState(false);
@@ -214,7 +226,7 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
   const [durationInput, setDurationInput] = useState('45');
   const [durationTouched, setDurationTouched] = useState(false);
   const [executionDate, setExecutionDate] = useState(todayISO());
-  const [notes, setNotes] = useState('');
+  const [notes, setNotes] = useState(prefill?.notes || '');
 
   // Picker vật tư lẻ
   const [showMatPicker, setShowMatPicker] = useState(false);
