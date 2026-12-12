@@ -30,6 +30,8 @@ import { QuickJobForm } from './components/QuickJobForm';
 import { ApartmentsView } from './components/ApartmentsView';
 import { ApartmentDetailView } from './components/ApartmentDetailView';
 import { ReviewCenterView } from './components/ReviewCenterView';
+import { ReferrersView } from './components/ReferrersView';
+import { StatsView } from './components/StatsView';
 import { InitialMergeModal } from './components/InitialMergeModal';
 import { computeReviewSummary } from './utils/reviewEngine';
 import {
@@ -37,7 +39,7 @@ import {
   type StorageProtectionStatus,
 } from './utils/storage';
 
-type MoreSubView = null | 'materials' | 'packages' | 'excel_import' | 'review';
+type MoreSubView = null | 'materials' | 'packages' | 'excel_import' | 'review' | 'referrers';
 
 interface ReturnDestination {
   tab: TabKey;
@@ -225,11 +227,13 @@ export default function App() {
   const headerTitle =
     activeTab === 'more' && moreSubView === 'review'
       ? 'Cần kiểm tra'
-      : activeTab === 'more' && moreSubView === 'excel_import'
-        ? 'Nhập file Excel'
-        : activeTab === 'more' && (moreSubView === 'materials' || moreSubView === 'packages')
-          ? 'Bảng giá & Gói mẫu'
-          : pageTitle[activeTab];
+      : activeTab === 'more' && moreSubView === 'referrers'
+        ? 'Người giới thiệu & Hoa hồng'
+        : activeTab === 'more' && moreSubView === 'excel_import'
+          ? 'Nhập file Excel'
+          : activeTab === 'more' && (moreSubView === 'materials' || moreSubView === 'packages')
+            ? 'Bảng giá & Gói mẫu'
+            : pageTitle[activeTab];
 
   return (
     <div className="min-h-screen bg-slate-50 pb-24">
@@ -371,6 +375,14 @@ export default function App() {
             }}
             onNotify={notify}
           />
+        ) : activeTab === 'more' && moreSubView === 'referrers' ? (
+          <ReferrersView
+            onBack={() => setMoreSubView(null)}
+            onOpenQuickJob={(prefill) =>
+              openQuickJob(prefill, { tab: 'more', moreSubView: 'referrers' })
+            }
+            onNotify={notify}
+          />
         ) : activeTab === 'more' && (moreSubView === 'materials' || moreSubView === 'packages') ? (
           <CatalogManager
             initialSection={moreSubView}
@@ -387,6 +399,7 @@ export default function App() {
             urgentReviewCount={urgentReviewCount}
             onStorageStatusChange={setStorageStatus}
             onOpenReview={() => setMoreSubView('review')}
+            onOpenReferrers={() => setMoreSubView('referrers')}
             onOpenCatalog={(sec) => setMoreSubView(sec)}
             onOpenExcelImport={() => setMoreSubView('excel_import')}
             onNotify={notify}
@@ -441,24 +454,9 @@ export default function App() {
             onNotify={notify}
           />
         ) : (
-          <div className="rounded-3xl border border-slate-200 bg-white p-6 text-center shadow-xs space-y-3">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-sky-50 text-sky-600">
-              <Droplets className="h-7 w-7" />
-            </div>
-            <h2 className="text-lg font-bold text-slate-900">{pageTitle[activeTab]}</h2>
-            <p className="text-sm text-slate-500 leading-relaxed">
-              Chặng 4B–6: Thống kê tháng theo vai trò & nguồn, Người giới thiệu & Hoa hồng, Tin nhắn mẫu, Sổ tay, Xuất Excel (Chặng 4B), Báo cáo Kho (Chặng 5), Danh mục máy bán (Chặng 5b) và Trợ lý AI Gemini (Chặng 6).
-            </p>
-            <div className="flex flex-col gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => handleTabChange('today')}
-                className="flex h-11 w-full items-center justify-center rounded-xl bg-sky-600 px-5 text-sm font-bold text-white active:bg-sky-700"
-              >
-                Quay về màn hình Hôm nay
-              </button>
-            </div>
-          </div>
+          <StatsView
+            onOpenQuickJob={(prefill) => openQuickJob(prefill, { tab: 'stats' })}
+          />
         )}
       </main>
 

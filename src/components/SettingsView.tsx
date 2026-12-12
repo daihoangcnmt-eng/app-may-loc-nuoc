@@ -8,6 +8,7 @@ import {
   ChevronRight,
   ClipboardCheck,
   CloudUpload,
+  Coins,
   ExternalLink,
   FileSpreadsheet,
   FlaskConical,
@@ -92,6 +93,7 @@ interface SettingsViewProps {
   urgentReviewCount: number;
   onStorageStatusChange: (status: StorageProtectionStatus) => void;
   onOpenReview: () => void;
+  onOpenReferrers: () => void;
   onOpenCatalog: (section: 'materials' | 'packages') => void;
   onOpenExcelImport: () => void;
   onNotify: (msg: string) => void;
@@ -102,6 +104,7 @@ export function SettingsView({
   urgentReviewCount,
   onStorageStatusChange,
   onOpenReview,
+  onOpenReferrers,
   onOpenCatalog,
   onOpenExcelImport,
   onNotify,
@@ -113,6 +116,23 @@ export function SettingsView({
     useLiveQuery(() => db.packages.filter((x) => !x.deleted).count(), []) ?? 0;
   const jobCount =
     useLiveQuery(() => db.jobs.filter((x) => !x.deleted).count(), []) ?? 0;
+  const referrerSummaryMini = useLiveQuery(async () => {
+    const [refs, allJobs] = await Promise.all([
+      db.referrers.filter((x) => !x.deleted).count(),
+      db.jobs
+        .filter(
+          (j) =>
+            !j.deleted &&
+            j.status !== 'huy' &&
+            Boolean(j.referrerId) &&
+            (j.commissionAmount || 0) > 0 &&
+            j.commissionStatus !== 'da_tra'
+        )
+        .toArray(),
+    ]);
+    const unpaid = allJobs.reduce((s, j) => s + (j.commissionAmount || 0), 0);
+    return { count: refs, unpaid };
+  }, []) ?? { count: 0, unpaid: 0 };
   const photoStats = useLiveQuery(async () => {
     const all = await db.jobPhotos.filter((x) => !x.deleted).toArray();
     const totalBytes = all.reduce((s, p) => s + (p.sizeBytes || p.blob?.size || 0), 0);
@@ -774,6 +794,34 @@ export function SettingsView({
                 {urgentReviewCount > 0
                   ? `${urgentReviewCount} mục cần sửa ngay (trùng căn, ngày sai, thiếu thông tin...)`
                   : 'Không có lỗi cần sửa ngay • Xem tổng Bổ sung dần'}
+              </div>
+            </div>
+          </div>
+          <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenReferrers}
+          className="flex min-h-[68px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
+              <Coins className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-slate-900">Người giới thiệu & Hoa hồng</span>
+                {referrerSummaryMini.unpaid > 0 && (
+                  <span className="rounded-full bg-rose-500 px-2 py-0.5 text-[10px] font-extrabold text-white">
+                    Nợ {formatMoney(referrerSummaryMini.unpaid)}
+                  </span>
+                )}
+              </div>
+              <div className="text-xs text-slate-500 truncate">
+                {referrerSummaryMini.count > 0
+                  ? `${referrerSummaryMini.count} người trong danh bạ • Theo dõi trả hoa hồng`
+                  : 'Danh bạ người giới thiệu, mức hoa hồng & thanh toán'}
               </div>
             </div>
           </div>

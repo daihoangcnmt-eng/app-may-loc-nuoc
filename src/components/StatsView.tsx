@@ -1,0 +1,677 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import {
+  BarChart3,
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
+  Coins,
+  TrendingUp,
+  UserCheck,
+  Users,
+  X,
+} from 'lucide-react';
+import { db } from '../db/database';
+import type { Job } from '../types/models';
+import {
+  formatDateVN,
+  formatMoney,
+  ROLE_LABELS,
+  SOURCE_LABELS,
+  todayISO,
+} from '../utils/format';
+import {
+  computePeriodStats,
+  computeYearly12MonthsSeries,
+  getJobMonthKey,
+  getJobStatsDate,
+  shiftMonthKey,
+} from '../utils/statsEngine';
+import type { QuickJobPrefill } from './TodayView';
+
+interface StatsViewProps {
+  onOpenQuickJob: (prefill?: QuickJobPrefill) => void;
+}
+
+interface DrilldownState {
+  title: string;
+  subtitle?: string;
+  jobs: Job[];
+}
+
+function formatCompactMoney(amount: number): string {
+  const abs = Math.abs(amount);
+  const sign = amount < 0 ? '-' : '';
+  if (abs >= 1_000_000) {
+    const tr = abs / 1_000_000;
+    return `${sign}${tr >= 10 ? tr.toFixed(0) : tr.toFixed(1).replace(/\.0$/, '')}tr`;
+  }
+  if (abs >= 1_000) {
+    return `${sign}${Math.round(abs / 1_000)}k`;
+  }
+  return `${sign}${abs}`;
+}
+
+function formatMonthLabelVN(monthKey: string): string {
+  const [y, m] = monthKey.split('-');
+  return `Tháng ${Number(m)}/${y}`;
+}
+
+export function StatsView({ onOpenQuickJob }: StatsViewProps) {
+  const jobs =
+    useLiveQuery(() => db.jobs.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const apartments =
+    useLiveQuery(() => db.apartments.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const contacts =
+    useLiveQuery(() => db.contacts.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const packages =
+    useLiveQuery(() => db.packages.filter((x) => !x.deleted).toArray(), []) ?? [];
+
+  const currentMonthKey = todayISO().slice(0, 7);
+  const currentYear = Number(currentMonthKey.slice(0, 4));
+
+  const [mode, setMode] = useState<'month' | 'year'>('month');
+  const [selectedMonth, setSelectedMonth] = useState(currentMonthKey);
+  const [selectedYear, setSelectedYear] = useState(currentYear);
+  const [userPickedPeriod, setUserPickedPeriod] = useState(false);
+  const [drilldown, setDrilldown] = useState<DrilldownState | null>(null);
+
+  const touchStartX = useRef<number | null>(null);
+  const touchStartY = useRef<number | null>(null);
+
+  // Nếu tháng hiện tại chưa có việc xong nào nhưng DB có dữ liệu các tháng trước -> tự nhảy đến tháng mới nhất có dữ liệu để xem ngay
+  useEffect(() => {
+    if (userPickedPeriod || jobs.length === 0) return;
+    const doneMonths = jobs
+      .filter((j) => j.status === 'da_xong')
+      .map((j) => getJobMonthKey(j))
+      .filter(Boolean)
+      .sort();
+    if (doneMonths.length === 0) return;
+    if (!doneMonths.includes(currentMonthKey)) {
+      const latest = doneMonths[doneMonths.length - 1];
+      setSelectedMonth(latest);
+      setSelectedYear(Number(latest.slice(0, 4)));
+    }
+  }, [jobs, currentMonthKey, userPickedPeriod]);
+
+  const activeYear = mode === 'month' ? Number(selectedMonth.slice(0, 4)) : selectedYear;
+  const periodKey = mode === 'month' ? selectedMonth : String(selectedYear);
+
+  const stats = useMemo(
+    () =>
+      computePeriodStats({
+        mode,
+        periodKey,
+        jobs,
+        apartments,
+        contacts,
+        packages,
+      }),
+    [mode, periodKey, jobs, apartments, contacts, packages]
+  );
+
+  const series12 = useMemo(
+    () => computeYearly12MonthsSeries(jobs, activeYear),
+    [jobs, activeYear]
+  );
+
+  const maxBarValue = useMemo(() => {
+    let m = 0;
+    for (const pt of series12) {
+      m = Math.max(m, pt.revenue, pt.profit);
+    }
+    return m;
+  }, [series12]);
+
+  const aptById = useMemo(() => new Map(apartments.map((a) => [a.id, a])), [apartments]);
+  const contactById = useMemo(() => new Map(contacts.map((c) => [c.id, c])), [contacts]);
+
+  function stepPeriod(delta: number) {
+    setUserPickedPeriod(true);
+    if (mode === 'month') {
+      const next = shiftMonthKey(selectedMonth, delta);
+      setSelectedMonth(next);
+      setSelectedYear(Number(next.slice(0, 4)));
+    } else {
+      setSelectedYear((y) => y + delta);
+    }
+  }
+
+  function handleTouchStart(e: React.TouchEvent) {
+    touchStartX.current = e.touches[0]?.clientX ?? null;
+    touchStartY.current = e.touches[0]?.clientY ?? null;
+  }
+
+  function handleTouchEnd(e: React.TouchEvent) {
+    if (touchStartX.current === null || touchStartY.current === null) return;
+    const endX = e.changedTouches[0]?.clientX ?? touchStartX.current;
+    const endY = e.changedTouches[0]?.clientY ?? touchStartY.current;
+    const dx = endX - touchStartX.current;
+    const dy = endY - touchStartY.current;
+    touchStartX.current = null;
+    touchStartY.current = null;
+
+    if (Math.abs(dx) >= 60 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      stepPeriod(dx < 0 ? 1 : -1);
+    }
+  }
+
+  function openDrilldown(title: string, list: Job[], subtitle?: string) {
+    setDrilldown({ title, jobs: list, subtitle });
+  }
+
+  const periodLabel = mode === 'month' ? formatMonthLabelVN(selectedMonth) : `Cả năm ${selectedYear}`;
+
+  return (
+    <div
+      className="space-y-4 pb-8"
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+    >
+      {/* Thanh chuyển Tháng / Cả năm + Bộ chọn kỳ (vuốt ngang đổi tháng) */}
+      <div className="space-y-2.5">
+        <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-200/80 p-1 text-xs font-extrabold">
+          <button
+            type="button"
+            onClick={() => {
+              setMode('month');
+              setUserPickedPeriod(true);
+            }}
+            className={`flex h-10 items-center justify-center gap-1.5 rounded-xl transition ${
+              mode === 'month' ? 'bg-white text-sky-700 shadow-xs' : 'text-slate-600'
+            }`}
+          >
+            <Calendar className="h-4 w-4" />
+            Theo tháng
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode('year');
+              setSelectedYear(Number(selectedMonth.slice(0, 4)));
+              setUserPickedPeriod(true);
+            }}
+            className={`flex h-10 items-center justify-center gap-1.5 rounded-xl transition ${
+              mode === 'year' ? 'bg-white text-sky-700 shadow-xs' : 'text-slate-600'
+            }`}
+          >
+            <BarChart3 className="h-4 w-4" />
+            Cả năm
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white px-2 py-2 shadow-xs">
+          <button
+            type="button"
+            onClick={() => stepPeriod(-1)}
+            className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-700 active:bg-slate-100"
+            aria-label="Kỳ trước"
+          >
+            <ChevronLeft className="h-5 w-5" />
+          </button>
+
+          <div className="text-center">
+            <div className="text-base font-extrabold text-slate-900">{periodLabel}</div>
+            <div className="text-[11px] text-slate-500">
+              Chỉ tính việc Đã xong • Bấm vào số để xem chi tiết việc
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => stepPeriod(1)}
+            className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-700 active:bg-slate-100"
+            aria-label="Kỳ sau"
+          >
+            <ChevronRight className="h-5 w-5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Khối KPI tài chính chính (bấm vào từng ô mở danh sách việc) */}
+      <section className="rounded-3xl bg-gradient-to-br from-sky-600 to-sky-700 p-4 text-white shadow-md space-y-3">
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={() =>
+              openDrilldown(`Doanh thu • ${periodLabel}`, stats.jobs, `${stats.jobCount} việc Đã xong`)
+            }
+            className="rounded-2xl bg-white/15 p-3 text-left active:bg-white/25"
+          >
+            <div className="text-[11px] font-semibold text-sky-100">Doanh thu</div>
+            <div className="mt-0.5 text-lg font-black">{formatMoney(stats.revenue)}</div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              openDrilldown(`Lợi nhuận • ${periodLabel}`, stats.jobs, `${stats.jobCount} việc Đã xong`)
+            }
+            className="rounded-2xl bg-white p-3 text-left text-emerald-800 shadow-xs active:bg-emerald-50"
+          >
+            <div className="flex items-center gap-1 text-[11px] font-bold text-emerald-700">
+              <TrendingUp className="h-3.5 w-3.5" />
+              Lợi nhuận
+            </div>
+            <div className="mt-0.5 text-lg font-black text-emerald-700">
+              {formatMoney(stats.profit)}
+            </div>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              openDrilldown(`Vốn vật tư • ${periodLabel}`, stats.jobs)
+            }
+            className="rounded-2xl bg-white/15 p-2.5 text-left active:bg-white/25"
+          >
+            <div className="text-[10px] font-semibold text-sky-100">Vốn</div>
+            <div className="mt-0.5 text-xs font-extrabold">{formatMoney(stats.cost)}</div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              openDrilldown(
+                `Hoa hồng giới thiệu • ${periodLabel}`,
+                stats.commissionJobs,
+                `${stats.commissionJobs.length} việc có hoa hồng`
+              )
+            }
+            className="rounded-2xl bg-white/15 p-2.5 text-left active:bg-white/25"
+          >
+            <div className="flex items-center gap-1 text-[10px] font-semibold text-amber-200">
+              <Coins className="h-3 w-3" />
+              Hoa hồng
+            </div>
+            <div className="mt-0.5 text-xs font-extrabold">{formatMoney(stats.commission)}</div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              openDrilldown(`Tất cả việc Đã xong • ${periodLabel}`, stats.jobs)
+            }
+            className="rounded-2xl bg-white/15 p-2.5 text-left active:bg-white/25"
+          >
+            <div className="text-[10px] font-semibold text-sky-100">Số việc</div>
+            <div className="mt-0.5 text-sm font-black">{stats.jobCount} việc</div>
+          </button>
+        </div>
+
+        {/* Khách mới / Khách quay lại */}
+        <div className="grid grid-cols-2 gap-2 border-t border-white/15 pt-2.5">
+          <button
+            type="button"
+            onClick={() =>
+              openDrilldown(
+                `Khách mới • ${periodLabel}`,
+                stats.newCustomerJobs,
+                'Lần đầu hoàn thành dịch vụ'
+              )
+            }
+            className="flex items-center justify-between rounded-2xl bg-white/15 px-3 py-2 text-left active:bg-white/25"
+          >
+            <div>
+              <div className="text-[11px] font-semibold text-sky-100">Khách mới</div>
+              <div className="text-base font-black">{stats.newCustomerJobs.length}</div>
+            </div>
+            <Users className="h-5 w-5 text-sky-200" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              openDrilldown(
+                `Khách quay lại • ${periodLabel}`,
+                stats.returningCustomerJobs,
+                'Đã từng làm dịch vụ trước đó'
+              )
+            }
+            className="flex items-center justify-between rounded-2xl bg-white/15 px-3 py-2 text-left active:bg-white/25"
+          >
+            <div>
+              <div className="text-[11px] font-semibold text-sky-100">Khách quay lại</div>
+              <div className="text-base font-black">{stats.returningCustomerJobs.length}</div>
+            </div>
+            <UserCheck className="h-5 w-5 text-emerald-200" />
+          </button>
+        </div>
+      </section>
+
+      {/* Biểu đồ Doanh thu & Lợi nhuận 12 tháng */}
+      <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-extrabold text-slate-900">
+              Biểu đồ 12 tháng năm {activeYear}
+            </h2>
+            <p className="text-[11px] text-slate-500">Chạm từng cột tháng để xem chi tiết</p>
+          </div>
+          <div className="flex items-center gap-2.5 text-[10px] font-bold">
+            <span className="flex items-center gap-1 text-sky-700">
+              <span className="h-2.5 w-2.5 rounded-xs bg-sky-500" />
+              Doanh thu
+            </span>
+            <span className="flex items-center gap-1 text-emerald-700">
+              <span className="h-2.5 w-2.5 rounded-xs bg-emerald-500" />
+              Lợi nhuận
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-12 items-end gap-1 pt-2" style={{ height: '164px' }}>
+          {series12.map((pt) => {
+            const revPct = maxBarValue > 0 ? Math.round((pt.revenue / maxBarValue) * 100) : 0;
+            const profPct =
+              maxBarValue > 0 ? Math.max(0, Math.round((pt.profit / maxBarValue) * 100)) : 0;
+            const isSelected = mode === 'month' && pt.monthKey === selectedMonth;
+
+            return (
+              <button
+                key={pt.monthKey}
+                type="button"
+                onClick={() => {
+                  setUserPickedPeriod(true);
+                  if (mode === 'year' || pt.monthKey === selectedMonth) {
+                    openDrilldown(
+                      `${formatMonthLabelVN(pt.monthKey)} (${pt.jobCount} việc)`,
+                      pt.jobs,
+                      `Doanh thu ${formatMoney(pt.revenue)} • Lãi ${formatMoney(pt.profit)}`
+                    );
+                  } else {
+                    setSelectedMonth(pt.monthKey);
+                    setSelectedYear(activeYear);
+                  }
+                }}
+                className={`flex h-full flex-col items-center justify-end gap-1 rounded-lg px-0.5 py-1 transition ${
+                  isSelected ? 'bg-sky-50 ring-1 ring-sky-400' : 'active:bg-slate-50'
+                }`}
+                title={`${pt.label}: Thu ${formatMoney(pt.revenue)}, Lãi ${formatMoney(pt.profit)} (${pt.jobCount} việc)`}
+              >
+                <div className="text-[8px] font-bold text-slate-500 leading-none">
+                  {pt.revenue > 0 ? formatCompactMoney(pt.revenue) : ''}
+                </div>
+                <div className="flex w-full flex-1 items-end justify-center gap-[2px]">
+                  <div
+                    className="w-1.5 rounded-t-xs bg-sky-500 transition-all"
+                    style={{ height: `${pt.revenue > 0 ? Math.max(6, revPct) : 2}%` }}
+                  />
+                  <div
+                    className="w-1.5 rounded-t-xs bg-emerald-500 transition-all"
+                    style={{ height: `${pt.profit > 0 ? Math.max(4, profPct) : 0}%` }}
+                  />
+                </div>
+                <span
+                  className={`text-[10px] font-extrabold leading-none ${
+                    isSelected ? 'text-sky-700' : 'text-slate-500'
+                  }`}
+                >
+                  {pt.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Phân tích theo Vai trò: Chủ nhà / Khách thuê / Chưa rõ */}
+      <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+        <div>
+          <h2 className="text-sm font-extrabold text-slate-900">
+            Phân tích theo Chủ nhà / Khách thuê
+          </h2>
+          <p className="text-[11px] text-slate-500">
+            Số việc, tỷ lệ thay toàn bộ lõi & lợi nhuận trung bình / việc
+          </p>
+        </div>
+
+        <div className="space-y-2">
+          {stats.byRole.map((row) => (
+            <div
+              key={row.role}
+              className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    openDrilldown(
+                      `${ROLE_LABELS[row.role]} • ${periodLabel}`,
+                      row.jobs,
+                      `${row.jobCount} việc • Tổng lãi ${formatMoney(row.totalProfit)}`
+                    )
+                  }
+                  className="flex items-center gap-2 text-left"
+                >
+                  <span
+                    className={`rounded-lg px-2 py-0.5 text-xs font-extrabold ${
+                      row.role === 'chu_nha'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : row.role === 'khach_thue'
+                          ? 'bg-amber-100 text-amber-900'
+                          : 'bg-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {ROLE_LABELS[row.role]}
+                  </span>
+                  <span className="text-sm font-extrabold text-slate-900 underline decoration-slate-300">
+                    {row.jobCount} việc
+                  </span>
+                </button>
+                <span className="text-xs font-bold text-slate-600">
+                  Thu {formatMoney(row.totalRevenue)}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() =>
+                    openDrilldown(
+                      `Thay toàn bộ (${ROLE_LABELS[row.role]}) • ${periodLabel}`,
+                      row.fullSetJobs,
+                      `${row.fullSetCount}/${row.jobCount} việc (${row.fullSetRate}%)`
+                    )
+                  }
+                  className="rounded-xl bg-white p-2 text-left border border-slate-200/80 active:bg-sky-50"
+                >
+                  <div className="text-[10px] text-slate-500">Tỷ lệ thay toàn bộ</div>
+                  <div className="mt-0.5 font-extrabold text-sky-700">
+                    {row.fullSetRate}%{' '}
+                    <span className="font-semibold text-slate-500">({row.fullSetCount} việc)</span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    openDrilldown(
+                      `Lợi nhuận TB (${ROLE_LABELS[row.role]}) • ${periodLabel}`,
+                      row.jobs,
+                      `Tổng lãi ${formatMoney(row.totalProfit)} / ${row.jobCount} việc`
+                    )
+                  }
+                  className="rounded-xl bg-white p-2 text-left border border-slate-200/80 active:bg-emerald-50"
+                >
+                  <div className="text-[10px] text-slate-500">Lợi nhuận TB / việc</div>
+                  <div className="mt-0.5 font-extrabold text-emerald-700">
+                    {formatMoney(row.avgProfit)}
+                  </div>
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Phân tích theo Nguồn khách */}
+      <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+        <div>
+          <h2 className="text-sm font-extrabold text-slate-900">Phân tích theo Nguồn khách</h2>
+          <p className="text-[11px] text-slate-500">Bấm từng nguồn để xem danh sách việc</p>
+        </div>
+
+        {stats.bySource.length === 0 ? (
+          <div className="rounded-2xl bg-slate-50 p-4 text-center text-xs text-slate-500">
+            Chưa có việc "Đã xong" trong {periodLabel.toLowerCase()}.
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {stats.bySource.map((row) => (
+              <button
+                key={row.source}
+                type="button"
+                onClick={() =>
+                  openDrilldown(
+                    `Nguồn: ${SOURCE_LABELS[row.source]} • ${periodLabel}`,
+                    row.jobs,
+                    `Doanh thu ${formatMoney(row.totalRevenue)} • Lãi ${formatMoney(row.totalProfit)}`
+                  )
+                }
+                className="w-full rounded-2xl border border-slate-200 bg-slate-50/70 p-3 text-left active:bg-sky-50 space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-extrabold text-slate-900">
+                    {SOURCE_LABELS[row.source]}
+                  </span>
+                  <span className="shrink-0 font-extrabold text-sky-700">
+                    {row.jobCount} việc ({row.sharePercent}%)
+                  </span>
+                </div>
+
+                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                  <div
+                    className="h-full rounded-full bg-sky-500"
+                    style={{ width: `${Math.max(4, row.sharePercent)}%` }}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between text-[11px] text-slate-600">
+                  <span>
+                    Thu: <strong className="text-slate-800">{formatMoney(row.totalRevenue)}</strong>
+                  </span>
+                  <span>
+                    Lãi: <strong className="text-emerald-700">{formatMoney(row.totalProfit)}</strong>
+                  </span>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Modal xem danh sách việc tạo nên 1 con số thống kê */}
+      {drilldown && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-3 sm:items-center">
+          <div className="flex max-h-[86vh] w-full max-w-md flex-col rounded-3xl bg-white shadow-2xl overflow-hidden">
+            <div className="flex items-start justify-between gap-2 border-b border-slate-100 p-4">
+              <div className="min-w-0">
+                <h3 className="text-base font-extrabold text-slate-900">{drilldown.title}</h3>
+                {drilldown.subtitle && (
+                  <p className="mt-0.5 text-xs text-slate-500">{drilldown.subtitle}</p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setDrilldown(null)}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-600"
+                aria-label="Đóng"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Tóm tắt nhanh của danh sách đang xem */}
+            {drilldown.jobs.length > 0 && (
+              <div className="grid grid-cols-3 gap-2 border-b border-slate-100 bg-slate-50 px-4 py-2.5 text-center text-xs">
+                <div>
+                  <div className="text-[10px] text-slate-500">Tổng thu</div>
+                  <div className="font-extrabold text-slate-900">
+                    {formatMoney(drilldown.jobs.reduce((s, j) => s + (j.collectedAmount || 0), 0))}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-slate-500">Vốn + HH</div>
+                  <div className="font-extrabold text-amber-700">
+                    {formatMoney(
+                      drilldown.jobs.reduce(
+                        (s, j) => s + (j.totalCost || 0) + (j.commissionAmount || 0),
+                        0
+                      )
+                    )}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-slate-500">Tổng lãi</div>
+                  <div className="font-extrabold text-emerald-700">
+                    {formatMoney(drilldown.jobs.reduce((s, j) => s + (j.profit || 0), 0))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="flex-1 overflow-y-auto p-3 space-y-2">
+              {drilldown.jobs.length === 0 ? (
+                <div className="py-8 text-center text-sm text-slate-500">
+                  Không có công việc nào trong mục này.
+                </div>
+              ) : (
+                drilldown.jobs.map((job) => {
+                  const apt = aptById.get(job.apartmentId);
+                  const ct = contactById.get(job.contactId);
+                  const aptLabel =
+                    apt?.normalizedUnitCode ||
+                    apt?.unitCode ||
+                    apt?.detailAddress ||
+                    apt?.project ||
+                    'Căn hộ';
+
+                  return (
+                    <button
+                      key={job.id}
+                      type="button"
+                      onClick={() => {
+                        setDrilldown(null);
+                        onOpenQuickJob({ jobId: job.id });
+                      }}
+                      className="w-full rounded-2xl border border-slate-200 bg-white p-3 text-left active:bg-sky-50 space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="rounded-lg bg-sky-100 px-2 py-0.5 text-xs font-extrabold text-sky-900">
+                            {aptLabel}
+                          </span>
+                          <span className="truncate text-xs font-bold text-slate-800">
+                            {ct?.name || 'Khách'}
+                          </span>
+                        </div>
+                        <span className="shrink-0 text-[11px] font-semibold text-slate-500">
+                          {formatDateVN(getJobStatsDate(job))}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="text-slate-600">
+                          Thu: <strong className="text-slate-900">{formatMoney(job.collectedAmount)}</strong>
+                          {job.commissionAmount > 0
+                            ? ` • HH ${formatMoney(job.commissionAmount)}`
+                            : ''}
+                        </span>
+                        <span className="font-extrabold text-emerald-700">
+                          Lãi {formatMoney(job.profit)}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
