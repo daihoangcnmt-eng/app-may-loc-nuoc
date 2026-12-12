@@ -1,3 +1,4 @@
+import { stripPrivateCustomerTagsFromText } from '../utils/customerTagEngine.ts';
 import type { MessageRewriteStyle } from './schemas.ts';
 import { MESSAGE_REWRITE_STYLE_LABELS } from './schemas.ts';
 
@@ -87,6 +88,11 @@ export function buildMessageRewritePrompt(params: {
   customerContext?: string;
   domainContext: string;
 }): string {
+  const safeCustomerContext = params.customerContext
+    ? stripPrivateCustomerTagsFromText(params.customerContext)
+    : '';
+  const safeDomainContext = stripPrivateCustomerTagsFromText(params.domainContext);
+
   return `Bạn là trợ lý viết tin nhắn Zalo cho thợ dịch vụ máy lọc nước tại Việt Nam.
 
 TIN NHẮN GỐC:
@@ -95,14 +101,15 @@ ${params.originalMessage}
 """
 
 YÊU CẦU VIẾT LẠI: ${MESSAGE_REWRITE_STYLE_LABELS[params.style]} (${params.style}).
-${params.customerContext ? `NGỮ CẢNH KHÁCH: ${params.customerContext}` : ''}
+${safeCustomerContext ? `NGỮ CẢNH KHÁCH: ${safeCustomerContext}` : ''}
 
 QUY TẮC BẮT BUỘC:
 1. Giữ nguyên 100% số tiền, ngày giờ, mã căn và MỌI đường link (https://...) nếu có trong tin gốc — KHÔNG tự bịa giá hoặc thay đổi link.
 2. Viết tự nhiên như người thật nhắn Zalo (xưng "em", gọi "anh/chị"), không dùng dấu sao markdown (**), không thêm lời chào máy móc dài dòng.
-3. Trả về JSON gồm "rewrittenMessage" và "explanation" ngắn gọn (1 câu).
+3. Tuyệt đối KHÔNG nhắc tới các nhãn phân loại nội bộ hay nhận xét riêng tư về khách hàng.
+4. Trả về JSON gồm "rewrittenMessage" và "explanation" ngắn gọn (1 câu).
 
-${params.domainContext}`;
+${safeDomainContext}`;
 }
 
 export function buildCustomerChatPrompt(params: {
@@ -172,23 +179,37 @@ export function buildReceiptCommentPrompt(params: {
   replacedSummary: string;
   tdsIn?: number;
   tdsOut?: number;
+  tdsAssessmentText?: string;
+  tdsNeedsRoCheck?: boolean;
   notes?: string;
   domainContext: string;
 }): string {
+  const safeNotes = stripPrivateCustomerTagsFromText(params.notes || 'Máy hoạt động ổn định');
+  const safeDomain = stripPrivateCustomerTagsFromText(params.domainContext);
+  const tdsLine =
+    params.tdsAssessmentText ||
+    `${params.tdsIn !== undefined ? `Đầu vào ${params.tdsIn} ppm` : 'Chưa đo đầu vào'} | ${
+      params.tdsOut !== undefined ? `Sau lọc ${params.tdsOut} ppm` : 'Chưa đo sau lọc'
+    }`;
+
   return `Bạn là kỹ thuật viên máy lọc nước lịch sự, chuyên nghiệp. Hãy viết ĐÚNG 1–2 câu ngắn gọn, thân thiện (tiếng Việt, không markdown) để in vào mục "Nhận xét tình trạng máy" trên Phiếu dịch vụ gửi khách hàng / chủ nhà.
 
 THÔNG TIN BUỔI BẢO TRÌ:
 - Thiết bị: ${params.machineLabel}
 - Hạng mục vừa làm: ${params.replacedSummary}
-- Chỉ số TDS: ${params.tdsIn !== undefined ? `Đầu vào ${params.tdsIn} ppm` : 'Chưa đo đầu vào'} | ${params.tdsOut !== undefined ? `Sau lọc ${params.tdsOut} ppm` : 'Chưa đo sau lọc'}
-- Ghi chú kỹ thuật: ${params.notes || 'Máy hoạt động ổn định'}
+- Đánh giá TDS từ hệ thống: ${tdsLine}
+- Ghi chú kỹ thuật: ${safeNotes}
 
 QUY TẮC:
-- Nếu TDS sau lọc <= 50 ppm: khen nước sau lọc đạt chuẩn sạch, yên tâm uống/nấu ăn.
-- Nếu TDS sau lọc > 50 ppm: nhẹ nhàng khuyên theo dõi hoặc kiểm tra màng RO lần tới.
-- Không bịa giá tiền, không dài dòng.
+- Tuân theo đúng đánh giá TDS từ hệ thống ở trên:
+  ${
+    params.tdsNeedsRoCheck
+      ? '• Hệ thống ghi nhận cần kiểm tra màng RO -> nhẹ nhàng khuyên theo dõi hoặc kiểm tra màng RO lần tới.'
+      : '• Hệ thống ghi nhận chỉ số nước ổn định (lưu ý nếu đo tại vòi cuối có lõi khoáng/hydrogen thì TDS tự nhiên cao hơn sau màng RO là bình thường) -> khen nước ổn định, yên tâm sử dụng.'
+  }
+- Không bịa giá tiền, không dài dòng, tuyệt đối không nhắc nhãn phân loại nội bộ.
 
-${params.domainContext}`;
+${safeDomain}`;
 }
 
 export function buildTroubleshooterPrompt(params: {
@@ -244,23 +265,28 @@ export function buildCareMessagePrompt(params: {
   roleLabel: string;
   domainContext: string;
 }): string {
+  const safeCareContext = stripPrivateCustomerTagsFromText(params.careContext);
+  const safeDraft = stripPrivateCustomerTagsFromText(params.defaultDraft);
+  const safeDomain = stripPrivateCustomerTagsFromText(params.domainContext);
+
   return `Bạn là trợ lý chăm sóc khách hàng của dịch vụ máy lọc nước tại nhà.
 
 NGỮ CẢNH KHÁCH HÀNG:
 - Đối tượng: ${params.roleLabel}
-- Chi tiết: ${params.careContext}
+- Chi tiết: ${safeCareContext}
 - Bản nháp chuẩn của app:
 """
-${params.defaultDraft}
+${safeDraft}
 """
 
 YÊU CẦU:
 1. Viết lại 1 tin nhắn Zalo riêng cho khách này, tự nhiên như người thật nhắn (xưng "em", gọi "anh/chị"), đúng giọng văn trong Hồ sơ của tôi bên dưới.
 2. Phân biệt rõ Chủ nhà (nhấn mạnh bền máy, nước sạch lâu dài) vs Khách thuê (ngắn gọn, tiết kiệm, nhanh).
 3. Giữ nguyên 100% số tiền, mã căn, ngày tháng, STK ngân hàng nếu có trong bản nháp — TUYỆT ĐỐI không bịa giá. Không dùng dấu sao markdown (**).
-4. Trả về JSON { "message": "..." }.
+4. Tuyệt đối KHÔNG nhắc tới các nhãn phân loại nội bộ hay nhận xét riêng tư về khách hàng.
+5. Trả về JSON { "message": "..." }.
 
-${params.domainContext}`;
+${safeDomain}`;
 }
 
 export function buildCustomerTagBatchPrompt(params: {

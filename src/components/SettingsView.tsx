@@ -440,6 +440,15 @@ export function SettingsView({
   const [defaultMinStock, setDefaultMinStock] = useState(String(settings.defaultMinStock ?? 2));
   const [tdsMaxThreshold, setTdsMaxThreshold] = useState(String(settings.tdsMaxThreshold ?? 50));
   const [tdsJumpThreshold, setTdsJumpThreshold] = useState(String(settings.tdsJumpThreshold ?? 20));
+  const [tdsMinRejection, setTdsMinRejection] = useState(
+    String(settings.tdsMinRejectionPercent ?? 90)
+  );
+  const [showPrivateTagsDefault, setShowPrivateTagsDefault] = useState(
+    Boolean(settings.showPrivateTagsDefault)
+  );
+  const [dailyBatchLimit, setDailyBatchLimit] = useState(
+    String(settings.dailyBatchMessageLimit ?? 20)
+  );
   const [bankBin, setBankBin] = useState(settings.bankAccount?.bankBin ?? '970436');
   const [bankAccountNumber, setBankAccountNumber] = useState(settings.bankAccount?.accountNumber ?? '');
   const [bankAccountName, setBankAccountName] = useState(settings.bankAccount?.accountName ?? '');
@@ -487,6 +496,9 @@ export function SettingsView({
     setDefaultMinStock(String(settings.defaultMinStock ?? 2));
     setTdsMaxThreshold(String(settings.tdsMaxThreshold ?? 50));
     setTdsJumpThreshold(String(settings.tdsJumpThreshold ?? 20));
+    setTdsMinRejection(String(settings.tdsMinRejectionPercent ?? 90));
+    setShowPrivateTagsDefault(Boolean(settings.showPrivateTagsDefault));
+    setDailyBatchLimit(String(settings.dailyBatchMessageLimit ?? 20));
     setShowRulesEditor((v) => !v);
   }
 
@@ -507,6 +519,9 @@ export function SettingsView({
       defaultMinStock: Math.max(0, Math.round(Number(defaultMinStock) || 0)),
       tdsMaxThreshold: Math.max(10, Math.round(Number(tdsMaxThreshold) || 50)),
       tdsJumpThreshold: Math.max(5, Math.round(Number(tdsJumpThreshold) || 20)),
+      tdsMinRejectionPercent: Math.max(50, Math.min(99, Math.round(Number(tdsMinRejection) || 90))),
+      showPrivateTagsDefault,
+      dailyBatchMessageLimit: Math.max(1, Math.min(200, Math.round(Number(dailyBatchLimit) || 20))),
       sharedSettingsUpdatedAt: new Date().toISOString(),
       sharedSettingsDeviceId: getLocalDeviceId(),
     });
@@ -1367,29 +1382,77 @@ export function SettingsView({
 
             <div>
               <div className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">
-                Ngưỡng cảnh báo TDS nước ra (kiểm tra màng RO)
+                Ngưỡng cảnh báo TDS (kiểm tra màng RO)
               </div>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <label className="mb-1 block text-xs text-slate-600">Vượt quá (ppm)</label>
+                  <label className="mb-1 block text-[11px] text-slate-600">Sau RO vượt (ppm)</label>
                   <input
                     type="number"
                     inputMode="numeric"
                     value={tdsMaxThreshold}
                     onChange={(e) => setTdsMaxThreshold(e.target.value)}
-                    className="h-11 w-full rounded-xl border border-slate-300 px-3 text-center font-bold"
+                    className="h-11 w-full rounded-xl border border-slate-300 px-2 text-center font-bold"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs text-slate-600">Tăng đột biến (+ppm)</label>
+                  <label className="mb-1 block text-[11px] text-slate-600">Tăng so nền (+ppm)</label>
                   <input
                     type="number"
                     inputMode="numeric"
                     value={tdsJumpThreshold}
                     onChange={(e) => setTdsJumpThreshold(e.target.value)}
-                    className="h-11 w-full rounded-xl border border-slate-300 px-3 text-center font-bold"
+                    className="h-11 w-full rounded-xl border border-slate-300 px-2 text-center font-bold"
                   />
                 </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-600">Loại bỏ tối thiểu (%)</label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    value={tdsMinRejection}
+                    onChange={(e) => setTdsMinRejection(e.target.value)}
+                    className="h-11 w-full rounded-xl border border-slate-300 px-2 text-center font-bold"
+                  />
+                </div>
+              </div>
+              <p className="mt-1 text-[11px] text-slate-500">
+                Ngưỡng tuyệt đối & tỷ lệ loại bỏ CHỈ áp dụng cho điểm đo Sau màng RO; Vòi cuối (lõi khoáng) chỉ cảnh báo khi tăng vọt so với mốc của máy.
+              </p>
+            </div>
+
+            <div className="space-y-2.5 border-t border-slate-100 pt-3">
+              <div className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                Riêng tư & Gửi hàng loạt an toàn
+              </div>
+              <label className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-bold text-slate-700">
+                <div>
+                  <div>Hiện sẵn nhãn khách riêng tư</div>
+                  <div className="text-[10px] font-normal text-slate-500">
+                    Mặc định TẮT (ẩn Khách so giá, Chậm TT... khỏi danh sách căn)
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={showPrivateTagsDefault}
+                  onChange={(e) => setShowPrivateTagsDefault(e.target.checked)}
+                  className="h-5 w-5 accent-sky-600"
+                />
+              </label>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">
+                  Giới hạn số tin gửi hàng loạt / ngày (đếm chung cả 2 máy)
+                </label>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={200}
+                  value={dailyBatchLimit}
+                  onChange={(e) => setDailyBatchLimit(e.target.value)}
+                  className="h-11 w-full rounded-xl border border-slate-300 px-3.5 font-bold"
+                />
               </div>
             </div>
 

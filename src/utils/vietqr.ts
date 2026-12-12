@@ -49,14 +49,18 @@ function tlv(tag: string, value: string): string {
   return `${tag}${len}${value}`;
 }
 
-/** Chuẩn hóa nội dung chuyển khoản sang ASCII không dấu (giữ nguyên chữ hoa/thường cho mã căn & an toàn cho mọi app ngân hàng VN) */
-export function sanitizeVietQRDescription(raw: string, maxLen = 50): string {
+/**
+ * Chuẩn hóa nội dung chuyển khoản theo Chặng 6B.1:
+ * Bỏ dấu tiếng Việt, CHỈ giữ A-Z, 0-9 và khoảng trắng, tối đa 25 ký tự (không dùng `/`, `.`, ký tự đặc biệt).
+ */
+export function sanitizeVietQRDescription(raw: string, maxLen = 25): string {
   const ascii = (raw || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/đ/g, 'd')
     .replace(/Đ/g, 'D')
-    .replace(/[^a-zA-Z0-9\s.\-_/]/g, ' ')
+    .toUpperCase()
+    .replace(/[^A-Z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   return ascii.slice(0, maxLen).trim();
@@ -88,19 +92,21 @@ export function verifyVietQRCRC(payload: string): boolean {
   return computeCrc16CcittFalse(bodyWithCrcTag) === embeddedCrc;
 }
 
-/** Tạo nội dung chuyển khoản mặc định: mã căn + ngày (ví dụ "A2.23.08 12/12") */
+/** Tạo nội dung chuyển khoản mặc định mẫu mới 6B.1: "<MÃ CĂN> <DDMM>" (vd "A1203 1212"), không dùng "/", tối đa 25 ký tự */
 export function buildDefaultTransferNote(params: {
   unitCode?: string;
   project?: string;
   dateISO?: string;
 }): string {
-  const unit = (params.unitCode || params.project || 'Loc nuoc').trim();
   let dateShort = '';
   if (params.dateISO && /^\d{4}-\d{2}-\d{2}/.test(params.dateISO)) {
     const [, m, d] = params.dateISO.slice(0, 10).split('-');
-    dateShort = `${d}/${m}`;
+    dateShort = `${d}${m}`;
   }
-  return sanitizeVietQRDescription([unit, dateShort].filter(Boolean).join(' '), 50);
+  const unitMaxLen = dateShort ? 25 - dateShort.length - 1 : 25;
+  const rawUnit = (params.unitCode || params.project || 'LOC NUOC').trim();
+  const unit = sanitizeVietQRDescription(rawUnit, unitMaxLen);
+  return sanitizeVietQRDescription([unit, dateShort].filter(Boolean).join(' '), 25);
 }
 
 /**
@@ -124,7 +130,7 @@ export function buildVietQRPayload(params: {
 
   const amountInt = Math.max(0, Math.round(Number(params.amount) || 0));
   const hasAmount = amountInt > 0;
-  const cleanDesc = sanitizeVietQRDescription(params.description || '', 50);
+  const cleanDesc = sanitizeVietQRDescription(params.description || '', 25);
 
   // Tag 38: Merchant Account Information (NAPAS VietQR)
   //   00 = GUID A000000727
@@ -251,7 +257,7 @@ export async function renderVietQRCardBlob(params: {
   y += 48;
   ctx.fillStyle = '#0369a1';
   ctx.font = '600 24px system-ui, -apple-system, sans-serif';
-  ctx.fillText(`Nội dung: ${sanitizeVietQRDescription(params.description, 50)}`, W / 2, y);
+  ctx.fillText(`Nội dung: ${sanitizeVietQRDescription(params.description, 25)}`, W / 2, y);
 
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(

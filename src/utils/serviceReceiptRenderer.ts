@@ -17,16 +17,38 @@ import {
   SERVICE_LABELS,
 } from './format.ts';
 import {
+  canCreatePaymentQr,
   getEffectivePaymentStatus,
   getJobPaidAmount,
   getJobRemainingDebt,
   PAYMENT_STATUS_LABELS,
 } from './paymentEngine.ts';
+import { formatTdsAssessmentForReceipt } from './tdsEngine.ts';
 import {
   buildDefaultTransferNote,
   buildVietQRPayload,
   isBankAccountConfigured,
 } from './vietqr.ts';
+
+export const RECEIPT_STORAGE_MAX_LONG_EDGE = 1600;
+export const RECEIPT_STORAGE_MAX_BYTES = 300 * 1024; // 300KB
+
+/** Tính kích thước thu gọn giữ nguyên tỷ lệ sao cho cạnh dài <= maxLongEdge (hàm thuần dễ test) */
+export function computeTargetResizeDimensions(
+  width: number,
+  height: number,
+  maxLongEdge = RECEIPT_STORAGE_MAX_LONG_EDGE
+): { width: number; height: number } {
+  const w = Math.max(1, Math.round(width));
+  const h = Math.max(1, Math.round(height));
+  const longEdge = Math.max(w, h);
+  if (longEdge <= maxLongEdge) return { width: w, height: h };
+  const scale = maxLongEdge / longEdge;
+  return {
+    width: Math.max(1, Math.round(w * scale)),
+    height: Math.max(1, Math.round(h * scale)),
+  };
+}
 
 export type ReceiptRecipientMode = 'chu_nha' | 'khach_thue' | 'ca_hai';
 
@@ -64,6 +86,9 @@ export interface ServiceReceiptModel {
   bankSummary?: string;
   tdsIn?: number;
   tdsOut?: number;
+  tdsPointLabel?: string;
+  tdsNeedsRoCheck?: boolean;
+  tdsAssessmentSummary?: string;
   aiComment?: string;
   notes?: string;
 }
@@ -164,11 +189,18 @@ export function buildServiceReceiptModel(params: {
   const remainingAmount = getJobRemainingDebt(job);
   const paymentStatus = getEffectivePaymentStatus(job);
 
+  const tdsAssessment = formatTdsAssessmentForReceipt({
+    job,
+    allJobs: params.allJobs,
+    settings,
+  });
+
   let vietQrPayload: string | undefined;
   let vietQrTransferNote: string | undefined;
   let bankSummary: string | undefined;
 
-  if (!hidePrice && remainingAmount > 0 && isBankAccountConfigured(settings.bankAccount)) {
+  // Việc 0đ hoặc đã thu đủ hoặc ẩn giá -> TUYỆT ĐỐI không tạo QR thanh toán
+  if (!hidePrice && canCreatePaymentQr(job) && remainingAmount > 0 && isBankAccountConfigured(settings.bankAccount)) {
     const bank = settings.bankAccount!;
     vietQrTransferNote = buildDefaultTransferNote({
       unitCode: apartment?.normalizedUnitCode || apartment?.unitCode,
@@ -216,6 +248,12 @@ export function buildServiceReceiptModel(params: {
       : {}),
     tdsIn: typeof job.tdsIn === 'number' ? job.tdsIn : undefined,
     tdsOut: typeof job.tdsOut === 'number' ? job.tdsOut : undefined,
+    tdsPointLabel:
+      typeof job.tdsIn === 'number' || typeof job.tdsOut === 'number'
+        ? tdsAssessment.tdsPointLabel
+        : undefined,
+    tdsNeedsRoCheck: tdsAssessment.needsRoCheck,
+    tdsAssessmentSummary: tdsAssessment.summaryLine,
     aiComment: params.aiComment?.trim() || undefined,
     notes: job.notes?.trim() || undefined,
   };
@@ -236,8 +274,11 @@ export function buildServiceReceiptSummaryText(model: ServiceReceiptModel): stri
     lines.push(`- Nhóm lõi: ${model.replacedCoreLabels.join(', ')}`);
   }
   if (typeof model.tdsIn === 'number' || typeof model.tdsOut === 'number') {
+    const ptSuffix = model.tdsPointLabel ? ` (${model.tdsPointLabel})` : '';
     lines.push(
-      `- Chỉ số TDS: Đầu vào ${model.tdsIn ?? '—'} ppm → Sau lọc ${model.tdsOut ?? '—'} ppm`
+      `- Chỉ số TDS${ptSuffix}: Đầu vào ${model.tdsIn ?? '—'} ppm → Sau lọc ${model.tdsOut ?? '—'} ppm${
+        model.tdsNeedsRoCheck ? ' — Nên kiểm tra màng RO' : ''
+      }`
     );
   }
   if (model.nextDueLines.length > 0) {
@@ -304,13 +345,82 @@ function loadImageFromBlob(blob: Blob): Promise<HTMLImageElement> {
 }
 
 /**
- * Vẽ 1 ẢNH Phiếu dịch vụ sắc nét (PNG/JPEG) ngay trên máy (100% offline).
- * Trả về `Blob` + `File` đã chuẩn bị sẵn trước khi người dùng bấm Chia sẻ (tương thích Android Chrome Web Share).
+ * Nén ảnh Phiếu dịch vụ để lưu vào `jobPhotos` (Chặng 6B.1 mục 9):
+ * JPEG cạnh dài tối đa 1600px, tự điều chỉnh chất lượng để mục tiêu <= 300KB.
+ */
+async function compressReceiptCanvasForStorage(
+  sourceCanvas: HTMLCanvasElement,
+  options?: { maxLongEdge?: number; maxBytes?: number }
+): Promise<{ blob: Blob; width: number; height: number }> {
+  const maxLongEdge = options?.maxLongEdge ?? RECEIPT_STORAGE_MAX_LONG_EDGE;
+  const maxBytes = options?.maxBytes ?? RECEIPT_STORAGE_MAX_BYTES;
+
+  let { width, height } = computeTargetResizeDimensions(
+    sourceCanvas.width,
+    sourceCanvas.height,
+    maxLongEdge
+  );
+
+  const canvasToJpegBlob = (c: HTMLCanvasElement, q: number): Promise<Blob> =>
+    new Promise((resolve, reject) => {
+      c.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error('Không nén được ảnh phiếu dịch vụ.'))),
+        'image/jpeg',
+        q
+      );
+    });
+
+  let bestBlob: Blob | null = null;
+  let bestW = width;
+  let bestH = height;
+
+  for (let pass = 0; pass < 3; pass++) {
+    const workCanvas = document.createElement('canvas');
+    workCanvas.width = width;
+    workCanvas.height = height;
+    const wCtx = workCanvas.getContext('2d')!;
+    wCtx.fillStyle = '#ffffff';
+    wCtx.fillRect(0, 0, width, height);
+    wCtx.drawImage(sourceCanvas, 0, 0, width, height);
+
+    for (const q of [0.8, 0.7, 0.6, 0.5, 0.42]) {
+      const b = await canvasToJpegBlob(workCanvas, q);
+      bestBlob = b;
+      bestW = width;
+      bestH = height;
+      if (b.size <= maxBytes) {
+        return { blob: b, width: bestW, height: bestH };
+      }
+    }
+
+    // Nếu vẫn > 300KB (phiếu quá dài hoặc có ảnh trước/sau chi tiết) -> giảm kích thước 85%
+    width = Math.max(480, Math.round(width * 0.85));
+    height = Math.max(480, Math.round(height * 0.85));
+  }
+
+  return {
+    blob: bestBlob!,
+    width: bestW,
+    height: bestH,
+  };
+}
+
+/**
+ * Vẽ 1 ẢNH Phiếu dịch vụ sắc nét ngay trên máy (100% offline).
+ * - `blob` / `file`: bản nét để gửi trực tiếp qua Zalo.
+ * - `storageBlob`: bản nén JPEG cạnh dài <= 1600px, mục tiêu <= 300KB để lưu vào `jobPhotos` (Chặng 6B.1).
  */
 export async function renderServiceReceiptImageBlob(params: {
   model: ServiceReceiptModel;
   beforeAfterPhotos?: JobPhoto[];
-}): Promise<{ blob: Blob; file: File; dataUrl: string }> {
+}): Promise<{
+  blob: Blob;
+  file: File;
+  storageBlob: Blob;
+  storageWidth: number;
+  storageHeight: number;
+  dataUrl: string;
+}> {
   const { model } = params;
   const photosWithBlob = (params.beforeAfterPhotos ?? [])
     .filter((p) => Boolean(p.blob))
@@ -458,19 +568,28 @@ export async function renderServiceReceiptImageBlob(params: {
       cy += 30;
     }
 
-    // TDS nếu có
+    // TDS nếu có (hiển thị kèm điểm đo & trạng thái từ tdsEngine)
     if (typeof model.tdsIn === 'number' || typeof model.tdsOut === 'number') {
       cy += 6;
-      ctx.fillStyle = '#ecfeff';
-      ctx.fillRect(PAD + 18, cy - 22, CONTENT_W - 36, 40);
-      ctx.fillStyle = '#0e7490';
+      const boxH = model.tdsPointLabel ? 58 : 40;
+      ctx.fillStyle = model.tdsNeedsRoCheck ? '#fff1f2' : '#ecfeff';
+      ctx.fillRect(PAD + 18, cy - 22, CONTENT_W - 36, boxH);
+      ctx.fillStyle = model.tdsNeedsRoCheck ? '#be123c' : '#0e7490';
       ctx.font = 'bold 19px system-ui, -apple-system, sans-serif';
       ctx.fillText(
-        `Chỉ số chất lượng nước (TDS): Đầu vào ${model.tdsIn ?? '—'} ppm  →  Sau lọc ${model.tdsOut ?? '—'} ppm`,
+        `Chỉ số TDS: Đầu vào ${model.tdsIn ?? '—'} ppm  →  Sau lọc ${model.tdsOut ?? '—'} ppm`,
         PAD + 30,
-        cy + 5
+        cy + 4
       );
-      cy += 34;
+      if (model.tdsPointLabel) {
+        ctx.font = '600 16px system-ui, -apple-system, sans-serif';
+        ctx.fillText(
+          `Điểm đo: ${model.tdsPointLabel}${model.tdsNeedsRoCheck ? ' • Nên kiểm tra màng RO' : ''}`,
+          PAD + 30,
+          cy + 27
+        );
+      }
+      cy += boxH - 6;
     }
 
     // Nhận xét tình trạng máy (AI hoặc ghi chú)
@@ -600,8 +719,13 @@ export async function renderServiceReceiptImageBlob(params: {
     outCanvas.toBlob(
       (b) => (b ? resolve(b) : reject(new Error('Không xuất được ảnh phiếu dịch vụ.'))),
       'image/jpeg',
-      0.88
+      0.9
     );
+  });
+
+  const compressed = await compressReceiptCanvasForStorage(outCanvas, {
+    maxLongEdge: RECEIPT_STORAGE_MAX_LONG_EDGE,
+    maxBytes: RECEIPT_STORAGE_MAX_BYTES,
   });
 
   const safeUnit = model.apartmentLabel.replace(/[^a-zA-Z0-9._-]+/g, '_');
@@ -609,5 +733,12 @@ export async function renderServiceReceiptImageBlob(params: {
     type: 'image/jpeg',
   });
   const dataUrl = outCanvas.toDataURL('image/jpeg', 0.88);
-  return { blob, file, dataUrl };
+  return {
+    blob,
+    file,
+    storageBlob: compressed.blob,
+    storageWidth: compressed.width,
+    storageHeight: compressed.height,
+    dataUrl,
+  };
 }

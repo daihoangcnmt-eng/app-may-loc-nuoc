@@ -83,7 +83,7 @@ console.log('\n=== 1. Chuỗi VietQR chuẩn EMVCo/NAPAS (CRC-16) & tạo QR off
     project: 'Rivana',
     dateISO: '2026-12-12',
   });
-  check('Nội dung CK mặc định ghép mã căn + ngày chuẩn ASCII', note === 'A2.23.08 12/12', note);
+  check('Nội dung CK mặc định ghép mã căn + ngày chuẩn ASCII không dấu / (6B.1)', note === 'A2 23 08 1212', note);
 
   const payload = buildVietQRPayload({
     bankBin: '970436', // Vietcombank
@@ -96,7 +96,7 @@ console.log('\n=== 1. Chuỗi VietQR chuẩn EMVCo/NAPAS (CRC-16) & tạo QR off
   check('Chứa GUID NAPAS A000000727 & mã dịch vụ QRIBFTTA', payload.includes('A000000727') && payload.includes('QRIBFTTA'));
   check('Chứa BIN 970436 & số TK 0123456789', payload.includes('0006970436') && payload.includes('01100123456789'));
   check('Chứa mã tiền tệ VND (5303704) & số tiền 450000 (5406450000)', payload.includes('5303704') && payload.includes('5406450000'));
-  check('Chứa mã quốc gia VN (5802VN) & nội dung CK trong tag 62/08', payload.includes('5802VN') && payload.includes('0814A2.23.08 12/12'));
+  check('Chứa mã quốc gia VN (5802VN) & nội dung CK trong tag 62/08', payload.includes('5802VN') && payload.includes('0813A2 23 08 1212'));
   check('Kiểm chứng CRC-16/CCITT-FALSE khớp 100%', verifyVietQRCRC(payload) === true);
 
   // Thử sửa 1 ký tự -> verifyVietQRCRC phải phát hiện sai
@@ -342,15 +342,15 @@ console.log('\n=== 4. Cảnh báo TDS theo ngưỡng cài đặt & tăng đột 
   const machine = { id: 'mac-tds', apartmentId: 'apt-tds', brand: 'Karofi', model: 'U95' };
   const apt = { id: 'apt-tds', project: 'Rivana', unitCode: 'A1.01.01', normalizedUnitCode: 'A1.01.01', detailAddress: '' };
   const normalJobs = [
-    { id: 'j1', machineId: 'mac-tds', apartmentId: 'apt-tds', status: 'da_xong', executionDate: '2026-06-01', tdsIn: 110, tdsOut: 15, createdAt: '2026-06-01T00:00:00Z' },
-    { id: 'j2', machineId: 'mac-tds', apartmentId: 'apt-tds', status: 'da_xong', executionDate: '2026-12-01', tdsIn: 115, tdsOut: 22, createdAt: '2026-12-01T00:00:00Z' },
+    { id: 'j1', machineId: 'mac-tds', apartmentId: 'apt-tds', status: 'da_xong', executionDate: '2026-06-01', tdsIn: 220, tdsOut: 15, tdsPoint: 'sau_mang_ro', createdAt: '2026-06-01T00:00:00Z' },
+    { id: 'j2', machineId: 'mac-tds', apartmentId: 'apt-tds', status: 'da_xong', executionDate: '2026-12-01', tdsIn: 250, tdsOut: 22, tdsPoint: 'sau_mang_ro', createdAt: '2026-12-01T00:00:00Z' },
   ];
   const okHealth = evaluateMachineTdsHealth({ machineId: 'mac-tds', jobs: normalJobs, settings: { tdsMaxThreshold: 50, tdsJumpThreshold: 20 } });
   check('TDS ra 22 ppm (tăng +7) -> bình thường, không cảnh báo', okHealth.needsRoCheck === false);
 
   const highJobs = [
     ...normalJobs,
-    { id: 'j3', machineId: 'mac-tds', apartmentId: 'apt-tds', status: 'da_xong', executionDate: '2026-12-12', tdsIn: 120, tdsOut: 68, createdAt: '2026-12-12T00:00:00Z' },
+    { id: 'j3', machineId: 'mac-tds', apartmentId: 'apt-tds', status: 'da_xong', executionDate: '2026-12-12', tdsIn: 120, tdsOut: 68, tdsPoint: 'sau_mang_ro', createdAt: '2026-12-12T00:00:00Z' },
   ];
   const highHealth = evaluateMachineTdsHealth({ machineId: 'mac-tds', jobs: highJobs, settings: { tdsMaxThreshold: 50, tdsJumpThreshold: 20 } });
   check(

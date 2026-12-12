@@ -4,7 +4,9 @@ import type {
   AiPeriodicRun,
   Apartment,
   AppSettings,
+  BankReceiptFingerprint,
   Contact,
+  DailyBatchSendCount,
   InventoryItem,
   Job,
   JobPhoto,
@@ -81,6 +83,8 @@ export const SYNCED_TABLE_NAMES = [
   'aiLearningExamples',
   'aiPeriodicRuns',
   'troubleshootingLogs',
+  'bankReceiptFingerprints',
+  'dailyBatchSendCounts',
   'reminderCycles',
   'mergeCandidates',
 ] as const;
@@ -106,6 +110,8 @@ export class WaterPurifierDB extends Dexie {
   aiLearningExamples!: EntityTable<AiLearningExample, 'id'>;
   aiPeriodicRuns!: EntityTable<AiPeriodicRun, 'id'>;
   troubleshootingLogs!: EntityTable<TroubleshootingLog, 'id'>;
+  bankReceiptFingerprints!: EntityTable<BankReceiptFingerprint, 'id'>;
+  dailyBatchSendCounts!: EntityTable<DailyBatchSendCount, 'id'>;
   reminderCycles!: EntityTable<ReminderCycle, 'id'>;
   mergeCandidates!: EntityTable<MergeCandidate, 'id'>;
   settings!: EntityTable<AppSettings, 'id'>;
@@ -306,6 +312,34 @@ export class WaterPurifierDB extends Dexie {
       aiLearningExamples: 'id, feature, createdAt, updatedAt',
       aiPeriodicRuns: 'id, feature, periodKey, updatedAt',
       troubleshootingLogs: 'id, jobId, machineId, apartmentId, date, updatedAt',
+      reminderCycles: 'id, machineId, apartmentId, coreGroup, forDueDate, updatedAt',
+      mergeCandidates: 'id, normalizedKey, resolved, updatedAt',
+      settings: 'id',
+    });
+
+    // Version 11: giữ nguyên toàn bộ dữ liệu cũ, thêm bảng bankReceiptFingerprints (chống trùng biên lai AI)
+    // & dailyBatchSendCounts (giới hạn gửi hàng loạt chung 2 máy) — Chặng 6B.1
+    this.version(11).stores({
+      apartments: 'id, project, normalizedUnitCode, ownerContactId, currentTenantContactId, updatedAt',
+      machines: 'id, apartmentId, brand, machineType, updatedAt',
+      contacts: 'id, name, phone, zaloName, role, source, referrerId, updatedAt',
+      jobs: 'id, apartmentId, machineId, contactId, status, paymentStatus, contactDate, executionDate, scheduledDate, referrerId, commissionStatus, updatedAt',
+      jobPhotos: 'id, jobId, machineId, apartmentId, category, takenAt, updatedAt',
+      materials: 'id, name, group, active, updatedAt',
+      packages: 'id, name, targetRole, isFullSet, active, updatedAt',
+      referrers: 'id, name, phone, updatedAt',
+      templates: 'id, key, updatedAt',
+      notebook: 'id, updatedAt',
+      inventory: 'id, name, materialId, updatedAt',
+      stockMovements: 'id, materialId, type, date, jobId, receiptId, updatedAt',
+      purchaseReceipts: 'id, date, supplier, updatedAt',
+      materialAliases: 'id, aliasKey, materialId, updatedAt',
+      machineProducts: 'id, brand, model, machineType, status, updatedAt',
+      aiLearningExamples: 'id, feature, createdAt, updatedAt',
+      aiPeriodicRuns: 'id, feature, periodKey, updatedAt',
+      troubleshootingLogs: 'id, jobId, machineId, apartmentId, date, updatedAt',
+      bankReceiptFingerprints: 'id, referenceCode, imageHash, amount, updatedAt',
+      dailyBatchSendCounts: 'id, dateISO, deviceId, updatedAt',
       reminderCycles: 'id, machineId, apartmentId, coreGroup, forDueDate, updatedAt',
       mergeCandidates: 'id, normalizedKey, resolved, updatedAt',
       settings: 'id',

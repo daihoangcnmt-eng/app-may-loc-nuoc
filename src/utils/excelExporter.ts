@@ -48,8 +48,10 @@ import {
   getEffectivePaymentStatus,
   getJobPaidAmount,
   getJobRemainingDebt,
+  getLatestPaymentDate,
   PAYMENT_STATUS_LABELS,
 } from './paymentEngine.ts';
+import { resolveJobTdsPoint, TDS_POINT_LABELS } from './tdsEngine.ts';
 import { filterAndSortNotebook, sortMessageTemplates } from './templatesNotebookLogic.ts';
 
 export interface FullExcelExportDataset {
@@ -336,6 +338,7 @@ export function buildFullExportWorkbook(dataset: FullExcelExportDataset): XLSX.W
     'Ngày thu',
     'TDS vào (ppm)',
     'TDS ra (ppm)',
+    'Điểm đo TDS',
     'Nguyên nhân sự cố',
   ];
   const jobRows = sortedJobs.map((j) => {
@@ -375,9 +378,12 @@ export function buildFullExportWorkbook(dataset: FullExcelExportDataset): XLSX.W
       PAYMENT_STATUS_LABELS[getEffectivePaymentStatus(j)] || '',
       getJobPaidAmount(j),
       getJobRemainingDebt(j),
-      formatDateForExcel(j.paidDate),
+      formatDateForExcel(getLatestPaymentDate(j)),
       typeof j.tdsIn === 'number' ? j.tdsIn : '',
       typeof j.tdsOut === 'number' ? j.tdsOut : '',
+      typeof j.tdsIn === 'number' || typeof j.tdsOut === 'number'
+        ? TDS_POINT_LABELS[resolveJobTdsPoint(j)]
+        : '',
       j.actualCause || '',
     ];
   });

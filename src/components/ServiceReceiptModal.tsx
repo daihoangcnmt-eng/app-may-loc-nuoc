@@ -73,7 +73,14 @@ export function ServiceReceiptModal({ job, onClose, onNotify }: ServiceReceiptMo
   const [aiComment, setAiComment] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
 
-  const [rendered, setRendered] = useState<{ blob: Blob; file: File; dataUrl: string } | null>(null);
+  const [rendered, setRendered] = useState<{
+    blob: Blob;
+    file: File;
+    storageBlob: Blob;
+    storageWidth: number;
+    storageHeight: number;
+    dataUrl: string;
+  } | null>(null);
   const [rendering, setRendering] = useState(false);
   const [savingPhoto, setSavingPhoto] = useState(false);
   const [savedToHistory, setSavedToHistory] = useState(false);
@@ -152,6 +159,8 @@ export function ServiceReceiptModal({ job, onClose, onNotify }: ServiceReceiptMo
         replacedSummary,
         tdsIn: job.tdsIn,
         tdsOut: job.tdsOut,
+        tdsAssessmentText: model.tdsAssessmentSummary,
+        tdsNeedsRoCheck: model.tdsNeedsRoCheck,
         notes: job.notes,
       });
       setAiComment(res.comment);
@@ -174,10 +183,13 @@ export function ServiceReceiptModal({ job, onClose, onNotify }: ServiceReceiptMo
         machineId: job.machineId,
         apartmentId: job.apartmentId,
         category: 'phieu_dich_vu',
-        blob: rendered.blob,
+        // Lưu bản nén <= 300KB (cạnh dài <= 1600px) vào IndexedDB để nhẹ máy & nhanh đồng bộ Drive
+        blob: rendered.storageBlob,
         driveUploaded: false,
         mimeType: 'image/jpeg',
-        sizeBytes: rendered.blob.size,
+        sizeBytes: rendered.storageBlob.size,
+        width: rendered.storageWidth,
+        height: rendered.storageHeight,
         takenAt: now,
         note: `Phiếu dịch vụ (${recipientMode === 'chu_nha' ? 'Chủ nhà' : recipientMode === 'khach_thue' ? 'Khách thuê' : 'Cả hai'}${hidePrice ? ' • Ẩn giá' : ''})`,
       });

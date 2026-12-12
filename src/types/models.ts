@@ -145,6 +145,8 @@ export type MachineType =
   | 'loc_tong'
   | 'khac';
 
+export type TdsPoint = 'sau_mang_ro' | 'voi_cuoi' | 'khong_ro';
+
 export interface Machine extends SyncMeta {
   id: string;
   apartmentId: string;
@@ -155,6 +157,8 @@ export interface Machine extends SyncMeta {
   purchaseDate?: ApproxDate;
   purchaseNote?: string;
   warrantyStatus?: string;
+  /** Điểm đo TDS mặc định của máy (Chặng 6B.1: nhớ theo từng máy) */
+  defaultTdsPoint?: TdsPoint;
   /** Chu kỳ thay lõi riêng của máy này (nếu bán từ danh mục máy có chu kỳ riêng) */
   coreMonths?: Partial<Record<CoreGroup, number>>;
   /** Liên kết tới mẫu máy trong danh mục máy bán (nếu lắp qua mình) */
@@ -205,6 +209,48 @@ export type PaymentStatus =
   | 'da_thu_tien_mat'
   | 'da_chuyen_khoan'
   | 'thu_mot_phan';
+
+export type PaymentMethod = 'tien_mat' | 'chuyen_khoan';
+export type PaymentSource = 'manual' | 'ai_receipt';
+
+/** Một lần thu tiền của công việc (Chặng 6B.1: hỗ trợ thu một phần nhiều lần, gộp theo id khi đồng bộ 2 máy) */
+export interface PaymentEntry extends SyncMeta {
+  id: string;
+  amount: number;
+  date: string; // ISO YYYY-MM-DD
+  method: PaymentMethod;
+  source: PaymentSource;
+  note?: string;
+  /** ID dấu vết biên lai (nếu ghi từ AI đọc ảnh chuyển khoản) */
+  receiptFingerprintId?: string;
+  createdAt?: string;
+}
+
+/** Dấu vết biên lai chuyển khoản đã khớp (chống AI xác nhận trùng 1 biên lai 2 lần giữa 2 máy) */
+export interface BankReceiptFingerprint extends SyncMeta {
+  id: string;
+  referenceCode?: string;
+  imageHash?: string;
+  amount: number;
+  transferDateISO?: string;
+  transferTimeHHmm?: string;
+  senderName?: string;
+  content?: string;
+  /** Danh sách ID các việc đã được ghi nhận từ biên lai này */
+  jobIds: string[];
+  /** Tóm tắt hiển thị khi cảnh báo trùng (vd: "A1203 – Nguyễn Văn A (12/12/2026)") */
+  jobSummary: string;
+  createdAt: string;
+}
+
+/** Đếm số tin gửi hàng loạt theo từng ngày & thiết bị (Chặng 6B.1: tổng 2 máy không vượt giới hạn/ngày) */
+export interface DailyBatchSendCount extends SyncMeta {
+  /** Khóa duy nhất `${dateISO}__${deviceId}` */
+  id: string;
+  dateISO: string; // YYYY-MM-DD (giờ VN)
+  deviceId: string;
+  count: number;
+}
 
 export interface BankAccountConfig {
   bankBin: string;
@@ -258,9 +304,11 @@ export interface Job extends SyncMeta {
   soldMachineCreatedId?: string;
   /** Trạng thái thanh toán (Chặng 6B). Việc cũ từ Excel không có trường này mặc định tính là Đã thu */
   paymentStatus?: PaymentStatus;
-  /** Số tiền khách đã trả thực tế (dùng cho Thu một phần; mặc định = collectedAmount nếu đã thu đủ) */
+  /** Lịch sử các lần thu tiền (Chặng 6B.1: nguồn chính tính tổng đã thu & trạng thái; đồng bộ gộp theo id từng lần) */
+  payments?: PaymentEntry[];
+  /** Số tiền khách đã trả thực tế (cache từ payments; mặc định = collectedAmount nếu việc cũ đã thu đủ) */
   paidAmount?: number;
-  /** Ngày nhận tiền (YYYY-MM-DD) */
+  /** Ngày nhận tiền gần nhất (YYYY-MM-DD) */
   paidDate?: string;
   /** Ghi chú thanh toán / mã tham chiếu CK */
   paymentNote?: string;
@@ -268,6 +316,8 @@ export interface Job extends SyncMeta {
   tdsIn?: number;
   /** Chỉ số TDS nước sau lọc (ppm) */
   tdsOut?: number;
+  /** Điểm đo TDS của lần làm này (Chặng 6B.1: Sau màng RO / Vòi cuối / Không rõ) */
+  tdsPoint?: TdsPoint;
   /** Triệu chứng khách báo hỏng (dùng cho Chẩn đoán sự cố & Sổ tay sự cố) */
   symptoms?: string[];
   /** Nguyên nhân thực tế khi đóng việc sửa chữa */
@@ -662,14 +712,22 @@ export interface AppSettings {
   businessProfile?: BusinessProfile;
   /** Đã tự sao lưu JSON 1 lần trước khi nâng lên Dexie v10 (Chặng 6B) */
   stage6bBackedUpAt?: string;
+  /** Đã tự sao lưu JSON 1 lần trước khi nâng lên Dexie v11 (Chặng 6B.1) */
+  stage6b1BackedUpAt?: string;
   /** Tài khoản ngân hàng nhận tiền VietQR (đồng bộ qua sharedSettings) */
   bankAccount?: BankAccountConfig;
-  /** Ngưỡng TDS nước ra cảnh báo kiểm tra màng RO (ppm, mặc định 50) */
+  /** Ngưỡng TDS nước ra cảnh báo kiểm tra màng RO (ppm, mặc định 50 — CHỈ áp dụng cho điểm đo Sau màng RO) */
   tdsMaxThreshold?: number;
-  /** Ngưỡng tăng đột biến TDS nước ra so với lần đo trước (ppm, mặc định 20) */
+  /** Ngưỡng tăng đột biến TDS nước ra so với mốc trung bình máy (ppm, mặc định 20 — áp dụng mọi điểm đo) */
   tdsJumpThreshold?: number;
+  /** Tỷ lệ loại bỏ tối thiểu (1 - ra/vào) cho điểm đo Sau màng RO (%, mặc định 90) */
+  tdsMinRejectionPercent?: number;
   /** Bật/tắt gợi ý tin cảm ơn sau khi làm xong 1–2 ngày (Chặng 6C, mặc định true) */
   thankYouFollowUpEnabled?: boolean;
+  /** Mặc định false: ẩn nhãn riêng tư dưới tên căn ở danh sách & chỉ hiện trong chi tiết khi chạm "Hiện nhãn riêng" */
+  showPrivateTagsDefault?: boolean;
+  /** Giới hạn tối đa số tin gửi hàng loạt mỗi ngày (tính chung cả 2 máy, mặc định 20) */
+  dailyBatchMessageLimit?: number;
 }
 
 export interface SyncDeviceInfo {

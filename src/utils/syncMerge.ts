@@ -8,8 +8,15 @@ import type {
   SyncConflictLog,
   SyncMeta,
 } from '../types/models.ts';
+import {
+  derivePaymentFieldsFromHistory,
+  mergeJobPaymentsById,
+} from './paymentEngine.ts';
 import type { SyncTablesDataset } from './uuidMigration.ts';
 import { slugText } from './reviewEngine.ts';
+
+/** Phiên bản cấu trúc file đồng bộ Google Drive hiện tại (Chặng 6B.1 nâng lên 2) */
+export const CURRENT_SYNC_SCHEMA_VERSION = 2;
 
 export interface SharedAppSettings {
   coreMonths: AppSettings['coreMonths'];
@@ -42,7 +49,10 @@ export interface SharedAppSettings {
   bankAccount?: AppSettings['bankAccount'];
   tdsMaxThreshold?: number;
   tdsJumpThreshold?: number;
+  tdsMinRejectionPercent?: number;
   thankYouFollowUpEnabled?: boolean;
+  showPrivateTagsDefault?: boolean;
+  dailyBatchMessageLimit?: number;
   updatedAt: string;
   deviceId: string;
 }
@@ -51,7 +61,7 @@ export interface SharedAppSettings {
 export type JobPhotoSyncRecord = Omit<JobPhoto, 'blob'>;
 
 export interface DeviceSyncSnapshot {
-  schemaVersion: 1;
+  schemaVersion: number;
   deviceId: string;
   deviceName: string;
   exportedAt: string;
@@ -60,6 +70,61 @@ export interface DeviceSyncSnapshot {
     jobPhotos: JobPhotoSyncRecord[];
   };
   sharedSettings?: SharedAppSettings;
+}
+
+export interface RemoteSchemaCompatibilityResult {
+  compatible: boolean;
+  localSchemaVersion: number;
+  maxRemoteSchemaVersion: number;
+  blockingDevices: Array<{
+    deviceId: string;
+    deviceName: string;
+    remoteSchemaVersion: number;
+  }>;
+  message?: string;
+}
+
+/**
+ * Bảo vệ đồng bộ khác phiên bản (Chặng 6B.1 mục 5):
+ * Nếu bất kỳ file nào trên Drive có schemaVersion > phiên bản app hiện tại -> CHẶN đẩy dữ liệu,
+ * yêu cầu người dùng cập nhật app trước để tránh làm mất dữ liệu / hỏng trường mới.
+ */
+export function checkRemoteSchemaCompatibility(
+  remoteSnapshots: DeviceSyncSnapshot[],
+  localSchemaVersion = CURRENT_SYNC_SCHEMA_VERSION
+): RemoteSchemaCompatibilityResult {
+  const blockingDevices: RemoteSchemaCompatibilityResult['blockingDevices'] = [];
+  let maxRemoteSchemaVersion = localSchemaVersion;
+
+  for (const snap of remoteSnapshots) {
+    const ver = typeof snap?.schemaVersion === 'number' ? snap.schemaVersion : 1;
+    if (ver > maxRemoteSchemaVersion) maxRemoteSchemaVersion = ver;
+    if (ver > localSchemaVersion) {
+      blockingDevices.push({
+        deviceId: snap.deviceId,
+        deviceName: snap.deviceName || snap.deviceId.slice(0, 8),
+        remoteSchemaVersion: ver,
+      });
+    }
+  }
+
+  if (blockingDevices.length > 0) {
+    const names = blockingDevices.map((d) => `${d.deviceName} (v${d.remoteSchemaVersion})`).join(', ');
+    return {
+      compatible: false,
+      localSchemaVersion,
+      maxRemoteSchemaVersion,
+      blockingDevices,
+      message: `Máy này cần cập nhật trước khi đồng bộ (Drive đang dùng cấu trúc mới hơn từ: ${names}).`,
+    };
+  }
+
+  return {
+    compatible: true,
+    localSchemaVersion,
+    maxRemoteSchemaVersion,
+    blockingDevices: [],
+  };
 }
 
 export const CLOCK_SKEW_THRESHOLD_MS = 2 * 60 * 1000; // 2 phút
@@ -143,7 +208,10 @@ export function extractSharedSettings(
     bankAccount: settings.bankAccount ? { ...settings.bankAccount } : undefined,
     tdsMaxThreshold: settings.tdsMaxThreshold,
     tdsJumpThreshold: settings.tdsJumpThreshold,
+    tdsMinRejectionPercent: settings.tdsMinRejectionPercent,
     thankYouFollowUpEnabled: settings.thankYouFollowUpEnabled,
+    showPrivateTagsDefault: settings.showPrivateTagsDefault,
+    dailyBatchMessageLimit: settings.dailyBatchMessageLimit,
     updatedAt: settings.sharedSettingsUpdatedAt || '2020-01-01T00:00:00.000Z',
     deviceId: settings.sharedSettingsDeviceId || deviceId,
   };
@@ -206,8 +274,13 @@ export function mergeSharedSettings(
       bankAccount: remote.bankAccount ?? local.bankAccount,
       tdsMaxThreshold: remote.tdsMaxThreshold ?? local.tdsMaxThreshold,
       tdsJumpThreshold: remote.tdsJumpThreshold ?? local.tdsJumpThreshold,
+      tdsMinRejectionPercent: remote.tdsMinRejectionPercent ?? local.tdsMinRejectionPercent,
       thankYouFollowUpEnabled:
         remote.thankYouFollowUpEnabled ?? local.thankYouFollowUpEnabled,
+      showPrivateTagsDefault:
+        remote.showPrivateTagsDefault ?? local.showPrivateTagsDefault,
+      dailyBatchMessageLimit:
+        remote.dailyBatchMessageLimit ?? local.dailyBatchMessageLimit,
       sharedSettingsUpdatedAt: remote.updatedAt,
       sharedSettingsDeviceId: remote.deviceId,
     },
@@ -232,7 +305,7 @@ export function buildDeviceSnapshot(params: {
   });
 
   return {
-    schemaVersion: 1,
+    schemaVersion: CURRENT_SYNC_SCHEMA_VERSION,
     deviceId,
     deviceName,
     exportedAt,
@@ -287,8 +360,31 @@ function getRecordLabel(table: string, row: Record<string, unknown>): string {
 }
 
 /**
+ * Gộp bản ghi KHÔNG PHÁ HỦY trường vắng mặt (Chặng 6B.1 mục 5):
+ * "không có (undefined / missing key) ≠ rỗng ('', null, 0, false, [])".
+ * - Nếu trường CÓ MẶT trên winner (dù là '' hay false hay 0) -> lấy của winner.
+ * - Nếu trường KHÔNG CÓ (undefined) trên winner nhưng CÓ trên loser -> GIỮ LẠI từ loser!
+ */
+export function mergeRecordPreserveAbsentFields<T extends Record<string, unknown>>(
+  winner: T,
+  loser: T
+): T {
+  const result: Record<string, unknown> = { ...winner };
+  for (const key of Object.keys(loser)) {
+    if (key === 'blob' || key === 'driveUploaded') continue;
+    const winnerHasKey = Object.prototype.hasOwnProperty.call(winner, key);
+    if ((!winnerHasKey || winner[key] === undefined) && loser[key] !== undefined) {
+      result[key] = loser[key];
+    }
+  }
+  return result as T;
+}
+
+/**
  * Gộp 1 bảng theo quy tắc Last-Write-Wins (so updatedAt theo UTC; deleted theo cùng quy tắc).
- * Chống vòng lặp: chỉ trả về `toWriteLocally` cho các bản ghi thực sự thay đổi từ máy khác.
+ * - Không phá hủy trường vắng mặt giữa 2 phiên bản app.
+ * - Riêng bảng `jobs`: gộp mảng `payments` theo `id` từng lần thu, KHÔNG ghi đè cả mảng!
+ * - Chống vòng lặp: chỉ trả về `toWriteLocally` cho các bản ghi thực sự thay đổi so với bản cục bộ.
  */
 export function mergeTableLWW<T extends { id: string } & SyncMeta>(params: {
   tableName: string;
@@ -336,7 +432,11 @@ export function mergeTableLWW<T extends { id: string } & SyncMeta>(params: {
     if (
       localMs === remoteMs &&
       (local.deviceId || '') === (remote.deviceId || '') &&
-      Boolean(local.deleted) === Boolean(remote.deleted)
+      Boolean(local.deleted) === Boolean(remote.deleted) &&
+      isRecordEqualIgnoringLocalOnly(
+        local as unknown as Record<string, unknown>,
+        remote as unknown as Record<string, unknown>
+      )
     ) {
       continue;
     }
@@ -368,18 +468,49 @@ export function mergeTableLWW<T extends { id: string } & SyncMeta>(params: {
       });
     }
 
-    if (remoteWins) {
-      let nextRecord = remote;
-      // Giữ lại Blob ảnh đã tải về cục bộ (nếu ảnh không bị xóa)
-      if (preserveLocalBlob) {
-        const localPhoto = local as unknown as JobPhoto;
-        const remotePhoto = remote as unknown as JobPhoto;
+    const winner = remoteWins ? remote : local;
+    const loser = remoteWins ? local : remote;
+    let nextRecord = mergeRecordPreserveAbsentFields(
+      winner as unknown as Record<string, unknown>,
+      loser as unknown as Record<string, unknown>
+    ) as unknown as T;
+
+    // Riêng bảng `jobs`: gộp lịch sử các lần thu `payments` theo `id` từng lần (KHÔNG ghi đè cả mảng!)
+    if (tableName === 'jobs') {
+      const localJob = local as unknown as Job;
+      const remoteJob = remote as unknown as Job;
+      if (Array.isArray(localJob.payments) || Array.isArray(remoteJob.payments)) {
+        const mergedPayments = mergeJobPaymentsById(localJob.payments, remoteJob.payments) ?? [];
+        const baseJob = nextRecord as unknown as Job;
+        const derived = derivePaymentFieldsFromHistory(
+          baseJob.collectedAmount,
+          mergedPayments,
+          baseJob.paymentStatus
+        );
         nextRecord = {
-          ...remotePhoto,
-          blob: remotePhoto.deleted ? undefined : localPhoto.blob,
-          driveUploaded: remotePhoto.driveUploaded ?? localPhoto.driveUploaded ?? true,
+          ...baseJob,
+          ...derived,
         } as unknown as T;
       }
+    }
+
+    // Giữ lại Blob ảnh đã tải về cục bộ (nếu ảnh không bị xóa)
+    if (preserveLocalBlob) {
+      const localPhoto = local as unknown as JobPhoto;
+      const nextPhoto = nextRecord as unknown as JobPhoto;
+      nextRecord = {
+        ...nextPhoto,
+        blob: nextPhoto.deleted ? undefined : localPhoto.blob,
+        driveUploaded: nextPhoto.driveUploaded ?? localPhoto.driveUploaded ?? true,
+      } as unknown as T;
+    }
+
+    const actuallyChangedLocally = !isRecordEqualIgnoringLocalOnly(
+      local as unknown as Record<string, unknown>,
+      nextRecord as unknown as Record<string, unknown>
+    );
+
+    if (actuallyChangedLocally) {
       mergedMap.set(remote.id, nextRecord);
       toWriteLocally.push(nextRecord);
     }
@@ -433,6 +564,8 @@ export function mergeAllRemoteSnapshots(params: {
     aiLearningExamples: [...(params.localDataset.aiLearningExamples ?? [])],
     aiPeriodicRuns: [...(params.localDataset.aiPeriodicRuns ?? [])],
     troubleshootingLogs: [...(params.localDataset.troubleshootingLogs ?? [])],
+    bankReceiptFingerprints: [...(params.localDataset.bankReceiptFingerprints ?? [])],
+    dailyBatchSendCounts: [...(params.localDataset.dailyBatchSendCounts ?? [])],
     reminderCycles: [...params.localDataset.reminderCycles],
     mergeCandidates: [...params.localDataset.mergeCandidates],
   };
@@ -460,6 +593,8 @@ export function mergeAllRemoteSnapshots(params: {
     aiLearningExamples: new Map(),
     aiPeriodicRuns: new Map(),
     troubleshootingLogs: new Map(),
+    bankReceiptFingerprints: new Map(),
+    dailyBatchSendCounts: new Map(),
     reminderCycles: new Map(),
     mergeCandidates: new Map(),
   };

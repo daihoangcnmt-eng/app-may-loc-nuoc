@@ -9,7 +9,7 @@ export interface SerializedJobPhoto extends Omit<JobPhoto, 'blob'> {
 
 export interface FullBackupPayload {
   app: 'app-may-loc-nuoc';
-  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11;
   exportedAt: string;
   includesPhotos?: boolean;
   tables: {
@@ -31,6 +31,8 @@ export interface FullBackupPayload {
     aiLearningExamples?: unknown[];
     aiPeriodicRuns?: unknown[];
     troubleshootingLogs?: unknown[];
+    bankReceiptFingerprints?: unknown[];
+    dailyBatchSendCounts?: unknown[];
     reminderCycles?: unknown[];
     mergeCandidates: unknown[];
     settings: unknown[];
@@ -75,7 +77,7 @@ export async function createFullBackupJSON(options?: {
 
   const payload: FullBackupPayload = {
     app: 'app-may-loc-nuoc',
-    version: 10,
+    version: 11,
     exportedAt,
     includesPhotos: includePhotos,
     tables: {
@@ -97,6 +99,8 @@ export async function createFullBackupJSON(options?: {
       aiLearningExamples: await active(db.aiLearningExamples.toArray()),
       aiPeriodicRuns: await active(db.aiPeriodicRuns.toArray()),
       troubleshootingLogs: await active(db.troubleshootingLogs.toArray()),
+      bankReceiptFingerprints: await active(db.bankReceiptFingerprints.toArray()),
+      dailyBatchSendCounts: await active(db.dailyBatchSendCounts.toArray()),
       reminderCycles: await active(db.reminderCycles.toArray()),
       mergeCandidates: await active(db.mergeCandidates.toArray()),
       settings: sanitizeSettingsForExport(rawSettings),
@@ -220,6 +224,8 @@ export async function restoreFromBackupJSON(
       db.aiLearningExamples,
       db.aiPeriodicRuns,
       db.troubleshootingLogs,
+      db.bankReceiptFingerprints,
+      db.dailyBatchSendCounts,
       db.reminderCycles,
       db.mergeCandidates,
       db.settings,
@@ -244,6 +250,8 @@ export async function restoreFromBackupJSON(
         aiLearningExamples: stampRestored(t.aiLearningExamples),
         aiPeriodicRuns: stampRestored(t.aiPeriodicRuns),
         troubleshootingLogs: stampRestored(t.troubleshootingLogs),
+        bankReceiptFingerprints: stampRestored(t.bankReceiptFingerprints),
+        dailyBatchSendCounts: stampRestored(t.dailyBatchSendCounts),
         reminderCycles: stampRestored(t.reminderCycles),
         mergeCandidates: stampRestored(t.mergeCandidates),
         ...(hasPhotoTable ? { jobPhotos: restoredPhotos as unknown as Array<Record<string, unknown>> } : {}),

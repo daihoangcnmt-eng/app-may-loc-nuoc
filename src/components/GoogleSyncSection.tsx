@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { DEFAULT_GOOGLE_CLIENT_ID } from '../utils/googleAuth';
 import { formatDateTimeVN } from '../utils/format';
+import { applyPwaUpdate, checkForPwaUpdate } from '../utils/pwaUpdate';
 import {
   runSyncNow,
   signInAndEnableSync,
@@ -140,6 +141,11 @@ export function GoogleSyncSection({ googleClientId, onNotify }: GoogleSyncSectio
           text: 'Cần đăng nhập lại',
           cls: 'bg-rose-100 text-rose-800',
         };
+      case 'needs_app_update':
+        return {
+          text: 'Cần cập nhật app',
+          cls: 'bg-rose-600 text-white',
+        };
       case 'awaiting_merge_confirm':
         return {
           text: 'Chờ xác nhận gộp',
@@ -197,6 +203,39 @@ export function GoogleSyncSection({ googleClientId, onNotify }: GoogleSyncSectio
           </div>
         </div>
       </div>
+
+      {/* Chặn đồng bộ khi máy này có schema thấp hơn file trên Drive (Chặng 6B.1 mục 5) */}
+      {syncState.status === 'needs_app_update' && (
+        <div className="rounded-2xl border-2 border-rose-400 bg-rose-50 p-3.5 text-xs text-rose-950 space-y-2.5">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+            <div>
+              <div className="font-extrabold text-rose-800">
+                Máy này cần cập nhật trước khi đồng bộ
+              </div>
+              <div className="mt-0.5 text-rose-900">
+                {syncState.schemaBlockReason ||
+                  'Máy kia đang dùng phiên bản mới hơn. Đã tạm chặn đẩy dữ liệu để bảo vệ an toàn dữ liệu.'}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={async () => {
+              const res = await checkForPwaUpdate();
+              if (res === 'update_found') {
+                await applyPwaUpdate();
+              } else {
+                window.location.reload();
+              }
+            }}
+            className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-rose-600 text-xs font-extrabold text-white active:bg-rose-700"
+          >
+            <RefreshCw className="h-4 w-4" />
+            Cập nhật ngay
+          </button>
+        </div>
+      )}
 
       {/* Cảnh báo lệch giờ điện thoại (> 2 phút so với giờ Google) */}
       {syncState.clockSkew.hasSkew && (

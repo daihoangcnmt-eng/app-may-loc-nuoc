@@ -8,10 +8,61 @@ import type {
   Referrer,
 } from '../types/models.ts';
 import { diffDaysISO, evaluateMachineCoreDue } from './dueEngine.ts';
-import { getJobRemainingDebt } from './paymentEngine.ts';
+import {
+  getJobRemainingDebt,
+  getLatestPaymentDate,
+  isZeroAmountJob,
+} from './paymentEngine.ts';
 import { evaluateMachineTdsHealth } from './tdsEngine.ts';
 import { stripVietnameseAccents } from './templatesNotebookLogic.ts';
 import { normalizePhoneVN } from './zalo.ts';
+
+export const PUBLIC_CUSTOMER_TAGS: CustomerTag[] = [
+  'khach_quen',
+  'khach_moi',
+  'chu_nhieu_can',
+  'hay_gioi_thieu',
+  'may_can_thay_mang',
+];
+
+export const PRIVATE_CUSTOMER_TAGS: CustomerTag[] = [
+  'khach_so_gia',
+  'cham_thanh_toan',
+  'khach_thue_hay_doi',
+  'tiem_nang_mua_may',
+];
+
+const PRIVATE_TAG_SET = new Set<CustomerTag>(PRIVATE_CUSTOMER_TAGS);
+
+export function isPrivateCustomerTag(tag: CustomerTag): boolean {
+  return PRIVATE_TAG_SET.has(tag);
+}
+
+/** Lọc nhãn hiển thị theo cài đặt riêng tư (mặc định ẩn nhãn riêng tư dưới tên căn) */
+export function filterVisibleApartmentTags(
+  tags: CustomerTag[],
+  showPrivate: boolean
+): CustomerTag[] {
+  if (showPrivate) return tags;
+  return tags.filter((t) => !PRIVATE_TAG_SET.has(t));
+}
+
+/**
+ * Loại bỏ tuyệt đối mọi nhãn riêng tư (cả nhãn tiếng Việt lẫn mã key) khỏi văn bản ngữ cảnh
+ * trước khi đưa vào prompt AI soạn tin gửi khách, phiếu dịch vụ hoặc đối soát!
+ */
+export function stripPrivateCustomerTagsFromText(text: string): string {
+  if (!text) return '';
+  let out = text;
+  for (const tag of PRIVATE_CUSTOMER_TAGS) {
+    const label = CUSTOMER_TAG_LABELS[tag];
+    const escapedLabel = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const escapedKey = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    out = out.replace(new RegExp(escapedLabel, 'gi'), '');
+    out = out.replace(new RegExp(`\\b${escapedKey}\\b`, 'gi'), '');
+  }
+  return out.replace(/\s{2,}/g, ' ').replace(/,\s*,/g, ',').trim();
+}
 
 export const ALL_CUSTOMER_TAGS: CustomerTag[] = [
   'khach_quen',
@@ -177,12 +228,14 @@ export function evaluateApartmentTags(params: {
     }
   }
 
-  // 5. Chậm thanh toán (đang còn nợ > 3 ngày sau ngày làm HOẶC từng trả trễ > 7 ngày)
+  // 5. Chậm thanh toán (dùng duy nhất paymentEngine; việc 0đ KHÔNG BAO GIỜ bị gắn Chậm thanh toán)
   const hasSlowPayment = aptJobs.some((j) => {
+    if (isZeroAmountJob(j)) return false;
     const rem = getJobRemainingDebt(j);
     const baseDate = j.executionDate || j.scheduledDate || j.contactDate || '';
     if (rem > 0 && baseDate && diffDaysISO(baseDate, todayISO) >= 3) return true;
-    if (j.paidDate && baseDate && diffDaysISO(baseDate, j.paidDate) > 7) return true;
+    const latestPaidDate = getLatestPaymentDate(j);
+    if (latestPaidDate && baseDate && diffDaysISO(baseDate, latestPaidDate) > 7) return true;
     return false;
   });
   if (hasSlowPayment) {

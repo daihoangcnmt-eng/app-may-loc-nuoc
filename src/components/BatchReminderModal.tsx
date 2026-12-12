@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
+  AlertTriangle,
   CheckCircle2,
   ChevronRight,
   Copy,
@@ -14,6 +15,11 @@ import {
 import { db } from '../db/database';
 import { DEFAULT_SETTINGS } from '../data/defaultCatalog';
 import type { Material, MessageTemplate, ServicePackage } from '../types/models';
+import { recordBatchMessageSentInDb } from '../utils/batchLimitDb';
+import {
+  computeDailyBatchSendStatus,
+  getTodayDateISOVN,
+} from '../utils/batchLimitEngine';
 import type { EnrichedDueItem } from '../utils/dueEngine';
 import { formatOverdueLabel } from '../utils/dueEngine';
 import { CORE_GROUP_LABELS, ROLE_LABELS } from '../utils/format';
@@ -50,6 +56,17 @@ export function BatchReminderModal({
   onNotify,
 }: BatchReminderModalProps) {
   const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
+  const todayDateVN = getTodayDateISOVN();
+  const batchCountsToday =
+    useLiveQuery(
+      () => db.dailyBatchSendCounts.where('dateISO').equals(todayDateVN).toArray(),
+      [todayDateVN]
+    ) ?? [];
+  const batchLimitStatus = computeDailyBatchSendStatus({
+    counts: batchCountsToday,
+    dateISO: todayDateVN,
+    limit: settings.dailyBatchMessageLimit,
+  });
 
   // Cố định danh sách ngay khi mở để không bị nhảy vị trí khi ghi Dexie
   const [snapshot] = useState<EnrichedDueItem[]>(() => [...queue]);
@@ -147,11 +164,23 @@ export function BatchReminderModal({
 
   async function handleMarkAndNext() {
     if (!current || busy) return;
+    if (batchLimitStatus.isLimitReached) {
+      onNotify(
+        `Đã đạt giới hạn gửi hàng loạt hôm nay (${batchLimitStatus.usedToday}/${batchLimitStatus.limit} tin trên cả 2 máy). Dừng tại đây để bảo vệ tài khoản Zalo!`
+      );
+      return;
+    }
     setBusy(true);
     try {
       await markReminderSent(current);
+      const nextStatus = await recordBatchMessageSentInDb(settings.dailyBatchMessageLimit);
       setRemindedCount((c) => c + 1);
       setIndex((i) => i + 1);
+      if (nextStatus.isLimitReached) {
+        onNotify(
+          `Đã đạt giới hạn ${nextStatus.limit} tin hàng loạt hôm nay (tính chung cả 2 máy) — tạm dừng gửi tiếp.`
+        );
+      }
     } finally {
       setBusy(false);
     }
@@ -176,6 +205,8 @@ export function BatchReminderModal({
               {isFinished
                 ? 'Đã đi hết danh sách!'
                 : `Khách ${index + 1} / ${snapshot.length} • Đã nhắc: ${remindedCount}`}
+              {' • '}
+              Hôm nay: {batchLimitStatus.usedToday}/{batchLimitStatus.limit} tin (2 máy)
             </p>
           </div>
           <button
@@ -197,7 +228,32 @@ export function BatchReminderModal({
 
       {/* Nội dung */}
       <main className="mx-auto flex w-full max-w-md flex-1 flex-col overflow-y-auto px-4 py-4">
-        {isFinished ? (
+        {!isFinished && batchLimitStatus.isLimitReached ? (
+          <div className="my-auto rounded-3xl border-2 border-amber-400 bg-amber-50 p-6 text-center shadow-sm space-y-4">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
+              <AlertTriangle className="h-8 w-8" />
+            </div>
+            <div>
+              <h3 className="text-lg font-extrabold text-amber-950">
+                Đã đạt giới hạn gửi hàng loạt hôm nay
+              </h3>
+              <p className="mt-1.5 text-sm text-amber-900">
+                Cả 2 máy đã gửi <strong>{batchLimitStatus.usedToday}/{batchLimitStatus.limit} tin</strong> hôm nay.
+                App tạm dừng gửi hàng loạt để bảo vệ tài khoản Zalo (mỗi tin luôn do anh tự bấm gửi trong Zalo).
+              </p>
+              <p className="mt-1 text-xs text-amber-800">
+                Có thể chỉnh mức giới hạn trong Cài đặt nếu cần.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex h-12 w-full items-center justify-center rounded-2xl bg-amber-600 text-sm font-extrabold text-white active:bg-amber-700"
+            >
+              Đóng danh sách
+            </button>
+          </div>
+        ) : isFinished ? (
           <div className="my-auto rounded-3xl border border-emerald-200 bg-white p-6 text-center shadow-sm space-y-4">
             <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-3xl bg-emerald-100 text-emerald-700">
               <CheckCircle2 className="h-9 w-9" />
@@ -423,7 +479,7 @@ export function BatchReminderModal({
       </main>
 
       {/* Thanh hành động cố định ở đáy */}
-      {!isFinished && (
+      {!isFinished && !batchLimitStatus.isLimitReached && (
         <div className="fixed bottom-0 left-0 right-0 border-t border-slate-200 bg-white p-3 safe-bottom">
           <div className="mx-auto flex max-w-md gap-2.5">
             <button

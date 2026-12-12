@@ -23,6 +23,7 @@ import {
   CUSTOMER_TAG_COLORS,
   CUSTOMER_TAG_LABELS,
   evaluateApartmentTags,
+  filterVisibleApartmentTags,
 } from '../utils/customerTagEngine';
 import {
   apartmentHasReferrer,
@@ -472,19 +473,26 @@ export function ApartmentsView({
                       </div>
                     )}
 
-                    {/* Nhãn phân loại khách hàng (Chặng 6C) */}
-                    {row.tags.length > 0 && (
-                      <div className="mt-1.5 flex flex-wrap gap-1">
-                        {row.tags.slice(0, 4).map((t) => (
-                          <span
-                            key={t}
-                            className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${CUSTOMER_TAG_COLORS[t]}`}
-                          >
-                            {CUSTOMER_TAG_LABELS[t]}
-                          </span>
-                        ))}
-                      </div>
-                    )}
+                    {/* Nhãn phân loại khách hàng (Chặng 6B.1: mặc định ẩn nhãn riêng tư dưới tên căn, trừ khi bật trong Cài đặt) */}
+                    {(() => {
+                      const visibleTags = filterVisibleApartmentTags(
+                        row.tags,
+                        Boolean(settings.showPrivateTagsDefault)
+                      );
+                      if (visibleTags.length === 0) return null;
+                      return (
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {visibleTags.slice(0, 4).map((t) => (
+                            <span
+                              key={t}
+                              className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${CUSTOMER_TAG_COLORS[t]}`}
+                            >
+                              {CUSTOMER_TAG_LABELS[t]}
+                            </span>
+                          ))}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <ChevronRight className="mt-1 h-5 w-5 shrink-0 text-slate-400" />

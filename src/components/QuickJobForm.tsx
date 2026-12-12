@@ -38,10 +38,13 @@ import type {
   Machine,
   MachineProduct,
   Material,
+  PaymentEntry,
+  PaymentMethod,
   PaymentStatus,
   Referrer,
   ServicePackage,
   ServiceType,
+  TdsPoint,
 } from '../types/models';
 import { normalizeUnitCode } from '../utils/excelImporter';
 import { buildZaloAutoKeyword, normalizePhoneVN } from '../utils/zalo';
@@ -87,7 +90,20 @@ import { ServiceReceiptModal } from './ServiceReceiptModal';
 import { TroubleshooterModal } from './TroubleshooterModal';
 import { getAiAvailability, runTdsReaderAI } from '../ai/aiActions';
 import { compressImageForAI } from '../utils/photoUtils';
-import { getEffectivePaymentStatus, PAYMENT_STATUS_LABELS } from '../utils/paymentEngine';
+import {
+  createDefaultNewJobPaymentStatus,
+  derivePaymentFieldsFromHistory,
+  getActivePaymentEntries,
+  materializeJobPayments,
+  PAYMENT_METHOD_LABELS,
+  PAYMENT_SOURCE_LABELS,
+  PAYMENT_STATUS_LABELS,
+} from '../utils/paymentEngine';
+import {
+  evaluateSingleTdsPreview,
+  resolveJobTdsPoint,
+  TDS_POINT_LABELS,
+} from '../utils/tdsEngine';
 import { buildDefaultTransferNote } from '../utils/vietqr';
 import type { QuickJobPrefill } from './TodayView';
 
@@ -243,13 +259,19 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
   const [executionDate, setExecutionDate] = useState(todayISO());
   const [notes, setNotes] = useState(prefill?.notes || '');
 
-  // Chặng 6B: Thanh toán, Chỉ số TDS, Chẩn đoán sự cố & Phiếu dịch vụ
-  const [paymentStatus, setPaymentStatus] = useState<PaymentStatus>('chua_thu');
-  const [paymentTouched, setPaymentTouched] = useState(false);
-  const [paidAmountInput, setPaidAmountInput] = useState('');
-  const [paidDate, setPaidDate] = useState(todayISO());
+  // Chặng 6B + 6B.1: Lịch sử thu tiền (nhiều lần), Điểm đo TDS theo từng máy, Chẩn đoán sự cố & Phiếu dịch vụ
+  const [paymentEntries, setPaymentEntries] = useState<PaymentEntry[]>([]);
+  const [paymentEntriesInitialized, setPaymentEntriesInitialized] = useState(false);
+  const [showAddPaymentRow, setShowAddPaymentRow] = useState(false);
+  const [editingPaymentId, setEditingPaymentId] = useState<string | null>(null);
+  const [payDraftAmount, setPayDraftAmount] = useState('');
+  const [payDraftDate, setPayDraftDate] = useState(todayISO());
+  const [payDraftMethod, setPayDraftMethod] = useState<PaymentMethod>('tien_mat');
+  const [payDraftNote, setPayDraftNote] = useState('');
   const [tdsInInput, setTdsInInput] = useState('');
   const [tdsOutInput, setTdsOutInput] = useState('');
+  const [tdsPoint, setTdsPoint] = useState<TdsPoint>('sau_mang_ro');
+  const [tdsPointTouched, setTdsPointTouched] = useState(false);
   const [tdsAiBusy, setTdsAiBusy] = useState(false);
   const tdsFileRef = useRef<HTMLInputElement>(null);
   const [symptoms, setSymptoms] = useState<string[]>(prefill?.symptoms ?? []);
@@ -340,16 +362,22 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
       setExecutionDate(existing.executionDate || todayISO());
       setNotes(existing.notes ?? '');
       setLoadedExistingJob(existing);
-      setPaymentStatus(getEffectivePaymentStatus(existing));
-      setPaymentTouched(true);
-      setPaidAmountInput(
-        typeof existing.paidAmount === 'number' && existing.paidAmount > 0
-          ? String(existing.paidAmount)
-          : ''
+      setPaymentEntries(
+        materializeJobPayments(existing, { deviceId: getLocalDeviceId() })
       );
-      setPaidDate(existing.paidDate || existing.executionDate || todayISO());
+      setPaymentEntriesInitialized(true);
       setTdsInInput(typeof existing.tdsIn === 'number' ? String(existing.tdsIn) : '');
       setTdsOutInput(typeof existing.tdsOut === 'number' ? String(existing.tdsOut) : '');
+      if (existing.tdsPoint) {
+        setTdsPoint(existing.tdsPoint);
+        setTdsPointTouched(true);
+      } else if (typeof existing.tdsIn === 'number' || typeof existing.tdsOut === 'number') {
+        setTdsPoint(resolveJobTdsPoint(existing));
+        setTdsPointTouched(true);
+      } else {
+        const mac = existing.machineId ? await db.machines.get(existing.machineId) : undefined;
+        setTdsPoint(mac?.defaultTdsPoint ?? 'sau_mang_ro');
+      }
       setSymptoms(existing.symptoms ?? []);
       setActualCause(existing.actualCause ?? '');
       setSuggestedMaterialIds(existing.suggestedMaterialIds ?? []);
@@ -506,6 +534,15 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
     () => machines.filter((m) => m.apartmentId === selectedAptId),
     [machines, selectedAptId]
   );
+
+  // Tự động nhớ Điểm đo TDS mặc định của máy đang chọn (Chặng 6B.1 mục 4)
+  useEffect(() => {
+    if (tdsPointTouched || !selectedMachineId) return;
+    const mac = machines.find((m) => m.id === selectedMachineId);
+    if (mac?.defaultTdsPoint) {
+      setTdsPoint(mac.defaultTdsPoint);
+    }
+  }, [selectedMachineId, machines, tdsPointTouched]);
 
   // Tự động chọn máy & khách mặc định khi chọn căn hộ có sẵn
   useEffect(() => {
@@ -920,21 +957,16 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
         tdsOutInput.trim() !== '' && Number.isFinite(Number(tdsOutInput))
           ? Math.max(0, Math.round(Number(tdsOutInput)))
           : undefined;
+      const hasAnyTds = parsedTdsIn !== undefined || parsedTdsOut !== undefined;
 
-      // Xác định trạng thái thanh toán hợp lý: giữ nguyên nếu người dùng đã chọn, nếu việc mới sang Đã xong mà chưa đụng -> Đã thu tiền mặt
-      const resolvedPaymentStatus: PaymentStatus = paymentTouched
-        ? paymentStatus
-        : status === 'da_xong'
-          ? 'da_thu_tien_mat'
-          : 'chua_thu';
-      const resolvedPaidAmount =
-        resolvedPaymentStatus === 'da_thu_tien_mat' || resolvedPaymentStatus === 'da_chuyen_khoan'
-          ? collectedNum
-          : resolvedPaymentStatus === 'thu_mot_phan'
-            ? Math.min(collectedNum, Math.max(0, Number(paidAmountInput.replace(/[^\d]/g, '')) || 0))
-            : 0;
-      const resolvedPaidDate =
-        resolvedPaymentStatus === 'chua_thu' ? undefined : paidDate || executionDate || todayISO();
+      // Chặng 6B.1: NGUỒN TÍNH THANH TOÁN DUY NHẤT (paymentEngine)
+      // - Việc mới có tổng > 0 mặc định 'chua_thu' (0 lần thu); việc 0đ không tính công nợ.
+      // - Tổng đã thu & trạng thái tự suy 100% từ mảng `payments`.
+      const derivedPayment = derivePaymentFieldsFromHistory(
+        collectedNum,
+        paymentEntries,
+        createDefaultNewJobPaymentStatus(collectedNum)
+      );
 
       const jobRecord: Job = {
         ...(existingJob ?? {}),
@@ -957,11 +989,13 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
         totalCost: effectiveCost,
         totalRefPrice: itemsRefSum,
         collectedAmount: collectedNum,
-        paymentStatus: resolvedPaymentStatus,
-        paidAmount: resolvedPaidAmount,
-        paidDate: resolvedPaidDate,
+        payments: derivedPayment.payments,
+        paymentStatus: derivedPayment.paymentStatus,
+        paidAmount: derivedPayment.paidAmount,
+        paidDate: derivedPayment.paidDate,
         tdsIn: parsedTdsIn,
         tdsOut: parsedTdsOut,
+        tdsPoint: hasAnyTds ? tdsPoint : existingJob?.tdsPoint,
         symptoms: symptoms.length > 0 ? symptoms : undefined,
         actualCause: actualCause.trim() || undefined,
         suggestedMaterialIds: suggestedMaterialIds.length > 0 ? suggestedMaterialIds : undefined,
@@ -983,6 +1017,11 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
 
       await db.jobs.put(jobRecord);
       setLoadedExistingJob(jobRecord);
+
+      // Nhớ điểm đo TDS mặc định cho chính máy này (Chặng 6B.1 mục 4)
+      if (hasAnyTds && machineId && tdsPoint !== 'khong_ro') {
+        await db.machines.update(machineId, { defaultTdsPoint: tdsPoint });
+      }
 
       // Chặng 6B: Nếu đóng việc Sửa chữa có "Nguyên nhân thực tế" -> tự lưu vào Sổ tay sự cố (troubleshootingLogs)
       if (actualCause.trim() && (status === 'da_xong' || serviceTypes.includes('sua_chua'))) {
@@ -2105,96 +2144,335 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
           />
         </div>
 
-        {/* Chặng 6B: Thanh toán & QR chuyển khoản */}
-        <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-3 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800">
-              <Wallet className="h-4 w-4 text-emerald-600" />
-              Trạng thái thanh toán
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowQrModal(true)}
-              className="flex items-center gap-1 rounded-xl bg-sky-600 px-3 py-1.5 text-[11px] font-extrabold text-white active:bg-sky-700"
-            >
-              <QrCode className="h-3.5 w-3.5" />
-              QR chuyển khoản
-            </button>
-          </div>
-          <div className="grid grid-cols-2 gap-1.5">
-            {(
-              [
-                'chua_thu',
-                'da_thu_tien_mat',
-                'da_chuyen_khoan',
-                'thu_mot_phan',
-              ] as PaymentStatus[]
-            ).map((ps) => (
-              <button
-                key={ps}
-                type="button"
-                onClick={() => {
-                  setPaymentStatus(ps);
-                  setPaymentTouched(true);
-                  if (ps !== 'chua_thu' && !paidDate) setPaidDate(todayISO());
-                }}
-                className={`rounded-xl border px-2.5 py-2 text-xs font-bold transition ${
-                  (paymentTouched ? paymentStatus : status === 'da_xong' ? 'da_thu_tien_mat' : 'chua_thu') === ps
-                    ? ps === 'chua_thu'
-                      ? 'border-rose-500 bg-rose-50 text-rose-800'
-                      : ps === 'thu_mot_phan'
-                        ? 'border-amber-500 bg-amber-50 text-amber-800'
-                        : 'border-emerald-500 bg-emerald-50 text-emerald-800'
-                    : 'border-slate-200 bg-white text-slate-600'
-                }`}
-              >
-                {PAYMENT_STATUS_LABELS[ps]}
-              </button>
-            ))}
-          </div>
+        {/* Chặng 6B + 6B.1: Thanh toán nhiều lần & QR chuyển khoản (nguồn tính duy nhất: paymentEngine) */}
+        {(() => {
+          const derivedPay = derivePaymentFieldsFromHistory(
+            collectedNum,
+            paymentEntries,
+            createDefaultNewJobPaymentStatus(collectedNum)
+          );
+          const activePayEntries = getActivePaymentEntries({ payments: paymentEntries });
+          const remainingDebt = Math.max(0, collectedNum - derivedPay.paidAmount);
+          const isZero = collectedNum <= 0;
 
-          {paymentTouched && paymentStatus === 'thu_mot_phan' && (
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="mb-1 block text-[11px] font-bold text-slate-600">
-                  Số đã thu (đ)
-                </label>
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  value={paidAmountInput}
-                  onChange={(e) => setPaidAmountInput(e.target.value)}
-                  placeholder="VD: 200000"
-                  className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-bold text-slate-600">Ngày thu</label>
-                <input
-                  type="date"
-                  value={paidDate}
-                  onChange={(e) => setPaidDate(e.target.value)}
-                  className="h-10 w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-bold"
-                />
-              </div>
-            </div>
-          )}
+          const handleQuickPayMode = (target: PaymentStatus) => {
+            const devId = getLocalDeviceId();
+            const now = new Date().toISOString();
+            const baseDate = executionDate || todayISO();
+            if (target === 'chua_thu') {
+              // Xóa mềm mọi lần thu hiện có để đồng bộ 2 máy an toàn
+              setPaymentEntries((prev) =>
+                prev.map((p) => ({ ...p, deleted: true, updatedAt: now, deviceId: devId }))
+              );
+              setShowAddPaymentRow(false);
+              return;
+            }
+            if (target === 'thu_mot_phan') {
+              setEditingPaymentId(null);
+              setPayDraftAmount(remainingDebt > 0 ? String(Math.round(remainingDebt / 2)) : '');
+              setPayDraftDate(baseDate);
+              setPayDraftMethod('tien_mat');
+              setPayDraftNote('');
+              setShowAddPaymentRow(true);
+              return;
+            }
+            // Đã thu tiền mặt / Đã chuyển khoản -> thêm 1 lần thu phần còn thiếu (nếu chưa đủ)
+            const method: PaymentMethod =
+              target === 'da_chuyen_khoan' ? 'chuyen_khoan' : 'tien_mat';
+            if (remainingDebt > 0) {
+              setPaymentEntries((prev) => [
+                ...prev,
+                {
+                  id: newUUID(),
+                  amount: remainingDebt,
+                  date: baseDate,
+                  method,
+                  source: 'manual',
+                  createdAt: now,
+                  updatedAt: now,
+                  deviceId: devId,
+                  deleted: false,
+                },
+              ]);
+            } else if (activePayEntries.length > 0) {
+              // Đổi phương thức lần thu cuối cùng
+              const lastId = activePayEntries[activePayEntries.length - 1].id;
+              setPaymentEntries((prev) =>
+                prev.map((p) =>
+                  p.id === lastId ? { ...p, method, updatedAt: now, deviceId: devId } : p
+                )
+              );
+            }
+            setShowAddPaymentRow(false);
+          };
 
-          {paymentTouched &&
-            (paymentStatus === 'da_thu_tien_mat' || paymentStatus === 'da_chuyen_khoan') && (
+          const handleSavePaymentEntryDraft = () => {
+            const amt = Math.max(0, Math.round(Number(payDraftAmount.replace(/[^\d]/g, '')) || 0));
+            if (amt <= 0) {
+              onNotify('Hãy nhập số tiền thu lớn hơn 0đ.');
+              return;
+            }
+            const devId = getLocalDeviceId();
+            const now = new Date().toISOString();
+            if (editingPaymentId) {
+              setPaymentEntries((prev) =>
+                prev.map((p) =>
+                  p.id === editingPaymentId
+                    ? {
+                        ...p,
+                        amount: amt,
+                        date: payDraftDate || todayISO(),
+                        method: payDraftMethod,
+                        note: payDraftNote.trim() || undefined,
+                        updatedAt: now,
+                        deviceId: devId,
+                      }
+                    : p
+                )
+              );
+            } else {
+              setPaymentEntries((prev) => [
+                ...prev,
+                {
+                  id: newUUID(),
+                  amount: amt,
+                  date: payDraftDate || todayISO(),
+                  method: payDraftMethod,
+                  source: 'manual',
+                  note: payDraftNote.trim() || undefined,
+                  createdAt: now,
+                  updatedAt: now,
+                  deviceId: devId,
+                  deleted: false,
+                },
+              ]);
+            }
+            setEditingPaymentId(null);
+            setShowAddPaymentRow(false);
+            setPayDraftAmount('');
+            setPayDraftNote('');
+          };
+
+          return (
+            <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-3 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <label className="text-[11px] font-semibold text-slate-600">Ngày thu tiền:</label>
-                <input
-                  type="date"
-                  value={paidDate}
-                  onChange={(e) => setPaidDate(e.target.value)}
-                  className="h-9 rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-bold"
-                />
+                <span className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800">
+                  <Wallet className="h-4 w-4 text-emerald-600" />
+                  Thanh toán ({isZero ? '0đ — không công nợ' : PAYMENT_STATUS_LABELS[derivedPay.paymentStatus]})
+                </span>
+                {!isZero && remainingDebt > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowQrModal(true)}
+                    className="flex items-center gap-1 rounded-xl bg-sky-600 px-3 py-1.5 text-[11px] font-extrabold text-white active:bg-sky-700"
+                  >
+                    <QrCode className="h-3.5 w-3.5" />
+                    QR chuyển khoản
+                  </button>
+                )}
               </div>
-            )}
-        </div>
 
-        {/* Chặng 6B: Chỉ số TDS nước vào / nước ra + AI đọc bút TDS */}
+              {isZero ? (
+                <p className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-[11px] font-semibold text-slate-500">
+                  Việc 0đ (bảo hành / miễn phí): không tính công nợ, không vào danh sách Chưa thu tiền và không tạo mã QR.
+                </p>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        'chua_thu',
+                        'da_thu_tien_mat',
+                        'da_chuyen_khoan',
+                        'thu_mot_phan',
+                      ] as PaymentStatus[]
+                    ).map((ps) => (
+                      <button
+                        key={ps}
+                        type="button"
+                        onClick={() => handleQuickPayMode(ps)}
+                        className={`rounded-xl border px-2.5 py-2 text-xs font-bold transition ${
+                          derivedPay.paymentStatus === ps
+                            ? ps === 'chua_thu'
+                              ? 'border-rose-500 bg-rose-50 text-rose-800'
+                              : ps === 'thu_mot_phan'
+                                ? 'border-amber-500 bg-amber-50 text-amber-800'
+                                : 'border-emerald-500 bg-emerald-50 text-emerald-800'
+                            : 'border-slate-200 bg-white text-slate-600'
+                        }`}
+                      >
+                        {PAYMENT_STATUS_LABELS[ps]}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Tóm tắt Đã thu / Còn nợ + nút Thêm lần thu */}
+                  <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs">
+                    <div>
+                      <span className="text-slate-500">Đã thu: </span>
+                      <strong className="text-emerald-700">{formatMoney(derivedPay.paidAmount)}</strong>
+                      <span className="mx-1.5 text-slate-300">|</span>
+                      <span className="text-slate-500">Còn nợ: </span>
+                      <strong className={remainingDebt > 0 ? 'text-rose-600' : 'text-slate-700'}>
+                        {formatMoney(remainingDebt)}
+                      </strong>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingPaymentId(null);
+                        setPayDraftAmount(remainingDebt > 0 ? String(remainingDebt) : '');
+                        setPayDraftDate(executionDate || todayISO());
+                        setPayDraftMethod('chuyen_khoan');
+                        setPayDraftNote('');
+                        setShowAddPaymentRow((v) => !v);
+                      }}
+                      className="rounded-lg bg-sky-50 px-2 py-1 text-[11px] font-extrabold text-sky-700"
+                    >
+                      + Thêm lần thu
+                    </button>
+                  </div>
+
+                  {/* Lịch sử các lần thu (sửa / xóa từng lần có xác nhận) */}
+                  {activePayEntries.length > 0 && (
+                    <div className="space-y-1.5">
+                      {activePayEntries.map((entry) => (
+                        <div
+                          key={entry.id}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <strong className="text-emerald-700">{formatMoney(entry.amount)}</strong>
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">
+                                {PAYMENT_METHOD_LABELS[entry.method]}
+                              </span>
+                              <span className="text-[10px] text-slate-500">
+                                {formatDateVN(entry.date)} • {PAYMENT_SOURCE_LABELS[entry.source]}
+                              </span>
+                            </div>
+                            {entry.note && (
+                              <p className="truncate text-[10px] text-slate-500">{entry.note}</p>
+                            )}
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingPaymentId(entry.id);
+                                setPayDraftAmount(String(entry.amount));
+                                setPayDraftDate(entry.date);
+                                setPayDraftMethod(entry.method);
+                                setPayDraftNote(entry.note || '');
+                                setShowAddPaymentRow(true);
+                              }}
+                              className="rounded-lg bg-slate-100 p-1.5 text-slate-600 active:bg-slate-200"
+                              aria-label="Sửa lần thu"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (
+                                  !window.confirm(
+                                    `Xác nhận xóa lần thu ${formatMoney(entry.amount)} ngày ${formatDateVN(entry.date)}?`
+                                  )
+                                ) {
+                                  return;
+                                }
+                                const devId = getLocalDeviceId();
+                                const now = new Date().toISOString();
+                                setPaymentEntries((prev) =>
+                                  prev.map((p) =>
+                                    p.id === entry.id
+                                      ? { ...p, deleted: true, updatedAt: now, deviceId: devId }
+                                      : p
+                                  )
+                                );
+                              }}
+                              className="rounded-lg bg-rose-50 p-1.5 text-rose-600 active:bg-rose-100"
+                              aria-label="Xóa lần thu"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Form thêm / sửa 1 lần thu */}
+                  {showAddPaymentRow && (
+                    <div className="rounded-xl border border-amber-300 bg-amber-50/70 p-2.5 space-y-2">
+                      <div className="flex items-center justify-between text-[11px] font-extrabold text-amber-900">
+                        <span>{editingPaymentId ? 'Sửa lần thu' : 'Ghi thêm lần thu tiền'}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowAddPaymentRow(false);
+                            setEditingPaymentId(null);
+                          }}
+                          className="text-slate-500"
+                        >
+                          Đóng
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          value={payDraftAmount}
+                          onChange={(e) => setPayDraftAmount(e.target.value)}
+                          placeholder="Số tiền (đ)"
+                          className="h-10 rounded-xl border border-slate-300 bg-white px-2.5 text-sm font-bold"
+                        />
+                        <input
+                          type="date"
+                          value={payDraftDate}
+                          onChange={(e) => setPayDraftDate(e.target.value)}
+                          className="h-10 rounded-xl border border-slate-300 bg-white px-2 text-xs font-bold"
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(['tien_mat', 'chuyen_khoan'] as PaymentMethod[]).map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => setPayDraftMethod(m)}
+                            className={`h-9 rounded-xl border text-xs font-bold ${
+                              payDraftMethod === m
+                                ? 'border-emerald-600 bg-emerald-600 text-white'
+                                : 'border-slate-200 bg-white text-slate-700'
+                            }`}
+                          >
+                            {PAYMENT_METHOD_LABELS[m]}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        type="text"
+                        value={payDraftNote}
+                        onChange={(e) => setPayDraftNote(e.target.value)}
+                        placeholder="Ghi chú (tùy chọn, vd: Đợt 1 đặt cọc)"
+                        className="h-9 w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleSavePaymentEntryDraft}
+                        className="h-10 w-full rounded-xl bg-emerald-600 text-xs font-extrabold text-white active:bg-emerald-700"
+                      >
+                        {editingPaymentId ? 'Cập nhật lần thu' : 'Lưu lần thu này'}
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          );
+        })()}
+
+        {/* Chặng 6B + 6B.1: Chỉ số TDS nước vào / nước ra theo Điểm đo + cảnh báo từ tdsEngine */}
         <div className="rounded-2xl border border-cyan-200 bg-cyan-50/50 p-3 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="flex items-center gap-1.5 text-xs font-extrabold text-cyan-900">
@@ -2250,6 +2528,31 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
               </button>
             </div>
           </div>
+
+          {/* Điểm đo TDS (mỗi máy nhớ điểm đo mặc định) */}
+          <div className="space-y-1">
+            <label className="block text-[11px] font-semibold text-cyan-900">Điểm đo TDS</label>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(['sau_mang_ro', 'voi_cuoi', 'khong_ro'] as TdsPoint[]).map((pt) => (
+                <button
+                  key={pt}
+                  type="button"
+                  onClick={() => {
+                    setTdsPoint(pt);
+                    setTdsPointTouched(true);
+                  }}
+                  className={`rounded-xl border px-2 py-1.5 text-[11px] font-bold leading-tight ${
+                    tdsPoint === pt
+                      ? 'border-cyan-600 bg-cyan-600 text-white'
+                      : 'border-cyan-200 bg-white text-cyan-900'
+                  }`}
+                >
+                  {pt === 'voi_cuoi' ? 'Vòi cuối (khoáng)' : TDS_POINT_LABELS[pt]}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="grid grid-cols-2 gap-2">
             <div>
               <label className="mb-1 block text-[11px] font-semibold text-cyan-900">
@@ -2278,11 +2581,25 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
               />
             </div>
           </div>
-          {tdsOutInput.trim() !== '' && Number(tdsOutInput) > (settings.tdsMaxThreshold ?? 50) && (
-            <p className="rounded-xl bg-rose-50 border border-rose-200 px-2.5 py-1.5 text-[11px] font-bold text-rose-700">
-              Cảnh báo: TDS nước ra vượt ngưỡng {settings.tdsMaxThreshold ?? 50} ppm — Nên kiểm tra màng RO!
-            </p>
-          )}
+
+          {tdsOutInput.trim() !== '' && (() => {
+            const preview = evaluateSingleTdsPreview({
+              machineId: selectedMachineId || undefined,
+              draftTdsIn: tdsInInput.trim() !== '' ? Number(tdsInInput) : undefined,
+              draftTdsOut: Number(tdsOutInput),
+              draftTdsPoint: tdsPoint,
+              draftDateISO: executionDate || todayISO(),
+              excludeJobId: prefill?.jobId,
+              jobs: allJobs,
+              settings,
+            });
+            if (!preview.needsRoCheck) return null;
+            return (
+              <p className="rounded-xl bg-rose-50 border border-rose-200 px-2.5 py-1.5 text-[11px] font-bold text-rose-700">
+                Nên kiểm tra màng RO: {preview.warningDetail}
+              </p>
+            );
+          })()}
         </div>
 
         {/* Chặng 6B: Chẩn đoán sự cố & Nguyên nhân thực tế (khi Sửa chữa / Bảo hành) */}
@@ -2419,59 +2736,87 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
         />
       )}
 
-      {/* Modal QR chuyển khoản offline (Chặng 6B) */}
-      {showQrModal && (
-        <VietQrModal
-          bankAccount={settings.bankAccount}
-          initialAmount={
-            paymentTouched && paymentStatus === 'thu_mot_phan'
-              ? Math.max(0, collectedNum - (Number(paidAmountInput.replace(/[^\d]/g, '')) || 0))
-              : collectedNum
-          }
-          initialDescription={buildDefaultTransferNote({
-            unitCode:
+      {/* Modal QR chuyển khoản offline (Chặng 6B + 6B.1: dùng paymentEngine) */}
+      {showQrModal && (() => {
+        const derivedForQr = derivePaymentFieldsFromHistory(
+          collectedNum,
+          paymentEntries,
+          createDefaultNewJobPaymentStatus(collectedNum)
+        );
+        const qrRemaining = Math.max(0, collectedNum - derivedForQr.paidAmount);
+        return (
+          <VietQrModal
+            bankAccount={settings.bankAccount}
+            initialAmount={qrRemaining}
+            initialDescription={buildDefaultTransferNote({
+              unitCode:
+                aptMode === 'existing'
+                  ? selectedApt?.normalizedUnitCode || selectedApt?.unitCode
+                  : newUnitCode,
+              project: aptMode === 'existing' ? selectedApt?.project : newProject,
+              dateISO: status === 'da_xong' ? executionDate : scheduledDate,
+            })}
+            subtitle={
               aptMode === 'existing'
-                ? selectedApt?.normalizedUnitCode || selectedApt?.unitCode
-                : newUnitCode,
-            project: aptMode === 'existing' ? selectedApt?.project : newProject,
-            dateISO: status === 'da_xong' ? executionDate : scheduledDate,
-          })}
-          subtitle={
-            aptMode === 'existing'
-              ? `${selectedApt?.normalizedUnitCode || selectedApt?.unitCode || ''} — ${activeContact?.name || ''}`
-              : `${newUnitCode} — ${newCustomerName}`
-          }
-          onMarkTransferred={() => {
-            setPaymentStatus('da_chuyen_khoan');
-            setPaymentTouched(true);
-            setPaidDate(todayISO());
-            onNotify('Đã chọn trạng thái "Đã chuyển khoản" — bấm Lưu để hoàn tất!');
-          }}
-          onClose={() => setShowQrModal(false)}
-          onNotify={onNotify}
-        />
-      )}
+                ? `${selectedApt?.normalizedUnitCode || selectedApt?.unitCode || ''} — ${activeContact?.name || ''}`
+                : `${newUnitCode} — ${newCustomerName}`
+            }
+            onMarkTransferred={() => {
+              if (qrRemaining > 0) {
+                const now = new Date().toISOString();
+                setPaymentEntries((prev) => [
+                  ...prev,
+                  {
+                    id: newUUID(),
+                    amount: qrRemaining,
+                    date: todayISO(),
+                    method: 'chuyen_khoan',
+                    source: 'manual',
+                    createdAt: now,
+                    updatedAt: now,
+                    deviceId: getLocalDeviceId(),
+                    deleted: false,
+                  },
+                ]);
+              }
+              onNotify('Đã ghi nhận "Đã chuyển khoản" — bấm Lưu để hoàn tất!');
+            }}
+            onClose={() => setShowQrModal(false)}
+            onNotify={onNotify}
+          />
+        );
+      })()}
 
-      {/* Modal Phiếu dịch vụ gửi khách / chủ nhà (Chặng 6B) */}
-      {receiptJob && (
-        <ServiceReceiptModal
-          job={{
-            ...receiptJob,
-            collectedAmount: collectedNum,
-            paymentStatus: paymentTouched ? paymentStatus : receiptJob.paymentStatus,
-            paidAmount:
-              paymentTouched && paymentStatus === 'thu_mot_phan'
-                ? Number(paidAmountInput.replace(/[^\d]/g, '')) || 0
-                : receiptJob.paidAmount,
-            tdsIn: tdsInInput.trim() !== '' ? Number(tdsInInput) : receiptJob.tdsIn,
-            tdsOut: tdsOutInput.trim() !== '' ? Number(tdsOutInput) : receiptJob.tdsOut,
-            warrantyText: warrantyText.trim() || receiptJob.warrantyText,
-            notes: notes.trim() || receiptJob.notes,
-          }}
-          onClose={() => setReceiptJob(null)}
-          onNotify={onNotify}
-        />
-      )}
+      {/* Modal Phiếu dịch vụ gửi khách / chủ nhà (Chặng 6B + 6B.1) */}
+      {receiptJob && (() => {
+        const derivedForReceipt = derivePaymentFieldsFromHistory(
+          collectedNum,
+          paymentEntries,
+          createDefaultNewJobPaymentStatus(collectedNum)
+        );
+        return (
+          <ServiceReceiptModal
+            job={{
+              ...receiptJob,
+              collectedAmount: collectedNum,
+              payments: paymentEntriesInitialized ? derivedForReceipt.payments : receiptJob.payments,
+              paymentStatus: derivedForReceipt.paymentStatus,
+              paidAmount: derivedForReceipt.paidAmount,
+              paidDate: derivedForReceipt.paidDate,
+              tdsIn: tdsInInput.trim() !== '' ? Number(tdsInInput) : receiptJob.tdsIn,
+              tdsOut: tdsOutInput.trim() !== '' ? Number(tdsOutInput) : receiptJob.tdsOut,
+              tdsPoint:
+                tdsInInput.trim() !== '' || tdsOutInput.trim() !== ''
+                  ? tdsPoint
+                  : receiptJob.tdsPoint,
+              warrantyText: warrantyText.trim() || receiptJob.warrantyText,
+              notes: notes.trim() || receiptJob.notes,
+            }}
+            onClose={() => setReceiptJob(null)}
+            onNotify={onNotify}
+          />
+        );
+      })()}
 
       {/* Modal Chẩn đoán sự cố AI (Chặng 6B) */}
       {showTroubleshooter && (

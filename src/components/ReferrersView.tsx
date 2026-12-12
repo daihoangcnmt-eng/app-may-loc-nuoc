@@ -98,6 +98,7 @@ export function ReferrersView({
   const [statementModal, setStatementModal] = useState<{
     referrer: Referrer;
     monthKey: string; // 'YYYY-MM' hoặc 'all'
+    includeCollectedAmount: boolean;
   } | null>(null);
 
   const overview = useMemo(
@@ -362,6 +363,7 @@ export function ReferrersView({
               setStatementModal({
                 referrer,
                 monthKey: todayISO().slice(0, 7),
+                includeCollectedAmount: false,
               })
             }
             className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl border border-indigo-200 bg-indigo-50 text-xs font-extrabold text-indigo-800 active:bg-indigo-100"
@@ -377,6 +379,7 @@ export function ReferrersView({
               apartments,
               contacts,
               monthKey: statementModal.monthKey,
+              includeCollectedAmount: statementModal.includeCollectedAmount,
               businessProfile: settings.businessProfile,
             });
             return (
@@ -424,6 +427,25 @@ export function ReferrersView({
                       className="h-9 flex-1 rounded-xl border border-slate-300 px-2.5 text-xs font-bold"
                     />
                   </div>
+                  <label className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700">
+                    <div>
+                      <div>Hiện tiền thu từng việc</div>
+                      <div className="text-[10px] font-normal text-slate-500">
+                        Mặc định TẮT để không lộ số tiền khách trả
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={statementModal.includeCollectedAmount}
+                      onChange={(e) =>
+                        setStatementModal({
+                          ...statementModal,
+                          includeCollectedAmount: e.target.checked,
+                        })
+                      }
+                      className="h-5 w-5 accent-indigo-600"
+                    />
+                  </label>
                   <div className="max-h-60 overflow-y-auto whitespace-pre-wrap rounded-2xl border border-slate-200 bg-slate-50 p-3 text-xs leading-relaxed text-slate-800">
                     {st.messageText}
                   </div>

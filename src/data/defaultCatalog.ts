@@ -45,6 +45,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   zaloOpenMethodNoPhone: 'E',
   tdsMaxThreshold: 50,
   tdsJumpThreshold: 20,
+  tdsMinRejectionPercent: 90,
+  showPrivateTagsDefault: false,
+  dailyBatchMessageLimit: 20,
   defaultDurations: { ...DEFAULT_SERVICE_DURATIONS },
   workingHours: {
     mon: { ...DEFAULT_WORKING_HOURS.mon },

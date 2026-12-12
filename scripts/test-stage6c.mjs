@@ -119,6 +119,7 @@ console.log('\n=== 1. Bản tin buổi sáng (offline numbers + chống trùng 2
       commissionStatus: 'chua_tra',
       profit: 300_000,
       tdsOut: 65,
+      tdsPoint: 'sau_mang_ro',
       createdAt: '2026-12-11T00:00:00Z',
       updatedAt: '2026-12-11T00:00:00Z',
     },
@@ -340,7 +341,7 @@ console.log('\n=== 3. Phân loại khách theo quy tắc & bảo vệ nhãn sử
   const mac1 = { id: 'm1', apartmentId: 'apt-1', brand: 'Karofi', model: 'U95' };
   const jobs = [
     { id: 'j1', apartmentId: 'apt-1', machineId: 'm1', contactId: 'ct-owner', status: 'da_xong', executionDate: '2026-01-01', collectedAmount: 300_000, totalCost: 90_000, profit: 210_000, commissionAmount: 0, serviceTypes: ['thay_loi'], items: [], coreGroupsReplaced: [], createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' },
-    { id: 'j2', apartmentId: 'apt-1', machineId: 'm1', contactId: 'ct-owner', status: 'da_xong', paymentStatus: 'chua_thu', executionDate: '2026-12-01', collectedAmount: 450_000, totalCost: 150_000, profit: 300_000, commissionAmount: 0, tdsOut: 72, serviceTypes: ['thay_loi'], items: [], coreGroupsReplaced: [], createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' },
+    { id: 'j2', apartmentId: 'apt-1', machineId: 'm1', contactId: 'ct-owner', status: 'da_xong', paymentStatus: 'chua_thu', executionDate: '2026-12-01', collectedAmount: 450_000, totalCost: 150_000, profit: 300_000, commissionAmount: 0, tdsOut: 72, tdsPoint: 'sau_mang_ro', serviceTypes: ['thay_loi'], items: [], coreGroupsReplaced: [], createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' },
   ];
 
   const ev = evaluateApartmentTags({

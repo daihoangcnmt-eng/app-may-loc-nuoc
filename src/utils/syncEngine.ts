@@ -46,6 +46,8 @@ import {
 import {
   analyzeInitialMerge,
   buildDeviceSnapshot,
+  checkRemoteSchemaCompatibility,
+  CURRENT_SYNC_SCHEMA_VERSION,
   mergeAllRemoteSnapshots,
   type ClockSkewEvaluation,
   type DeviceSyncSnapshot,
@@ -69,6 +71,7 @@ export type SyncStatusKind =
   | 'syncing'
   | 'offline_pending'
   | 'needs_reauth'
+  | 'needs_app_update'
   | 'awaiting_merge_confirm'
   | 'error';
 
@@ -89,6 +92,7 @@ export interface SyncEngineState {
   knownDevices: SyncDeviceInfo[];
   logs: SyncLogEntry[];
   lastError?: GoogleAuthErrorInfo | null;
+  schemaBlockReason?: string;
   clockSkew: ClockSkewEvaluation;
   pendingInitialMerge: PendingInitialMergePrompt | null;
 }
@@ -455,6 +459,8 @@ async function applyRemoteWritesToDexie(
         db.aiLearningExamples,
         db.aiPeriodicRuns,
         db.troubleshootingLogs,
+        db.bankReceiptFingerprints,
+        db.dailyBatchSendCounts,
         db.reminderCycles,
         db.mergeCandidates,
         db.settings,
@@ -573,6 +579,33 @@ export async function runSyncNow(options?: {
       } catch (err) {
         console.warn('Bỏ qua file Drive không đọc được:', file.name, err);
       }
+    }
+
+    // Bước 2b: Bảo vệ đồng bộ khác phiên bản (Chặng 6B.1 mục 5)
+    // Nếu file trên Drive có schemaVersion > phiên bản app này -> CHẶN ĐẨY & yêu cầu cập nhật app!
+    const schemaCompat = checkRemoteSchemaCompatibility(
+      remoteSnapshots,
+      CURRENT_SYNC_SCHEMA_VERSION
+    );
+    if (!schemaCompat.compatible) {
+      const msg = schemaCompat.message || 'Máy này cần cập nhật trước khi đồng bộ';
+      updateKnownDevices(devicesFound);
+      appendSyncLog({
+        id: newUUID(),
+        timestamp: new Date().toISOString(),
+        status: 'error',
+        pushedRecords: 0,
+        pulledRecords: 0,
+        photosUploaded: 0,
+        photosDownloaded: 0,
+        conflicts: [],
+        message: msg,
+      });
+      emit({
+        status: 'needs_app_update',
+        schemaBlockReason: msg,
+      });
+      return { ok: false, pushed: 0, pulled: 0, message: msg };
     }
 
     const localDataset = await readAllSyncTables();
@@ -737,6 +770,7 @@ export async function runSyncNow(options?: {
       status: 'synced',
       lastSyncedAt: syncedAtISO,
       lastError: null,
+      schemaBlockReason: undefined,
     });
 
     // Tự động sao lưu 1 lần/ngày lên thư mục Google Drive (im lặng, chỉ chạy nếu đã cấp quyền drive.file & hôm nay chưa máy nào sao lưu)
@@ -819,6 +853,8 @@ export async function resolveInitialMergeChoice(
       aiLearningExamples: [],
       aiPeriodicRuns: [],
       troubleshootingLogs: [],
+      bankReceiptFingerprints: [],
+      dailyBatchSendCounts: [],
       reminderCycles: [],
       mergeCandidates: [],
     };
@@ -851,6 +887,8 @@ export async function resolveInitialMergeChoice(
           db.aiLearningExamples,
           db.aiPeriodicRuns,
           db.troubleshootingLogs,
+          db.bankReceiptFingerprints,
+          db.dailyBatchSendCounts,
           db.reminderCycles,
           db.mergeCandidates,
           db.settings,

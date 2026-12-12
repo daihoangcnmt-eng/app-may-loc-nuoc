@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
+  AlertTriangle,
   CheckCircle2,
   HeartHandshake,
   Loader2,
@@ -13,6 +14,11 @@ import {
 import { db, notifyLocalDataMutated } from '../db/database';
 import { DEFAULT_SETTINGS } from '../data/defaultCatalog';
 import { getAiAvailability, runCareMessageComposerAI } from '../ai/aiActions';
+import { recordBatchMessageSentInDb } from '../utils/batchLimitDb';
+import {
+  computeDailyBatchSendStatus,
+  getTodayDateISOVN,
+} from '../utils/batchLimitEngine';
 import {
   buildCareList,
   CARE_CATEGORY_LABELS,
@@ -46,6 +52,17 @@ export function CareCenterModal({ onClose, onNotify }: CareCenterModalProps) {
   const packages = useLiveQuery(() => db.packages.filter((x) => !x.deleted).toArray(), []) ?? [];
   const materials = useLiveQuery(() => db.materials.filter((x) => !x.deleted).toArray(), []) ?? [];
   const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
+  const todayDateVN = getTodayDateISOVN();
+  const batchCountsToday =
+    useLiveQuery(
+      () => db.dailyBatchSendCounts.where('dateISO').equals(todayDateVN).toArray(),
+      [todayDateVN]
+    ) ?? [];
+  const batchLimitStatus = computeDailyBatchSendStatus({
+    counts: batchCountsToday,
+    dateISO: todayDateVN,
+    limit: settings.dailyBatchMessageLimit,
+  });
 
   const today = todayISO();
   const careItems = useMemo(
@@ -143,7 +160,7 @@ export function CareCenterModal({ onClose, onNotify }: CareCenterModalProps) {
               Nhắc chăm sóc lại ({careItems.length})
             </h2>
             <p className="text-[11px] text-slate-500">
-              Tự lập danh sách • AI soạn tin riêng từng khách
+              Tự lập danh sách • Hôm nay đã gửi hàng loạt: {batchLimitStatus.usedToday}/{batchLimitStatus.limit} tin (2 máy)
             </p>
           </div>
         </div>
@@ -174,15 +191,24 @@ export function CareCenterModal({ onClose, onNotify }: CareCenterModalProps) {
           {filteredItems.length > 0 && !batchQueue && (
             <button
               type="button"
+              disabled={batchLimitStatus.isLimitReached}
               onClick={() => {
+                if (batchLimitStatus.isLimitReached) {
+                  onNotify(
+                    `Đã hết hạn mức ${batchLimitStatus.limit} tin hàng loạt hôm nay (cả 2 máy).`
+                  );
+                  return;
+                }
                 setBatchQueue([...filteredItems]);
                 setBatchIdx(0);
                 setBatchSentCount(0);
               }}
-              className="flex items-center gap-1 rounded-xl bg-sky-600 px-3 py-1.5 text-[11px] font-extrabold text-white active:bg-sky-700"
+              className="flex items-center gap-1 rounded-xl bg-sky-600 px-3 py-1.5 text-[11px] font-extrabold text-white active:bg-sky-700 disabled:opacity-45"
             >
               <Play className="h-3.5 w-3.5" />
-              Gửi hàng loạt ({filteredItems.length})
+              {batchLimitStatus.isLimitReached
+                ? `Hết hạn mức (${batchLimitStatus.usedToday}/${batchLimitStatus.limit})`
+                : `Gửi hàng loạt (${filteredItems.length})`}
             </button>
           )}
         </div>
@@ -222,7 +248,24 @@ export function CareCenterModal({ onClose, onNotify }: CareCenterModalProps) {
       <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2.5">
         {/* Chế độ gửi hàng loạt lần lượt từng khách */}
         {batchQueue ? (
-          batchCurrent ? (
+          batchCurrent && batchLimitStatus.isLimitReached ? (
+            <div className="rounded-3xl border-2 border-amber-400 bg-amber-50 p-5 text-center space-y-3">
+              <AlertTriangle className="mx-auto h-9 w-9 text-amber-600" />
+              <p className="text-base font-extrabold text-amber-950">
+                Đã đạt giới hạn {batchLimitStatus.limit} tin hàng loạt hôm nay (cả 2 máy)
+              </p>
+              <p className="text-xs text-amber-900">
+                App tự dừng gửi hàng loạt để tránh Zalo hạn chế tài khoản. Anh có thể điều chỉnh giới hạn trong Cài đặt.
+              </p>
+              <button
+                type="button"
+                onClick={() => setBatchQueue(null)}
+                className="rounded-xl bg-amber-600 px-5 py-2.5 text-xs font-extrabold text-white"
+              >
+                Quay lại danh sách
+              </button>
+            </div>
+          ) : batchCurrent ? (
             <div className="rounded-3xl border border-sky-200 bg-white p-4 shadow-sm space-y-3">
               <div className="flex items-center justify-between text-xs">
                 <span className="rounded-full bg-sky-100 px-2.5 py-0.5 font-extrabold text-sky-800">
@@ -297,9 +340,17 @@ export function CareCenterModal({ onClose, onNotify }: CareCenterModalProps) {
                 <button
                   type="button"
                   onClick={async () => {
+                    if (batchLimitStatus.isLimitReached) {
+                      onNotify(`Đã đạt giới hạn ${batchLimitStatus.limit} tin hôm nay (cả 2 máy).`);
+                      return;
+                    }
                     await markItemDone(batchCurrent);
+                    const nextSt = await recordBatchMessageSentInDb(settings.dailyBatchMessageLimit);
                     setBatchSentCount((c) => c + 1);
                     setBatchIdx((i) => i + 1);
+                    if (nextSt.isLimitReached) {
+                      onNotify(`Đã đạt giới hạn ${nextSt.limit} tin hàng loạt hôm nay (cả 2 máy).`);
+                    }
                   }}
                   className="flex items-center justify-center gap-1.5 rounded-2xl bg-emerald-600 py-3 text-xs font-extrabold text-white active:bg-emerald-700"
                 >

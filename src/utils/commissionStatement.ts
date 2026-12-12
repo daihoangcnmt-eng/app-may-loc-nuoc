@@ -1,5 +1,5 @@
 import type { Apartment, BusinessProfile, Contact, Job, Referrer } from '../types/models.ts';
-import { formatDateVN, formatMoney } from './format.ts';
+import { formatDateVN, formatMoney, SERVICE_LABELS } from './format.ts';
 import { getJobStatsDate } from './statsEngine.ts';
 import { cleanMessageText } from './textClean.ts';
 
@@ -11,12 +11,31 @@ export interface CommissionStatementResult {
   totalCommission: number;
   paidCommission: number;
   unpaidCommission: number;
+  includeCollectedAmount: boolean;
   messageText: string;
+}
+
+/** Viết tắt tên khách khi căn hộ chưa có mã căn (vd "Nguyễn Văn Hùng" -> "N.V. Hùng") */
+export function abbreviateCustomerName(fullName?: string): string {
+  const parts = (fullName || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'Khách hàng';
+  if (parts.length === 1) return parts[0];
+  const last = parts[parts.length - 1];
+  const initials = parts
+    .slice(0, -1)
+    .map((p) => `${p.charAt(0).toUpperCase()}.`)
+    .join('');
+  return `${initials} ${last}`;
 }
 
 /**
  * Tạo bảng tin nhắn Đối soát hoa hồng tháng (hoặc tất cả các kỳ) gửi Zalo cho Người giới thiệu.
  * Khớp 100% số liệu với Chặng 4B (`summarizeReferrers`).
+ *
+ * Quy tắc riêng tư (Chặng 6B.1 mục 8):
+ * - Mặc định (`includeCollectedAmount = false`): CHỈ hiện mã căn (hoặc tên viết tắt), ngày,
+ *   loại việc, hoa hồng, đã trả, còn nợ. TUYỆT ĐỐI KHÔNG hiện số tiền khách trả!
+ * - Chỉ hiện tiền thu từng việc khi người dùng chủ động bật công tắc "Hiện tiền thu từng việc".
  */
 export function buildReferrerCommissionStatement(params: {
   referrer: Referrer;
@@ -25,9 +44,12 @@ export function buildReferrerCommissionStatement(params: {
   contacts: Contact[];
   /** Dạng YYYY-MM (đối soát theo tháng) hoặc 'all' (tất cả thời gian) */
   monthKey: string | 'all';
+  /** Mặc định false: KHÔNG hiện tiền khách trả */
+  includeCollectedAmount?: boolean;
   businessProfile?: BusinessProfile;
 }): CommissionStatementResult {
   const { referrer, monthKey } = params;
+  const includeCollectedAmount = Boolean(params.includeCollectedAmount);
   const aptMap = new Map(params.apartments.filter((a) => !a.deleted).map((a) => [a.id, a]));
   const ctMap = new Map(params.contacts.filter((c) => !c.deleted).map((c) => [c.id, c]));
 
@@ -49,7 +71,10 @@ export function buildReferrerCommissionStatement(params: {
   refJobs.forEach((j, idx) => {
     const apt = aptMap.get(j.apartmentId);
     const ct = ctMap.get(j.contactId);
-    const unit = apt?.normalizedUnitCode || apt?.unitCode || apt?.project || 'Căn hộ';
+    const unitCode = (apt?.normalizedUnitCode || apt?.unitCode || '').trim();
+    const displayTarget = unitCode || abbreviateCustomerName(ct?.name);
+    const serviceLabel =
+      (j.serviceTypes ?? []).map((s) => SERVICE_LABELS[s] || s).join(', ') || 'Dịch vụ máy lọc nước';
     const dStr = formatDateVN(getJobStatsDate(j));
     const rev = j.status === 'da_xong' ? j.collectedAmount || 0 : 0;
     const comm = j.commissionAmount || 0;
@@ -62,9 +87,15 @@ export function buildReferrerCommissionStatement(params: {
       else unpaidCommission += comm;
     }
 
-    lines.push(
-      `${idx + 1}. ${dStr} — ${unit}${ct?.name ? ` (${ct.name})` : ''}: Thu ${formatMoney(rev)} | HH ${formatMoney(comm)} [${isPaid ? 'Đã trả' : 'Chưa trả'}]`
-    );
+    if (includeCollectedAmount) {
+      lines.push(
+        `${idx + 1}. ${dStr} — ${displayTarget} (${serviceLabel}): Thu ${formatMoney(rev)} | HH ${formatMoney(comm)} [${isPaid ? 'Đã trả' : 'Chưa trả'}]`
+      );
+    } else {
+      lines.push(
+        `${idx + 1}. ${dStr} — ${displayTarget} (${serviceLabel}): HH ${formatMoney(comm)} [${isPaid ? 'Đã trả' : 'Chưa trả'}]`
+      );
+    }
   });
 
   const periodLabel =
@@ -78,14 +109,15 @@ export function buildReferrerCommissionStatement(params: {
       ? lines.join('\n')
       : `(Chưa có phát sinh giới thiệu trong ${periodLabel})`;
 
-  const totals = [
+  const totalLines = [
     `--- TỔNG KẾT ---`,
     `- Tổng số việc: ${refJobs.length}`,
-    `- Doanh thu mang lại: ${formatMoney(totalRevenue)}`,
+    ...(includeCollectedAmount ? [`- Tổng tiền thu khách: ${formatMoney(totalRevenue)}`] : []),
     `- Tổng hoa hồng: ${formatMoney(totalCommission)}`,
-    `- Đã thanh toán: ${formatMoney(paidCommission)}`,
-    `- Còn lại cần chuyển: ${formatMoney(unpaidCommission)}`,
-  ].join('\n');
+    `- Đã trả: ${formatMoney(paidCommission)}`,
+    `- Còn nợ: ${formatMoney(unpaidCommission)}`,
+  ];
+  const totals = totalLines.join('\n');
 
   const footer = params.businessProfile?.displayName
     ? `${referrer.name} kiểm tra giúp em nhé, có gì nhắn lại em (${params.businessProfile.displayName}) chuyển khoản ngay ạ. Cảm ơn nhiều ạ!`
@@ -101,6 +133,7 @@ export function buildReferrerCommissionStatement(params: {
     totalCommission,
     paidCommission,
     unpaidCommission,
+    includeCollectedAmount,
     messageText,
   };
 }

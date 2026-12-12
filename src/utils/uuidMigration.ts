@@ -2,7 +2,9 @@ import type {
   AiLearningExample,
   AiPeriodicRun,
   Apartment,
+  BankReceiptFingerprint,
   Contact,
+  DailyBatchSendCount,
   InventoryItem,
   Job,
   JobPhoto,
@@ -46,6 +48,8 @@ export interface SyncTablesDataset {
   aiLearningExamples?: AiLearningExample[];
   aiPeriodicRuns?: AiPeriodicRun[];
   troubleshootingLogs?: TroubleshootingLog[];
+  bankReceiptFingerprints?: BankReceiptFingerprint[];
+  dailyBatchSendCounts?: DailyBatchSendCount[];
   reminderCycles: ReminderCycle[];
   mergeCandidates: MergeCandidate[];
 }
@@ -317,6 +321,12 @@ export function migrateDatasetToUUIDs(
     stockMovements,
     purchaseReceipts: (input.purchaseReceipts ?? []).map((r) => stamp({ ...r }, false)),
     materialAliases: (input.materialAliases ?? []).map((a) => stamp({ ...a }, false)),
+    machineProducts: (input.machineProducts ?? []).map((p) => stamp({ ...p }, false)),
+    aiLearningExamples: (input.aiLearningExamples ?? []).map((e) => stamp({ ...e }, false)),
+    aiPeriodicRuns: (input.aiPeriodicRuns ?? []).map((r) => stamp({ ...r }, false)),
+    troubleshootingLogs: (input.troubleshootingLogs ?? []).map((t) => stamp({ ...t }, false)),
+    bankReceiptFingerprints: (input.bankReceiptFingerprints ?? []).map((b) => stamp({ ...b }, false)),
+    dailyBatchSendCounts: (input.dailyBatchSendCounts ?? []).map((d) => stamp({ ...d }, false)),
     reminderCycles,
     mergeCandidates,
   };
@@ -427,6 +437,9 @@ export function findRecordsMissingSyncMeta(ds: SyncTablesDataset): string[] {
   if (ds.machineProducts?.length) check('machineProducts', ds.machineProducts);
   if (ds.aiLearningExamples?.length) check('aiLearningExamples', ds.aiLearningExamples);
   if (ds.aiPeriodicRuns?.length) check('aiPeriodicRuns', ds.aiPeriodicRuns);
+  if (ds.troubleshootingLogs?.length) check('troubleshootingLogs', ds.troubleshootingLogs);
+  if (ds.bankReceiptFingerprints?.length) check('bankReceiptFingerprints', ds.bankReceiptFingerprints);
+  if (ds.dailyBatchSendCounts?.length) check('dailyBatchSendCounts', ds.dailyBatchSendCounts);
   check('reminderCycles', ds.reminderCycles);
   check('mergeCandidates', ds.mergeCandidates);
   return missing;

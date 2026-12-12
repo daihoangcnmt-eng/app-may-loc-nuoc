@@ -355,11 +355,13 @@ export default function App() {
                     ? 'Đang đồng bộ Google Drive...'
                     : syncState.status === 'offline_pending'
                       ? 'Đang chờ mạng để đồng bộ'
-                      : syncState.status === 'needs_reauth' || syncState.status === 'error'
-                        ? 'Lỗi đồng bộ — bấm để kiểm tra'
-                        : syncState.status === 'awaiting_merge_confirm'
-                          ? 'Chờ xác nhận gộp dữ liệu'
-                          : 'Đã đồng bộ Google Drive'
+                      : syncState.status === 'needs_app_update'
+                        ? 'Máy này cần cập nhật trước khi đồng bộ'
+                        : syncState.status === 'needs_reauth' || syncState.status === 'error'
+                          ? 'Lỗi đồng bộ — bấm để kiểm tra'
+                          : syncState.status === 'awaiting_merge_confirm'
+                            ? 'Chờ xác nhận gộp dữ liệu'
+                            : 'Đã đồng bộ Google Drive'
                 }
                 className={`flex h-7 items-center gap-1 rounded-full px-2 text-[11px] font-bold ${
                   syncState.status === 'syncing'
@@ -367,7 +369,9 @@ export default function App() {
                     : syncState.status === 'offline_pending' ||
                         syncState.status === 'awaiting_merge_confirm'
                       ? 'bg-amber-400 text-amber-950'
-                      : syncState.status === 'needs_reauth' || syncState.status === 'error'
+                      : syncState.status === 'needs_reauth' ||
+                          syncState.status === 'needs_app_update' ||
+                          syncState.status === 'error'
                         ? 'bg-rose-500 text-white'
                         : 'bg-emerald-500/30 text-white'
                 }`}
@@ -377,6 +381,7 @@ export default function App() {
                 ) : syncState.status === 'offline_pending' ? (
                   <CloudOff className="h-3.5 w-3.5" />
                 ) : syncState.status === 'needs_reauth' ||
+                  syncState.status === 'needs_app_update' ||
                   syncState.status === 'error' ||
                   syncState.status === 'awaiting_merge_confirm' ? (
                   <AlertTriangle className="h-3.5 w-3.5" />
@@ -388,9 +393,11 @@ export default function App() {
                     ? 'Đồng bộ'
                     : syncState.status === 'offline_pending'
                       ? 'Chờ mạng'
-                      : syncState.status === 'needs_reauth' || syncState.status === 'error'
-                        ? 'Lỗi sync'
-                        : 'Drive'}
+                      : syncState.status === 'needs_app_update'
+                        ? 'Cập nhật'
+                        : syncState.status === 'needs_reauth' || syncState.status === 'error'
+                          ? 'Lỗi sync'
+                          : 'Drive'}
                 </span>
               </button>
             )}
@@ -415,6 +422,25 @@ export default function App() {
           </div>
         </div>
       </header>
+
+      {/* Cảnh báo chặn đồng bộ khi máy này có schema thấp hơn Drive (Chặng 6B.1 mục 5) */}
+      {syncState.status === 'needs_app_update' && (
+        <div className="border-b border-rose-300 bg-rose-600 text-white shadow-sm">
+          <div className="mx-auto flex max-w-md items-center justify-between gap-2 px-4 py-2">
+            <div className="flex items-center gap-2 text-xs font-extrabold">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>Máy này cần cập nhật trước khi đồng bộ</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void applyPwaUpdate()}
+              className="shrink-0 rounded-xl bg-white px-3 py-1.5 text-xs font-extrabold text-rose-700 shadow-xs active:bg-rose-50"
+            >
+              Cập nhật ngay
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Cảnh báo lệch giờ điện thoại so với giờ máy chủ Google (> 2 phút) */}
       {syncState.clockSkew.hasSkew && (

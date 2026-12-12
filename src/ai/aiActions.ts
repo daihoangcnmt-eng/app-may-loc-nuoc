@@ -783,6 +783,8 @@ export async function runReceiptCommentAI(params: {
   replacedSummary: string;
   tdsIn?: number;
   tdsOut?: number;
+  tdsAssessmentText?: string;
+  tdsNeedsRoCheck?: boolean;
   notes?: string;
   provider?: AIProvider;
 }): Promise<ReceiptCommentResult> {
@@ -800,6 +802,8 @@ export async function runReceiptCommentAI(params: {
     replacedSummary: params.replacedSummary,
     tdsIn: params.tdsIn,
     tdsOut: params.tdsOut,
+    tdsAssessmentText: params.tdsAssessmentText,
+    tdsNeedsRoCheck: params.tdsNeedsRoCheck,
     notes: params.notes,
     domainContext,
   });

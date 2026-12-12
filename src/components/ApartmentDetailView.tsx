@@ -53,14 +53,19 @@ import {
   type CoreDueEvaluation,
   type DueBucket,
 } from '../utils/dueEngine';
-import { evaluateMachineTdsHealth } from '../utils/tdsEngine';
 import {
-  ALL_CUSTOMER_TAGS,
+  evaluateMachineTdsHealth,
+  TDS_POINT_LABELS,
+} from '../utils/tdsEngine';
+import {
   CUSTOMER_TAG_COLORS,
   CUSTOMER_TAG_LABELS,
   evaluateApartmentTags,
+  PRIVATE_CUSTOMER_TAGS,
+  PUBLIC_CUSTOMER_TAGS,
   toggleManualApartmentTag,
 } from '../utils/customerTagEngine';
+import type { TdsPoint } from '../types/models';
 import {
   CORE_GROUP_LABELS,
   formatDateVN,
@@ -228,6 +233,8 @@ export function ApartmentDetailView({
     }
     return map;
   }, [aptJobs]);
+
+  const [showPrivateTags, setShowPrivateTags] = useState(false);
 
   const sortedJobs = useMemo(() => {
     return [...aptJobs].sort((a, b) => {
@@ -818,11 +825,11 @@ export function ApartmentDetailView({
         )}
       </section>
 
-      {/* KHỐI NHÃN PHÂN LOẠI KHÁCH HÀNG (Chặng 6C — bấm để tự gắn/gỡ, không bị AI/quy tắc ghi đè) */}
-      <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-2">
-        <div className="flex items-center justify-between">
+      {/* KHỐI NHÃN PHÂN LOẠI KHÁCH HÀNG (Chặng 6B.1: tách Công khai / Riêng tư, ẩn nhãn riêng tư mặc định) */}
+      <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-extrabold text-slate-900">Nhãn phân loại khách</h3>
-          <span className="text-[11px] text-slate-400">Chạm để bật / tắt (giữ nguyên khi sửa tay)</span>
+          <span className="text-[11px] text-slate-400">Chạm để bật / tắt</span>
         </div>
         {(() => {
           const tagEval = evaluateApartmentTags({
@@ -835,41 +842,82 @@ export function ApartmentDetailView({
             settings,
             todayISO: today,
           });
+          const privateVisible = showPrivateTags || Boolean(settings.showPrivateTagsDefault);
+          const activePrivateCount = PRIVATE_CUSTOMER_TAGS.filter((t) =>
+            tagEval.effectiveTags.includes(t)
+          ).length;
+
+          const renderTagBtn = (tag: (typeof PUBLIC_CUSTOMER_TAGS)[number] | (typeof PRIVATE_CUSTOMER_TAGS)[number]) => {
+            const active = tagEval.effectiveTags.includes(tag);
+            return (
+              <button
+                key={tag}
+                type="button"
+                onClick={async () => {
+                  const next = toggleManualApartmentTag({
+                    apartment,
+                    tag,
+                    currentlyActive: active,
+                  });
+                  await db.apartments.update(apartment.id, {
+                    manualTags: next.manualTags,
+                    removedAutoTags: next.removedAutoTags,
+                  });
+                  onNotify(
+                    active
+                      ? `Đã gỡ nhãn "${CUSTOMER_TAG_LABELS[tag]}" (sẽ không tự gắn lại).`
+                      : `Đã gắn nhãn "${CUSTOMER_TAG_LABELS[tag]}".`
+                  );
+                }}
+                className={`rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
+                  active
+                    ? CUSTOMER_TAG_COLORS[tag]
+                    : 'border-dashed border-slate-200 bg-slate-50 text-slate-400'
+                }`}
+              >
+                {active ? '✓ ' : '+ '}
+                {CUSTOMER_TAG_LABELS[tag]}
+              </button>
+            );
+          };
+
           return (
-            <div className="flex flex-wrap gap-1.5">
-              {ALL_CUSTOMER_TAGS.map((tag) => {
-                const active = tagEval.effectiveTags.includes(tag);
-                return (
+            <div className="space-y-2">
+              <div className="flex flex-wrap gap-1.5">
+                {PUBLIC_CUSTOMER_TAGS.map((tag) => renderTagBtn(tag))}
+              </div>
+
+              <div className="border-t border-slate-100 pt-2">
+                {!privateVisible ? (
                   <button
-                    key={tag}
                     type="button"
-                    onClick={async () => {
-                      const next = toggleManualApartmentTag({
-                        apartment,
-                        tag,
-                        currentlyActive: active,
-                      });
-                      await db.apartments.update(apartment.id, {
-                        manualTags: next.manualTags,
-                        removedAutoTags: next.removedAutoTags,
-                      });
-                      onNotify(
-                        active
-                          ? `Đã gỡ nhãn "${CUSTOMER_TAG_LABELS[tag]}" (sẽ không tự gắn lại).`
-                          : `Đã gắn nhãn "${CUSTOMER_TAG_LABELS[tag]}".`
-                      );
-                    }}
-                    className={`rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
-                      active
-                        ? CUSTOMER_TAG_COLORS[tag]
-                        : 'border-dashed border-slate-200 bg-slate-50 text-slate-400'
-                    }`}
+                    onClick={() => setShowPrivateTags(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-bold text-slate-600 active:bg-slate-100"
                   >
-                    {active ? '✓ ' : '+ '}
-                    {CUSTOMER_TAG_LABELS[tag]}
+                    Hiện nhãn riêng{activePrivateCount > 0 ? ` (${activePrivateCount})` : ''}
                   </button>
-                );
-              })}
+                ) : (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold text-slate-500">
+                        Nhãn riêng tư (chỉ nội bộ, không đưa vào tin gửi khách):
+                      </span>
+                      {!settings.showPrivateTagsDefault && (
+                        <button
+                          type="button"
+                          onClick={() => setShowPrivateTags(false)}
+                          className="text-[11px] font-bold text-slate-400 underline"
+                        >
+                          Ẩn lại
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {PRIVATE_CUSTOMER_TAGS.map((tag) => renderTagBtn(tag))}
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           );
         })()}
@@ -1175,6 +1223,15 @@ export function ApartmentDetailView({
                             ? formatApproxDateVN(machine.purchaseDate)
                             : machine.purchaseNote || 'Chưa rõ'}
                         </strong>
+                        {machine.defaultTdsPoint && (
+                          <span>
+                            {' '}
+                            • Điểm đo TDS:{' '}
+                            <strong className="text-cyan-800">
+                              {TDS_POINT_LABELS[machine.defaultTdsPoint]}
+                            </strong>
+                          </span>
+                        )}
                       </div>
                       {machine.notes && (
                         <div className="mt-0.5 text-xs text-slate-500">{machine.notes}</div>
@@ -1244,9 +1301,9 @@ export function ApartmentDetailView({
                     ))}
                   </div>
 
-                  {/* Biểu đồ chỉ số TDS qua các lần đo & Cảnh báo màng RO (Chặng 6B) */}
+                  {/* Biểu đồ chỉ số TDS tách riêng theo Điểm đo & Cảnh báo màng RO từ tdsEngine (Chặng 6B.1) */}
                   {tdsHealth.readings.length > 0 && (
-                    <div className="rounded-2xl border border-cyan-200 bg-cyan-50/60 p-3 space-y-2">
+                    <div className="rounded-2xl border border-cyan-200 bg-cyan-50/60 p-3 space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="flex items-center gap-1.5 text-xs font-extrabold text-cyan-900">
                           <Droplets className="h-3.5 w-3.5 text-cyan-600" />
@@ -1265,33 +1322,73 @@ export function ApartmentDetailView({
                         </p>
                       )}
 
-                      {/* Biểu đồ cột TDS nước ra qua các lần */}
-                      <div className="flex items-end gap-2 overflow-x-auto pt-2 pb-1">
-                        {tdsHealth.readings.slice(-8).map((pt) => {
-                          const outVal = pt.tdsOut ?? 0;
-                          const pct = Math.max(12, Math.min(100, Math.round((outVal / tdsMax) * 100)));
-                          const isHigh = outVal > (settings.tdsMaxThreshold ?? 50);
-                          return (
-                            <div key={pt.jobId} className="flex min-w-[44px] flex-col items-center gap-0.5">
-                              <span className={`text-[10px] font-black ${isHigh ? 'text-rose-600' : 'text-cyan-800'}`}>
-                                {pt.tdsOut !== undefined ? `${pt.tdsOut}` : '—'}
+                      {(['sau_mang_ro', 'voi_cuoi', 'khong_ro'] as TdsPoint[]).map((ptKey) => {
+                        const group = tdsHealth.byPoint[ptKey];
+                        if (group.readings.length === 0) return null;
+                        return (
+                          <div
+                            key={ptKey}
+                            className="rounded-xl border border-cyan-100 bg-white/80 p-2 space-y-1.5"
+                          >
+                            <div className="flex items-center justify-between gap-1 text-[10px]">
+                              <span className="font-extrabold text-cyan-950">
+                                {TDS_POINT_LABELS[ptKey]} ({group.readings.length})
                               </span>
-                              <div className="flex h-14 w-6 items-end rounded-md bg-white/80 p-0.5 border border-cyan-100">
-                                <div
-                                  style={{ height: `${pct}%` }}
-                                  className={`w-full rounded-xs ${isHigh ? 'bg-rose-500' : 'bg-cyan-500'}`}
-                                />
-                              </div>
-                              <span className="text-[9px] font-semibold text-slate-500">
-                                {formatDateVN(pt.date).slice(0, 5)}
-                              </span>
-                              {pt.tdsIn !== undefined && (
-                                <span className="text-[9px] text-slate-400">Vào {pt.tdsIn}</span>
+                              {group.baselineOut !== undefined && (
+                                <span className="font-semibold text-slate-500">
+                                  Mốc nền: {group.baselineOut} ppm
+                                </span>
                               )}
                             </div>
-                          );
-                        })}
-                      </div>
+                            <div className="flex items-end gap-2 overflow-x-auto pt-1 pb-0.5">
+                              {group.readings.slice(-8).map((pt) => {
+                                const outVal = pt.tdsOut ?? 0;
+                                const pct = Math.max(
+                                  12,
+                                  Math.min(100, Math.round((outVal / tdsMax) * 100))
+                                );
+                                // CHỈ điểm đo Sau màng RO mới tô đỏ theo ngưỡng tuyệt đối;
+                                // hoặc điểm mới nhất đang có cảnh báo từ tdsEngine!
+                                const isAlertBar =
+                                  (ptKey === 'sau_mang_ro' &&
+                                    typeof pt.tdsOut === 'number' &&
+                                    pt.tdsOut > (settings.tdsMaxThreshold ?? 50)) ||
+                                  (group.needsRoCheck && group.latest?.jobId === pt.jobId);
+                                return (
+                                  <div
+                                    key={pt.jobId}
+                                    className="flex min-w-[46px] flex-col items-center gap-0.5"
+                                  >
+                                    <span
+                                      className={`text-[10px] font-black ${
+                                        isAlertBar ? 'text-rose-600' : 'text-cyan-800'
+                                      }`}
+                                    >
+                                      {pt.tdsOut !== undefined ? `${pt.tdsOut}` : '—'}
+                                    </span>
+                                    <div className="flex h-12 w-6 items-end rounded-md bg-cyan-50/70 p-0.5 border border-cyan-100">
+                                      <div
+                                        style={{ height: `${pct}%` }}
+                                        className={`w-full rounded-xs ${
+                                          isAlertBar ? 'bg-rose-500' : 'bg-cyan-500'
+                                        }`}
+                                      />
+                                    </div>
+                                    <span className="text-[9px] font-semibold text-slate-500">
+                                      {formatDateVN(pt.date).slice(0, 5)}
+                                    </span>
+                                    {pt.tdsIn !== undefined && (
+                                      <span className="text-[9px] text-slate-400">
+                                        Vào {pt.tdsIn}
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
 
