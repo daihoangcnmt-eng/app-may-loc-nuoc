@@ -1,6 +1,7 @@
 import { db, runWithRemoteSyncContext } from '../db/database';
 import { downloadFullBackup } from './backup';
 import { migrateLegacyPartialPaymentJob } from './paymentEngine';
+import { migrateJobLegacyTdsFields } from './tdsEngine';
 import { getLocalDeviceId } from './uuid';
 import {
   migrateDatasetToUUIDs,
@@ -107,7 +108,8 @@ export async function ensureUuidMigrationOnDevice(options?: {
         !existingSettings!.stage5bBackedUpAt ||
         !existingSettings!.stage6aBackedUpAt ||
         !existingSettings!.stage6bBackedUpAt ||
-        !existingSettings!.stage6b1BackedUpAt);
+        !existingSettings!.stage6b1BackedUpAt ||
+        !existingSettings!.stage6b2BackedUpAt);
     if (
       existingSettings &&
       needsUpgradeBackup &&
@@ -125,7 +127,8 @@ export async function ensureUuidMigrationOnDevice(options?: {
         stage5bBackedUpAt: existingSettings.stage5bBackedUpAt || nowISO,
         stage6aBackedUpAt: existingSettings.stage6aBackedUpAt || nowISO,
         stage6bBackedUpAt: existingSettings.stage6bBackedUpAt || nowISO,
-        stage6b1BackedUpAt: nowISO,
+        stage6b1BackedUpAt: existingSettings.stage6b1BackedUpAt || nowISO,
+        stage6b2BackedUpAt: nowISO,
         ...(!existingSettings.uuidMigratedAt ? { uuidMigratedAt: nowISO } : {}),
       });
     } else if (
@@ -134,7 +137,8 @@ export async function ensureUuidMigrationOnDevice(options?: {
         !existingSettings.stage5bBackedUpAt ||
         !existingSettings.stage6aBackedUpAt ||
         !existingSettings.stage6bBackedUpAt ||
-        !existingSettings.stage6b1BackedUpAt)
+        !existingSettings.stage6b1BackedUpAt ||
+        !existingSettings.stage6b2BackedUpAt)
     ) {
       await db.settings.update('main', {
         uuidMigratedAt: existingSettings.uuidMigratedAt || nowISO,
@@ -142,15 +146,20 @@ export async function ensureUuidMigrationOnDevice(options?: {
         stage5bBackedUpAt: existingSettings.stage5bBackedUpAt || nowISO,
         stage6aBackedUpAt: existingSettings.stage6aBackedUpAt || nowISO,
         stage6bBackedUpAt: existingSettings.stage6bBackedUpAt || nowISO,
-        stage6b1BackedUpAt: nowISO,
+        stage6b1BackedUpAt: existingSettings.stage6b1BackedUpAt || nowISO,
+        stage6b2BackedUpAt: nowISO,
       });
     }
 
-    // Chuyển đổi dữ liệu "Thu một phần" cũ (chưa có mảng payments) sang 1 lần thu chuẩn (Chặng 6B.1)
+    // Chuyển đổi dữ liệu "Thu một phần" cũ (6B.1) & TDS 2 ô + điểm đo cũ sang 3 ô đo độc lập (6B.2)
     const deviceId = existingSettings?.deviceId || getLocalDeviceId();
     const migratedJobs = dataset.jobs
-      .map((j) => migrateLegacyPartialPaymentJob(j, { deviceId, nowISO }))
-      .filter((r) => r.migrated)
+      .map((j) => {
+        const payRes = migrateLegacyPartialPaymentJob(j, { deviceId, nowISO });
+        const tdsRes = migrateJobLegacyTdsFields(payRes.job);
+        return { job: tdsRes.job, changed: payRes.migrated || tdsRes.migrated };
+      })
+      .filter((r) => r.changed)
       .map((r) => r.job);
     if (migratedJobs.length > 0) {
       await runWithRemoteSyncContext(async () => {

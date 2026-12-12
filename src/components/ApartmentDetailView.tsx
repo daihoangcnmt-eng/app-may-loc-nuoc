@@ -55,7 +55,9 @@ import {
 } from '../utils/dueEngine';
 import {
   evaluateMachineTdsHealth,
-  TDS_POINT_LABELS,
+  TDS_FIELD_LABELS,
+  TDS_FIELD_ORDER,
+  TDS_LEGACY_UNCERTAIN_NOTE,
 } from '../utils/tdsEngine';
 import {
   CUSTOMER_TAG_COLORS,
@@ -65,7 +67,6 @@ import {
   PUBLIC_CUSTOMER_TAGS,
   toggleManualApartmentTag,
 } from '../utils/customerTagEngine';
-import type { TdsPoint } from '../types/models';
 import {
   CORE_GROUP_LABELS,
   formatDateVN,
@@ -1177,10 +1178,8 @@ export function ApartmentDetailView({
                 jobs: aptJobs,
                 settings,
               });
-              const tdsMax = Math.max(
-                60,
-                settings.tdsMaxThreshold ?? 50,
-                ...tdsHealth.readings.map((r) => r.tdsOut ?? 0)
+              const hasAnyLegacyUncertain = tdsHealth.seriesByField.tdsAfterRo.some(
+                (pt) => pt.isLegacyUncertain
               );
 
               return (
@@ -1223,15 +1222,6 @@ export function ApartmentDetailView({
                             ? formatApproxDateVN(machine.purchaseDate)
                             : machine.purchaseNote || 'Chưa rõ'}
                         </strong>
-                        {machine.defaultTdsPoint && (
-                          <span>
-                            {' '}
-                            • Điểm đo TDS:{' '}
-                            <strong className="text-cyan-800">
-                              {TDS_POINT_LABELS[machine.defaultTdsPoint]}
-                            </strong>
-                          </span>
-                        )}
                       </div>
                       {machine.notes && (
                         <div className="mt-0.5 text-xs text-slate-500">{machine.notes}</div>
@@ -1301,19 +1291,26 @@ export function ApartmentDetailView({
                     ))}
                   </div>
 
-                  {/* Biểu đồ chỉ số TDS tách riêng theo Điểm đo & Cảnh báo màng RO từ tdsEngine (Chặng 6B.1) */}
+                  {/* Biểu đồ chỉ số TDS 3 nhóm theo đúng thứ tự chuẩn (Chặng 6B.2) */}
                   {tdsHealth.readings.length > 0 && (
                     <div className="rounded-2xl border border-cyan-200 bg-cyan-50/60 p-3 space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="flex items-center gap-1.5 text-xs font-extrabold text-cyan-900">
                           <Droplets className="h-3.5 w-3.5 text-cyan-600" />
                           Lịch sử chỉ số TDS ({tdsHealth.readings.length} lần)
                         </span>
-                        {tdsHealth.needsRoCheck && (
-                          <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
-                            {tdsHealth.warningLabel}
-                          </span>
-                        )}
+                        <div className="flex flex-wrap items-center gap-1">
+                          {tdsHealth.needsRoCheck && (
+                            <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
+                              {tdsHealth.warningLabel}
+                            </span>
+                          )}
+                          {tdsHealth.functionalAbnormal && (
+                            <span className="rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                              {tdsHealth.functionalNote}
+                            </span>
+                          )}
+                        </div>
                       </div>
 
                       {tdsHealth.warningDetail && (
@@ -1322,66 +1319,100 @@ export function ApartmentDetailView({
                         </p>
                       )}
 
-                      {(['sau_mang_ro', 'voi_cuoi', 'khong_ro'] as TdsPoint[]).map((ptKey) => {
-                        const group = tdsHealth.byPoint[ptKey];
-                        if (group.readings.length === 0) return null;
+                      {tdsHealth.functionalAbnormal && tdsHealth.functionalNoteDetail && (
+                        <p className="rounded-xl bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-[11px] font-semibold text-amber-800">
+                          {tdsHealth.functionalNote}: {tdsHealth.functionalNoteDetail}
+                        </p>
+                      )}
+
+                      {TDS_FIELD_ORDER.map((fieldKey, idx) => {
+                        const points = tdsHealth.seriesByField[fieldKey];
+                        if (points.length === 0) return null;
+                        const fieldMax = Math.max(
+                          fieldKey === 'tdsFeed' ? 150 : 60,
+                          fieldKey === 'tdsAfterRo' ? settings.tdsMaxThreshold ?? 50 : 0,
+                          ...points.map((p) => p.value)
+                        );
+                        const baseline =
+                          fieldKey === 'tdsAfterRo'
+                            ? tdsHealth.baselineRo
+                            : fieldKey === 'tdsAfterFunctional'
+                              ? tdsHealth.baselineFunctional
+                              : undefined;
                         return (
                           <div
-                            key={ptKey}
-                            className="rounded-xl border border-cyan-100 bg-white/80 p-2 space-y-1.5"
+                            key={fieldKey}
+                            className="rounded-xl border border-cyan-100 bg-white/85 p-2 space-y-1.5"
                           >
                             <div className="flex items-center justify-between gap-1 text-[10px]">
                               <span className="font-extrabold text-cyan-950">
-                                {TDS_POINT_LABELS[ptKey]} ({group.readings.length})
+                                {idx + 1}. {TDS_FIELD_LABELS[fieldKey]} ({points.length})
                               </span>
-                              {group.baselineOut !== undefined && (
+                              {baseline !== undefined && (
                                 <span className="font-semibold text-slate-500">
-                                  Mốc nền: {group.baselineOut} ppm
+                                  Mốc nền: {baseline} ppm
                                 </span>
                               )}
                             </div>
                             <div className="flex items-end gap-2 overflow-x-auto pt-1 pb-0.5">
-                              {group.readings.slice(-8).map((pt) => {
-                                const outVal = pt.tdsOut ?? 0;
+                              {points.slice(-8).map((pt) => {
                                 const pct = Math.max(
                                   12,
-                                  Math.min(100, Math.round((outVal / tdsMax) * 100))
+                                  Math.min(100, Math.round((pt.value / fieldMax) * 100))
                                 );
-                                // CHỈ điểm đo Sau màng RO mới tô đỏ theo ngưỡng tuyệt đối;
-                                // hoặc điểm mới nhất đang có cảnh báo từ tdsEngine!
-                                const isAlertBar =
-                                  (ptKey === 'sau_mang_ro' &&
-                                    typeof pt.tdsOut === 'number' &&
-                                    pt.tdsOut > (settings.tdsMaxThreshold ?? 50)) ||
-                                  (group.needsRoCheck && group.latest?.jobId === pt.jobId);
+                                // CHỈ ô Nước sau lõi RO mới cảnh báo đỏ màng RO (và bỏ qua ngưỡng tuyệt đối với dữ liệu cờ cũ!)
+                                const isRoAlertBar =
+                                  fieldKey === 'tdsAfterRo' &&
+                                  ((!pt.isLegacyUncertain &&
+                                    pt.value > (settings.tdsMaxThreshold ?? 50)) ||
+                                    (tdsHealth.needsRoCheck &&
+                                      tdsHealth.latestRo?.jobId === pt.jobId));
+                                const isFunctionalNoteBar =
+                                  fieldKey === 'tdsAfterFunctional' &&
+                                  tdsHealth.functionalAbnormal &&
+                                  tdsHealth.latestFunctional?.jobId === pt.jobId;
+                                const isLegacyBar =
+                                  fieldKey === 'tdsAfterRo' && Boolean(pt.isLegacyUncertain);
+
+                                const valueColor = isRoAlertBar
+                                  ? 'text-rose-600'
+                                  : isLegacyBar || isFunctionalNoteBar
+                                    ? 'text-amber-700'
+                                    : fieldKey === 'tdsFeed'
+                                      ? 'text-slate-700'
+                                      : 'text-cyan-800';
+                                const barStyle = isRoAlertBar
+                                  ? 'bg-rose-500'
+                                  : isLegacyBar
+                                    ? 'bg-amber-400 border border-dashed border-amber-700'
+                                    : isFunctionalNoteBar
+                                      ? 'bg-amber-500'
+                                      : fieldKey === 'tdsFeed'
+                                        ? 'bg-slate-400'
+                                        : 'bg-cyan-500';
                                 return (
                                   <div
-                                    key={pt.jobId}
+                                    key={`${fieldKey}_${pt.jobId}`}
                                     className="flex min-w-[46px] flex-col items-center gap-0.5"
+                                    title={
+                                      isLegacyBar
+                                        ? `${pt.value} ppm — ${TDS_LEGACY_UNCERTAIN_NOTE}`
+                                        : `${pt.value} ppm`
+                                    }
                                   >
-                                    <span
-                                      className={`text-[10px] font-black ${
-                                        isAlertBar ? 'text-rose-600' : 'text-cyan-800'
-                                      }`}
-                                    >
-                                      {pt.tdsOut !== undefined ? `${pt.tdsOut}` : '—'}
+                                    <span className={`text-[10px] font-black ${valueColor}`}>
+                                      {pt.value}
+                                      {isLegacyBar ? '?' : ''}
                                     </span>
                                     <div className="flex h-12 w-6 items-end rounded-md bg-cyan-50/70 p-0.5 border border-cyan-100">
                                       <div
                                         style={{ height: `${pct}%` }}
-                                        className={`w-full rounded-xs ${
-                                          isAlertBar ? 'bg-rose-500' : 'bg-cyan-500'
-                                        }`}
+                                        className={`w-full rounded-xs ${barStyle}`}
                                       />
                                     </div>
                                     <span className="text-[9px] font-semibold text-slate-500">
                                       {formatDateVN(pt.date).slice(0, 5)}
                                     </span>
-                                    {pt.tdsIn !== undefined && (
-                                      <span className="text-[9px] text-slate-400">
-                                        Vào {pt.tdsIn}
-                                      </span>
-                                    )}
                                   </div>
                                 );
                               })}
@@ -1389,6 +1420,12 @@ export function ApartmentDetailView({
                           </div>
                         );
                       })}
+
+                      {hasAnyLegacyUncertain && (
+                        <p className="text-[10px] font-semibold text-amber-800">
+                          ? Cột màu vàng viền đứt: {TDS_LEGACY_UNCERTAIN_NOTE} (không áp dụng ngưỡng tuyệt đối).
+                        </p>
+                      )}
                     </div>
                   )}
 

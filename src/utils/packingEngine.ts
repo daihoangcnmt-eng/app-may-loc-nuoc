@@ -9,6 +9,7 @@ import type {
   ServicePackage,
   StockMovement,
 } from '../types/models.ts';
+import { resolveDefaultMaterialForCoreGroup } from './defaultCoreMaterials.ts';
 import { evaluateMachineCoreDue } from './dueEngine.ts';
 import { formatDateVN } from './format.ts';
 import { computeInventorySnapshot } from './inventoryEngine.ts';
@@ -31,19 +32,34 @@ export interface DailyPackingListResult {
   hasShortage: boolean;
 }
 
-function pickDefaultMaterialForCoreGroup(
+function pickMaterialForDueCoreGroup(
   coreGroup: 'loi_tho' | 'cum_chuc_nang' | 'loi_ro',
   machine: Machine | undefined,
-  materials: Material[]
-): Material | undefined {
+  materials: Material[],
+  settings: AppSettings
+): { material: Material; quantity: number } | undefined {
+  // Chặng 6B.2: Vật tư mặc định cho lõi thô & lõi RO LUÔN lấy từ 1 nguồn duy nhất (defaultCoreMaterials.ts)
+  if (coreGroup === 'loi_tho' || coreGroup === 'loi_ro') {
+    const resolved = resolveDefaultMaterialForCoreGroup({
+      coreGroup,
+      materials,
+      settings,
+    });
+    if (resolved) {
+      return { material: resolved.material, quantity: resolved.quantity };
+    }
+    return undefined;
+  }
+
+  // Riêng cụm chức năng chưa có mặc định cố định -> gợi ý theo hãng máy
   const active = materials.filter((m) => !m.deleted && m.active && m.group === coreGroup);
   if (active.length === 0) return undefined;
   const brandLower = (machine?.brand || '').toLowerCase();
   if (brandLower) {
     const byBrand = active.find((m) => m.name.toLowerCase().includes(brandLower));
-    if (byBrand) return byBrand;
+    if (byBrand) return { material: byBrand, quantity: 1 };
   }
-  return active[0];
+  return { material: active[0], quantity: 1 };
 }
 
 /**
@@ -178,19 +194,41 @@ export function computeDailyPackingList(params: {
             cycle,
           });
           if (ev.bucket === 'qua_han' || ev.bucket === 'trong_7_ngay' || ev.bucket === 'trong_30_ngay') {
-            const mat = pickDefaultMaterialForCoreGroup(cg, machine, params.materials);
-            if (mat) {
-              addNeed(mat, 1, `${unitLabel} (đến hạn ${cg === 'loi_tho' ? 'lõi thô' : cg === 'loi_ro' ? 'màng RO' : 'chức năng'})`);
-              addedForJob.add(mat.id);
+            const picked = pickMaterialForDueCoreGroup(cg, machine, params.materials, params.settings);
+            if (picked) {
+              addNeed(
+                picked.material,
+                picked.quantity,
+                `${unitLabel} (đến hạn ${cg === 'loi_tho' ? 'lõi thô' : cg === 'loi_ro' ? 'màng RO' : 'chức năng'})`
+              );
+              addedForJob.add(picked.material.id);
               matchedAnyDue = true;
             }
           }
         }
-        // Fallback tối thiểu 1 bộ 3 lõi thô nếu máy chưa có mốc mà khách hẹn thay lõi
+        // Fallback tối thiểu vật tư mặc định 3 lõi thô nếu máy chưa có mốc mà khách hẹn thay lõi
         if (!matchedAnyDue) {
-          const fallbackMat = pickDefaultMaterialForCoreGroup('loi_tho', machine, params.materials);
-          if (fallbackMat) {
-            addNeed(fallbackMat, 1, `${unitLabel} (dự kiến lõi thô)`);
+          const fallbackPick = pickMaterialForDueCoreGroup('loi_tho', machine, params.materials, params.settings);
+          if (fallbackPick) {
+            addNeed(fallbackPick.material, fallbackPick.quantity, `${unitLabel} (dự kiến lõi thô)`);
+          }
+        }
+      }
+    } else if (addedForJob.size === 0 && job.serviceTypes.includes('thay_loi')) {
+      // Việc hẹn thay lõi chưa gắn máy -> suy theo nhóm lõi đã chọn (hoặc mặc định 3 lõi thô) từ 1 nguồn duy nhất
+      const targetGroups =
+        job.coreGroupsReplaced && job.coreGroupsReplaced.length > 0
+          ? job.coreGroupsReplaced
+          : (['loi_tho'] as const);
+      for (const cg of targetGroups) {
+        if (cg === 'loi_tho' || cg === 'loi_ro') {
+          const picked = pickMaterialForDueCoreGroup(cg, undefined, params.materials, params.settings);
+          if (picked) {
+            addNeed(
+              picked.material,
+              picked.quantity,
+              `${unitLabel} (mặc định ${cg === 'loi_tho' ? '3 lõi thô' : 'lõi RO'})`
+            );
           }
         }
       }

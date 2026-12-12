@@ -44,7 +44,7 @@ import type {
   Referrer,
   ServicePackage,
   ServiceType,
-  TdsPoint,
+  TdsFieldKey,
 } from '../types/models';
 import { normalizeUnitCode } from '../utils/excelImporter';
 import { buildZaloAutoKeyword, normalizePhoneVN } from '../utils/zalo';
@@ -101,9 +101,12 @@ import {
 } from '../utils/paymentEngine';
 import {
   evaluateSingleTdsPreview,
-  resolveJobTdsPoint,
-  TDS_POINT_LABELS,
+  resolveJobTdsValues,
+  TDS_FIELD_LABELS,
+  TDS_FIELD_ORDER,
+  TDS_LEGACY_UNCERTAIN_NOTE,
 } from '../utils/tdsEngine';
+import { buildDefaultJobItemForCoreGroup } from '../utils/defaultCoreMaterials';
 import { buildDefaultTransferNote } from '../utils/vietqr';
 import type { QuickJobPrefill } from './TodayView';
 
@@ -268,10 +271,13 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
   const [payDraftDate, setPayDraftDate] = useState(todayISO());
   const [payDraftMethod, setPayDraftMethod] = useState<PaymentMethod>('tien_mat');
   const [payDraftNote, setPayDraftNote] = useState('');
-  const [tdsInInput, setTdsInInput] = useState('');
-  const [tdsOutInput, setTdsOutInput] = useState('');
-  const [tdsPoint, setTdsPoint] = useState<TdsPoint>('sau_mang_ro');
-  const [tdsPointTouched, setTdsPointTouched] = useState(false);
+  const [tdsFeedInput, setTdsFeedInput] = useState('');
+  const [tdsAfterRoInput, setTdsAfterRoInput] = useState('');
+  const [tdsAfterFunctionalInput, setTdsAfterFunctionalInput] = useState('');
+  const [tdsLegacyUncertainPoint, setTdsLegacyUncertainPoint] = useState(false);
+  const [showTdsSlotPicker, setShowTdsSlotPicker] = useState(false);
+  const pendingTdsAiSlotRef = useRef<TdsFieldKey>('tdsAfterRo');
+  const autoPrefilledDefaultsRef = useRef(false);
   const [tdsAiBusy, setTdsAiBusy] = useState(false);
   const tdsFileRef = useRef<HTMLInputElement>(null);
   const [symptoms, setSymptoms] = useState<string[]>(prefill?.symptoms ?? []);
@@ -366,18 +372,19 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
         materializeJobPayments(existing, { deviceId: getLocalDeviceId() })
       );
       setPaymentEntriesInitialized(true);
-      setTdsInInput(typeof existing.tdsIn === 'number' ? String(existing.tdsIn) : '');
-      setTdsOutInput(typeof existing.tdsOut === 'number' ? String(existing.tdsOut) : '');
-      if (existing.tdsPoint) {
-        setTdsPoint(existing.tdsPoint);
-        setTdsPointTouched(true);
-      } else if (typeof existing.tdsIn === 'number' || typeof existing.tdsOut === 'number') {
-        setTdsPoint(resolveJobTdsPoint(existing));
-        setTdsPointTouched(true);
-      } else {
-        const mac = existing.machineId ? await db.machines.get(existing.machineId) : undefined;
-        setTdsPoint(mac?.defaultTdsPoint ?? 'sau_mang_ro');
-      }
+      const resolvedTds = resolveJobTdsValues(existing);
+      setTdsFeedInput(
+        typeof resolvedTds.tdsFeed === 'number' ? String(resolvedTds.tdsFeed) : ''
+      );
+      setTdsAfterRoInput(
+        typeof resolvedTds.tdsAfterRo === 'number' ? String(resolvedTds.tdsAfterRo) : ''
+      );
+      setTdsAfterFunctionalInput(
+        typeof resolvedTds.tdsAfterFunctional === 'number'
+          ? String(resolvedTds.tdsAfterFunctional)
+          : ''
+      );
+      setTdsLegacyUncertainPoint(Boolean(resolvedTds.tdsLegacyUncertainPoint));
       setSymptoms(existing.symptoms ?? []);
       setActualCause(existing.actualCause ?? '');
       setSuggestedMaterialIds(existing.suggestedMaterialIds ?? []);
@@ -535,14 +542,50 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
     [machines, selectedAptId]
   );
 
-  // Tự động nhớ Điểm đo TDS mặc định của máy đang chọn (Chặng 6B.1 mục 4)
+  // Tự động điền sẵn vật tư mặc định cho việc MỚI khi được truyền sẵn coreGroups (Chặng 6B.2 mục 5)
+  // KHÔNG bao giờ sửa vật tư của các việc cũ đã lưu!
   useEffect(() => {
-    if (tdsPointTouched || !selectedMachineId) return;
-    const mac = machines.find((m) => m.id === selectedMachineId);
-    if (mac?.defaultTdsPoint) {
-      setTdsPoint(mac.defaultTdsPoint);
+    if (
+      isEditing ||
+      prefill?.jobId ||
+      autoPrefilledDefaultsRef.current ||
+      materials.length === 0 ||
+      items.length > 0 ||
+      selectedPackageId ||
+      soldMachineProductId
+    ) {
+      return;
     }
-  }, [selectedMachineId, machines, tdsPointTouched]);
+    const targetGroups = coreGroups.filter(
+      (cg): cg is 'loi_tho' | 'loi_ro' => cg === 'loi_tho' || cg === 'loi_ro'
+    );
+    if (targetGroups.length === 0) return;
+    autoPrefilledDefaultsRef.current = true;
+    const defaults: JobItem[] = [];
+    for (const cg of targetGroups) {
+      const built = buildDefaultJobItemForCoreGroup({
+        coreGroup: cg,
+        materials,
+        avgCostByMaterial,
+        settings,
+      });
+      if (built) defaults.push(built);
+    }
+    if (defaults.length > 0) {
+      setItems(defaults);
+      setCostTouched(false);
+    }
+  }, [
+    isEditing,
+    prefill?.jobId,
+    materials,
+    items.length,
+    selectedPackageId,
+    soldMachineProductId,
+    coreGroups,
+    avgCostByMaterial,
+    settings,
+  ]);
 
   // Tự động chọn máy & khách mặc định khi chọn căn hộ có sẵn
   useEffect(() => {
@@ -698,7 +741,29 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
   }
 
   function toggleCoreGroup(cg: CoreGroup) {
+    const turningOn = !coreGroups.includes(cg);
     setCoreGroups((prev) => (prev.includes(cg) ? prev.filter((x) => x !== cg) : [...prev, cg]));
+
+    // Chặng 6B.2 mục 5: Khi tạo việc MỚI và chọn Thay 3 lõi thô / Thay lõi RO -> điền sẵn vật tư mặc định (vẫn đổi tay được)
+    if (
+      turningOn &&
+      !isEditing &&
+      !selectedPackageId &&
+      (cg === 'loi_tho' || cg === 'loi_ro')
+    ) {
+      setItems((prevItems) => {
+        if (prevItems.some((it) => it.group === cg)) return prevItems;
+        const built = buildDefaultJobItemForCoreGroup({
+          coreGroup: cg,
+          materials,
+          avgCostByMaterial,
+          settings,
+        });
+        if (!built) return prevItems;
+        setCostTouched(false);
+        return [...prevItems, built];
+      });
+    }
   }
 
   function applyPackage(pkg: ServicePackage) {
@@ -949,15 +1014,18 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
         }
       }
 
-      const parsedTdsIn =
-        tdsInInput.trim() !== '' && Number.isFinite(Number(tdsInInput))
-          ? Math.max(0, Math.round(Number(tdsInInput)))
+      const parsedTdsFeed =
+        tdsFeedInput.trim() !== '' && Number.isFinite(Number(tdsFeedInput))
+          ? Math.max(0, Math.round(Number(tdsFeedInput)))
           : undefined;
-      const parsedTdsOut =
-        tdsOutInput.trim() !== '' && Number.isFinite(Number(tdsOutInput))
-          ? Math.max(0, Math.round(Number(tdsOutInput)))
+      const parsedTdsAfterRo =
+        tdsAfterRoInput.trim() !== '' && Number.isFinite(Number(tdsAfterRoInput))
+          ? Math.max(0, Math.round(Number(tdsAfterRoInput)))
           : undefined;
-      const hasAnyTds = parsedTdsIn !== undefined || parsedTdsOut !== undefined;
+      const parsedTdsAfterFunctional =
+        tdsAfterFunctionalInput.trim() !== '' && Number.isFinite(Number(tdsAfterFunctionalInput))
+          ? Math.max(0, Math.round(Number(tdsAfterFunctionalInput)))
+          : undefined;
 
       // Chặng 6B.1: NGUỒN TÍNH THANH TOÁN DUY NHẤT (paymentEngine)
       // - Việc mới có tổng > 0 mặc định 'chua_thu' (0 lần thu); việc 0đ không tính công nợ.
@@ -993,9 +1061,14 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
         paymentStatus: derivedPayment.paymentStatus,
         paidAmount: derivedPayment.paidAmount,
         paidDate: derivedPayment.paidDate,
-        tdsIn: parsedTdsIn,
-        tdsOut: parsedTdsOut,
-        tdsPoint: hasAnyTds ? tdsPoint : existingJob?.tdsPoint,
+        tdsFeed: parsedTdsFeed,
+        tdsAfterRo: parsedTdsAfterRo,
+        tdsAfterFunctional: parsedTdsAfterFunctional,
+        tdsLegacyUncertainPoint:
+          parsedTdsAfterRo !== undefined && tdsLegacyUncertainPoint ? true : undefined,
+        tdsIn: undefined,
+        tdsOut: undefined,
+        tdsPoint: undefined,
         symptoms: symptoms.length > 0 ? symptoms : undefined,
         actualCause: actualCause.trim() || undefined,
         suggestedMaterialIds: suggestedMaterialIds.length > 0 ? suggestedMaterialIds : undefined,
@@ -1018,11 +1091,6 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
       await db.jobs.put(jobRecord);
       setLoadedExistingJob(jobRecord);
 
-      // Nhớ điểm đo TDS mặc định cho chính máy này (Chặng 6B.1 mục 4)
-      if (hasAnyTds && machineId && tdsPoint !== 'khong_ro') {
-        await db.machines.update(machineId, { defaultTdsPoint: tdsPoint });
-      }
-
       // Chặng 6B: Nếu đóng việc Sửa chữa có "Nguyên nhân thực tế" -> tự lưu vào Sổ tay sự cố (troubleshootingLogs)
       if (actualCause.trim() && (status === 'da_xong' || serviceTypes.includes('sua_chua'))) {
         const targetMachine = machineId ? await db.machines.get(machineId) : undefined;
@@ -1041,8 +1109,9 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
           actualCause: actualCause.trim(),
           resolution: notes.trim() || undefined,
           materialsUsed: items.map((it) => it.name),
-          tdsIn: parsedTdsIn,
-          tdsOut: parsedTdsOut,
+          tdsFeed: parsedTdsFeed,
+          tdsAfterRo: parsedTdsAfterRo,
+          tdsAfterFunctional: parsedTdsAfterFunctional,
           date: executionDate || todayISO(),
           createdAt: existingLog?.createdAt ?? nowISO,
           deleted: false,
@@ -2472,8 +2541,8 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
           );
         })()}
 
-        {/* Chặng 6B + 6B.1: Chỉ số TDS nước vào / nước ra theo Điểm đo + cảnh báo từ tdsEngine */}
-        <div className="rounded-2xl border border-cyan-200 bg-cyan-50/50 p-3 space-y-2">
+        {/* Chặng 6B.2: Chỉ số TDS 3 điểm đo độc lập theo đúng thứ tự chuẩn */}
+        <div className="rounded-2xl border border-cyan-200 bg-cyan-50/50 p-3 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <span className="flex items-center gap-1.5 text-xs font-extrabold text-cyan-900">
               <Droplets className="h-4 w-4 text-cyan-600" />
@@ -2495,16 +2564,28 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
                     onNotify(avail.reason || 'Chưa cấu hình AI.');
                     return;
                   }
+                  const targetSlot = pendingTdsAiSlotRef.current;
                   setTdsAiBusy(true);
                   try {
                     const comp = await compressImageForAI(file);
                     const res = await runTdsReaderAI({
                       image: { mimeType: comp.mimeType, base64Data: comp.base64 },
+                      targetFieldLabel: TDS_FIELD_LABELS[targetSlot],
                     });
-                    if (res.tdsIn !== undefined) setTdsInInput(String(res.tdsIn));
-                    if (res.tdsOut !== undefined) setTdsOutInput(String(res.tdsOut));
-                    else if (res.singleReading !== undefined) setTdsOutInput(String(res.singleReading));
-                    onNotify('AI đã đọc xong chỉ số bút đo TDS!');
+                    const val = res.singleReading ?? res.tdsOut ?? res.tdsIn;
+                    if (val !== undefined) {
+                      if (targetSlot === 'tdsFeed') {
+                        setTdsFeedInput(String(val));
+                      } else if (targetSlot === 'tdsAfterRo') {
+                        setTdsAfterRoInput(String(val));
+                        setTdsLegacyUncertainPoint(false);
+                      } else {
+                        setTdsAfterFunctionalInput(String(val));
+                      }
+                      onNotify(`AI đã điền ${TDS_FIELD_LABELS[targetSlot]}: ${val} ppm!`);
+                    } else {
+                      onNotify('Không đọc được số trên ảnh bút TDS — vui lòng nhập tay.');
+                    }
                   } catch (err) {
                     onNotify(err instanceof Error ? err.message : 'Không đọc được ảnh bút TDS.');
                   } finally {
@@ -2515,7 +2596,7 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
               <button
                 type="button"
                 disabled={tdsAiBusy || !getAiAvailability(settings, 'tds_reader').available}
-                onClick={() => tdsFileRef.current?.click()}
+                onClick={() => setShowTdsSlotPicker((v) => !v)}
                 title={getAiAvailability(settings, 'tds_reader').reason}
                 className="flex items-center gap-1 rounded-xl bg-cyan-600 px-2.5 py-1.5 text-[11px] font-extrabold text-white active:bg-cyan-700 disabled:opacity-45"
               >
@@ -2529,75 +2610,124 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
             </div>
           </div>
 
-          {/* Điểm đo TDS (mỗi máy nhớ điểm đo mặc định) */}
-          <div className="space-y-1">
-            <label className="block text-[11px] font-semibold text-cyan-900">Điểm đo TDS</label>
-            <div className="grid grid-cols-3 gap-1.5">
-              {(['sau_mang_ro', 'voi_cuoi', 'khong_ro'] as TdsPoint[]).map((pt) => (
+          {/* Chọn ô đang chụp trước khi mở máy ảnh AI (đúng thứ tự 3 điểm đo) */}
+          {showTdsSlotPicker && (
+            <div className="rounded-xl border border-cyan-300 bg-white p-2.5 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-extrabold text-cyan-950">
+                  Bạn đang chụp bút TDS cho ô nào?
+                </span>
                 <button
-                  key={pt}
                   type="button"
-                  onClick={() => {
-                    setTdsPoint(pt);
-                    setTdsPointTouched(true);
-                  }}
-                  className={`rounded-xl border px-2 py-1.5 text-[11px] font-bold leading-tight ${
-                    tdsPoint === pt
-                      ? 'border-cyan-600 bg-cyan-600 text-white'
-                      : 'border-cyan-200 bg-white text-cyan-900'
-                  }`}
+                  onClick={() => setShowTdsSlotPicker(false)}
+                  className="text-[11px] font-bold text-slate-400"
                 >
-                  {pt === 'voi_cuoi' ? 'Vòi cuối (khoáng)' : TDS_POINT_LABELS[pt]}
+                  Đóng
                 </button>
-              ))}
+              </div>
+              <div className="grid grid-cols-1 gap-1.5">
+                {TDS_FIELD_ORDER.map((slot, idx) => (
+                  <button
+                    key={slot}
+                    type="button"
+                    onClick={() => {
+                      pendingTdsAiSlotRef.current = slot;
+                      setShowTdsSlotPicker(false);
+                      tdsFileRef.current?.click();
+                    }}
+                    className="flex h-10 items-center justify-between rounded-xl border border-cyan-200 bg-cyan-50/70 px-3 text-xs font-extrabold text-cyan-950 active:bg-cyan-100"
+                  >
+                    <span>
+                      {idx + 1}. {TDS_FIELD_LABELS[slot]}
+                    </span>
+                    <Camera className="h-3.5 w-3.5 text-cyan-600" />
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
 
-          <div className="grid grid-cols-2 gap-2">
+          {/* 3 ô TDS theo đúng thứ tự chuẩn */}
+          <div className="space-y-2">
             <div>
               <label className="mb-1 block text-[11px] font-semibold text-cyan-900">
-                Nước đầu vào (ppm)
+                1. {TDS_FIELD_LABELS.tdsFeed} (ppm)
               </label>
               <input
                 type="number"
                 inputMode="numeric"
-                value={tdsInInput}
-                onChange={(e) => setTdsInInput(e.target.value)}
+                value={tdsFeedInput}
+                onChange={(e) => setTdsFeedInput(e.target.value)}
                 placeholder="VD: 120"
                 className="h-10 w-full rounded-xl border border-cyan-300 bg-white px-3 text-sm font-bold"
               />
             </div>
+
+            <div>
+              <div className="mb-1 flex items-center justify-between gap-1">
+                <label className="block text-[11px] font-semibold text-cyan-900">
+                  2. {TDS_FIELD_LABELS.tdsAfterRo} (ppm)
+                </label>
+                {tdsLegacyUncertainPoint && tdsAfterRoInput.trim() !== '' && (
+                  <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                    ? {TDS_LEGACY_UNCERTAIN_NOTE}
+                  </span>
+                )}
+              </div>
+              <input
+                type="number"
+                inputMode="numeric"
+                value={tdsAfterRoInput}
+                onChange={(e) => {
+                  setTdsAfterRoInput(e.target.value);
+                  if (tdsLegacyUncertainPoint) setTdsLegacyUncertainPoint(false);
+                }}
+                placeholder="VD: 15 (dùng để kiểm tra màng RO)"
+                className="h-10 w-full rounded-xl border border-cyan-300 bg-white px-3 text-sm font-bold"
+              />
+            </div>
+
             <div>
               <label className="mb-1 block text-[11px] font-semibold text-cyan-900">
-                Nước sau lọc (ppm)
+                3. {TDS_FIELD_LABELS.tdsAfterFunctional} (ppm)
               </label>
               <input
                 type="number"
                 inputMode="numeric"
-                value={tdsOutInput}
-                onChange={(e) => setTdsOutInput(e.target.value)}
-                placeholder="VD: 18"
+                value={tdsAfterFunctionalInput}
+                onChange={(e) => setTdsAfterFunctionalInput(e.target.value)}
+                placeholder="VD: 45 (có lõi khoáng/hydrogen)"
                 className="h-10 w-full rounded-xl border border-cyan-300 bg-white px-3 text-sm font-bold"
               />
             </div>
           </div>
 
-          {tdsOutInput.trim() !== '' && (() => {
+          {(tdsAfterRoInput.trim() !== '' || tdsAfterFunctionalInput.trim() !== '') && (() => {
             const preview = evaluateSingleTdsPreview({
               machineId: selectedMachineId || undefined,
-              draftTdsIn: tdsInInput.trim() !== '' ? Number(tdsInInput) : undefined,
-              draftTdsOut: Number(tdsOutInput),
-              draftTdsPoint: tdsPoint,
+              draftTdsFeed: tdsFeedInput.trim() !== '' ? Number(tdsFeedInput) : undefined,
+              draftTdsAfterRo: tdsAfterRoInput.trim() !== '' ? Number(tdsAfterRoInput) : undefined,
+              draftTdsAfterFunctional:
+                tdsAfterFunctionalInput.trim() !== '' ? Number(tdsAfterFunctionalInput) : undefined,
+              draftLegacyUncertainPoint: tdsLegacyUncertainPoint,
               draftDateISO: executionDate || todayISO(),
               excludeJobId: prefill?.jobId,
               jobs: allJobs,
               settings,
             });
-            if (!preview.needsRoCheck) return null;
             return (
-              <p className="rounded-xl bg-rose-50 border border-rose-200 px-2.5 py-1.5 text-[11px] font-bold text-rose-700">
-                Nên kiểm tra màng RO: {preview.warningDetail}
-              </p>
+              <div className="space-y-1.5">
+                {preview.needsRoCheck && (
+                  <p className="rounded-xl bg-rose-50 border border-rose-200 px-2.5 py-1.5 text-[11px] font-bold text-rose-700">
+                    Nên kiểm tra màng RO: {preview.warningDetail}
+                  </p>
+                )}
+                {preview.functionalAbnormal && preview.functionalNoteDetail && (
+                  <p className="rounded-xl bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-[11px] font-semibold text-amber-800">
+                    {preview.functionalNote}: {preview.functionalNoteDetail}
+                  </p>
+                )}
+              </div>
             );
           })()}
         </div>
@@ -2803,12 +2933,17 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
               paymentStatus: derivedForReceipt.paymentStatus,
               paidAmount: derivedForReceipt.paidAmount,
               paidDate: derivedForReceipt.paidDate,
-              tdsIn: tdsInInput.trim() !== '' ? Number(tdsInInput) : receiptJob.tdsIn,
-              tdsOut: tdsOutInput.trim() !== '' ? Number(tdsOutInput) : receiptJob.tdsOut,
-              tdsPoint:
-                tdsInInput.trim() !== '' || tdsOutInput.trim() !== ''
-                  ? tdsPoint
-                  : receiptJob.tdsPoint,
+              tdsFeed: tdsFeedInput.trim() !== '' ? Number(tdsFeedInput) : receiptJob.tdsFeed,
+              tdsAfterRo:
+                tdsAfterRoInput.trim() !== '' ? Number(tdsAfterRoInput) : receiptJob.tdsAfterRo,
+              tdsAfterFunctional:
+                tdsAfterFunctionalInput.trim() !== ''
+                  ? Number(tdsAfterFunctionalInput)
+                  : receiptJob.tdsAfterFunctional,
+              tdsLegacyUncertainPoint:
+                tdsAfterRoInput.trim() !== ''
+                  ? tdsLegacyUncertainPoint || undefined
+                  : receiptJob.tdsLegacyUncertainPoint,
               warrantyText: warrantyText.trim() || receiptJob.warrantyText,
               notes: notes.trim() || receiptJob.notes,
             }}

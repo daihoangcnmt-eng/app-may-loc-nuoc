@@ -227,7 +227,7 @@ export function MorningBriefingCard({
               >
                 <span className="flex items-center gap-2 font-bold text-cyan-900">
                   <Droplets className="h-4 w-4 text-cyan-600" />
-                  Máy TDS cao cần kiểm tra màng RO
+                  Nước sau lõi RO cần kiểm tra màng
                 </span>
                 <span className="font-extrabold text-cyan-800">{briefing.roCheckCount} máy</span>
               </button>

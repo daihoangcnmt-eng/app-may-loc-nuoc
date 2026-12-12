@@ -1,67 +1,84 @@
-import type { Apartment, AppSettings, Contact, Job, Machine, TdsPoint } from '../types/models.ts';
+import type {
+  Apartment,
+  AppSettings,
+  Contact,
+  Job,
+  Machine,
+  TdsFieldKey,
+} from '../types/models.ts';
 
 export const DEFAULT_TDS_MAX_THRESHOLD = 50;
 export const DEFAULT_TDS_JUMP_THRESHOLD = 20;
 export const DEFAULT_TDS_MIN_REJECTION_PERCENT = 90;
+export const DEFAULT_TDS_FUNCTIONAL_CHANGE_THRESHOLD = 40;
 
-export const TDS_POINT_LABELS: Record<TdsPoint, string> = {
-  sau_mang_ro: 'Sau màng RO',
-  voi_cuoi: 'Vòi cuối (có lõi khoáng/hydrogen)',
-  khong_ro: 'Không rõ',
+/** Thứ tự cố định 3 ô đo TDS trên toàn bộ app (Chặng 6B.2) */
+export const TDS_FIELD_ORDER: readonly TdsFieldKey[] = [
+  'tdsFeed',
+  'tdsAfterRo',
+  'tdsAfterFunctional',
+] as const;
+
+export const TDS_FIELD_LABELS: Record<TdsFieldKey, string> = {
+  tdsFeed: 'Nước cấp',
+  tdsAfterRo: 'Nước sau lõi RO',
+  tdsAfterFunctional: 'Nước sau cụm lõi chức năng',
 };
 
-export const TDS_POINT_SHORT_LABELS: Record<TdsPoint, string> = {
-  sau_mang_ro: 'Sau màng RO',
-  voi_cuoi: 'Vòi cuối',
-  khong_ro: 'Không rõ',
-};
+export const TDS_LEGACY_UNCERTAIN_NOTE = 'Dữ liệu cũ, không chắc điểm đo';
+
+export interface ResolvedJobTds {
+  tdsFeed?: number;
+  tdsAfterRo?: number;
+  tdsAfterFunctional?: number;
+  tdsLegacyUncertainPoint: boolean;
+}
 
 export interface TdsReadingPoint {
   jobId: string;
   date: string; // YYYY-MM-DD
-  tdsPoint: TdsPoint;
-  tdsIn?: number;
-  tdsOut?: number;
-  /** Tỷ lệ loại bỏ (%) = (1 - ra/vào) * 100 khi có cả tdsIn > 0 và tdsOut */
+  tdsFeed?: number;
+  tdsAfterRo?: number;
+  tdsAfterFunctional?: number;
+  tdsLegacyUncertainPoint: boolean;
+  /** Tỷ lệ loại bỏ (%) = (1 - SauRO / NướcCấp) * 100 khi có cả Nước cấp > 0 và Nước sau lõi RO */
   rejectionRatePercent?: number;
 }
 
-export interface PointTdsEvaluation {
-  tdsPoint: TdsPoint;
-  readings: TdsReadingPoint[];
-  latest?: TdsReadingPoint;
-  previous?: TdsReadingPoint;
-  /** Mốc nền của chính máy ở cùng điểm đo (trung bình tối đa 2 lần đo gần nhất trước đó) */
-  baselineOut?: number;
-  /** Chênh lệch latest.tdsOut - baselineOut */
-  deltaFromBaseline?: number;
-  /** Quy tắc (a): điểm đo Sau màng RO + có TDS vào -> tỷ lệ loại bỏ < ngưỡng (mặc định 90%) */
-  lowRejection: boolean;
-  /** Quy tắc (b): CHỈ điểm đo Sau màng RO dùng ngưỡng tuyệt đối (mặc định 50 ppm) */
-  exceedsThreshold: boolean;
-  /** Quy tắc (c): Mọi điểm đo tăng hơn ngưỡng (+20 ppm) so với mốc nền cùng điểm đo */
-  rapidIncrease: boolean;
-  needsRoCheck: boolean;
-  warningDetail?: string;
+export interface TdsFieldSeriesPoint {
+  jobId: string;
+  date: string;
+  value: number;
+  isLegacyUncertain: boolean;
 }
 
 export interface MachineTdsHealth {
   machineId: string;
   readings: TdsReadingPoint[];
-  /** Dữ liệu tách riêng theo từng điểm đo (dùng để vẽ biểu đồ tách theo điểm đo & đánh giá chính xác) */
-  byPoint: Record<TdsPoint, PointTdsEvaluation>;
-  latest?: TdsReadingPoint;
-  previous?: TdsReadingPoint;
-  /** Mức chênh TDS nước ra so với mốc nền cùng điểm đo (dương = tăng) */
-  deltaOut?: number;
-  baselineOut?: number;
+  /** 3 nhóm dữ liệu biểu đồ theo đúng thứ tự: Nước cấp -> Nước sau lõi RO -> Nước sau cụm lõi chức năng */
+  seriesByField: Record<TdsFieldKey, TdsFieldSeriesPoint[]>;
+  latestRo?: TdsReadingPoint;
+  previousRo?: TdsReadingPoint;
+  baselineRo?: number;
+  deltaRo?: number;
+  latestFunctional?: TdsReadingPoint;
+  baselineFunctional?: number;
+  deltaFunctional?: number;
+  /** Quy tắc (a): có Nước cấp & Sau RO -> tỷ lệ loại bỏ < ngưỡng (mặc định 90%) */
   lowRejection: boolean;
+  /** Quy tắc (b): Sau RO > ngưỡng tuyệt đối (50 ppm); KHÔNG áp dụng nếu có cờ dữ liệu cũ không chắc điểm đo */
   exceedsThreshold: boolean;
+  /** Quy tắc (c): Sau RO tăng > +20 ppm so với mốc TB 2 lần gần nhất của ô Sau RO */
   rapidIncrease: boolean;
+  /** Chỉ dựa vào ô Nước sau lõi RO — KHÔNG BAO GIỜ bị kích hoạt bởi ô Nước sau cụm lõi chức năng */
   needsRoCheck: boolean;
   warningLabel?: string;
   warningDetail?: string;
   consultationSuggestion?: string;
+  /** Ghi chú nhẹ cho ô Nước sau cụm lõi chức năng (KHÔNG cảnh báo màng RO) */
+  functionalAbnormal: boolean;
+  functionalNote?: string;
+  functionalNoteDetail?: string;
 }
 
 export interface MachineTdsAlertItem {
@@ -73,97 +90,108 @@ export interface MachineTdsAlertItem {
 
 export type TdsThresholdSettings = Pick<
   AppSettings,
-  'tdsMaxThreshold' | 'tdsJumpThreshold' | 'tdsMinRejectionPercent'
+  | 'tdsMaxThreshold'
+  | 'tdsJumpThreshold'
+  | 'tdsMinRejectionPercent'
+  | 'tdsFunctionalChangeThreshold'
 >;
 
-export function resolveJobTdsPoint(job: Pick<Job, 'tdsPoint'>): TdsPoint {
-  if (job.tdsPoint === 'sau_mang_ro' || job.tdsPoint === 'voi_cuoi' || job.tdsPoint === 'khong_ro') {
-    return job.tdsPoint;
-  }
-  return 'khong_ro';
+function parseValidPpm(val: unknown): number | undefined {
+  if (typeof val !== 'number' || !Number.isFinite(val) || val < 0) return undefined;
+  return Math.round(val);
 }
 
-function evaluatePointReadings(params: {
-  tdsPoint: TdsPoint;
-  readings: TdsReadingPoint[];
-  maxThreshold: number;
-  jumpThreshold: number;
-  minRejectionPercent: number;
-}): PointTdsEvaluation {
-  const { tdsPoint, readings, maxThreshold, jumpThreshold, minRejectionPercent } = params;
-  const outReadings = readings.filter((r) => typeof r.tdsOut === 'number');
-  const latest =
-    outReadings.length > 0 ? outReadings[outReadings.length - 1] : readings[readings.length - 1];
-  const previous = outReadings.length >= 2 ? outReadings[outReadings.length - 2] : undefined;
+/**
+ * Chuyển đổi dữ liệu TDS cũ (6B / 6B.1: tdsIn + tdsOut + tdsPoint) sang 3 ô đo chuẩn 6B.2:
+ *  1) Nước đầu vào (tdsIn) -> Nước cấp (tdsFeed)
+ *  2) Nước sau lọc (tdsOut) + tdsPoint === 'sau_mang_ro' -> Nước sau lõi RO (tdsAfterRo)
+ *  3) Nước sau lọc (tdsOut) + tdsPoint === 'voi_cuoi' -> Nước sau cụm lõi chức năng (tdsAfterFunctional)
+ *  4) Nước sau lọc (tdsOut) + tdsPoint === 'khong_ro' / trống -> Nước sau lõi RO (tdsAfterRo) + cờ tdsLegacyUncertainPoint = true
+ * Không làm thay đổi việc đã có sẵn 3 ô chuẩn.
+ */
+export function migrateJobLegacyTdsFields<T extends Partial<Job>>(
+  job: T
+): { job: T; migrated: boolean } {
+  const hasNewAny =
+    parseValidPpm(job.tdsFeed) !== undefined ||
+    parseValidPpm(job.tdsAfterRo) !== undefined ||
+    parseValidPpm(job.tdsAfterFunctional) !== undefined;
 
-  // Mốc nền = trung bình tối đa 2 lần đo gần nhất TRƯỚC lần mới nhất ở CÙNG điểm đo
-  const priorOut = outReadings.slice(0, -1).slice(-2);
-  const baselineOut =
-    priorOut.length > 0
-      ? Math.round((priorOut.reduce((s, r) => s + (r.tdsOut ?? 0), 0) / priorOut.length) * 10) / 10
-      : undefined;
+  const legacyIn = parseValidPpm(job.tdsIn);
+  const legacyOut = parseValidPpm(job.tdsOut);
+  const hasLegacyAny = legacyIn !== undefined || legacyOut !== undefined;
 
-  const deltaFromBaseline =
-    latest && typeof latest.tdsOut === 'number' && baselineOut !== undefined
-      ? Math.round((latest.tdsOut - baselineOut) * 10) / 10
-      : undefined;
-
-  // Quy tắc (a): Có TDS vào & điểm đo = Sau màng RO -> tỷ lệ loại bỏ = 1 - ra/vào < ngưỡng (90%)
-  const lowRejection =
-    tdsPoint === 'sau_mang_ro' &&
-    typeof latest?.rejectionRatePercent === 'number' &&
-    latest.rejectionRatePercent < minRejectionPercent;
-
-  // Quy tắc (b) & (d): CHỈ điểm đo Sau màng RO mới dùng ngưỡng tuyệt đối (50 ppm).
-  // Vòi cuối & Không rõ TUYỆT ĐỐI KHÔNG dùng ngưỡng tuyệt đối!
-  const exceedsThreshold =
-    tdsPoint === 'sau_mang_ro' &&
-    typeof latest?.tdsOut === 'number' &&
-    latest.tdsOut > maxThreshold;
-
-  // Quy tắc (c): MỌI điểm đo so với mốc của chính máy đó (TB 2 lần gần nhất cùng điểm đo),
-  // tăng hơn ngưỡng (+20 ppm) thì cảnh báo.
-  const rapidIncrease =
-    typeof deltaFromBaseline === 'number' && deltaFromBaseline > jumpThreshold;
-
-  const needsRoCheck = lowRejection || exceedsThreshold || rapidIncrease;
-
-  const reasons: string[] = [];
-  if (lowRejection && latest?.rejectionRatePercent !== undefined) {
-    reasons.push(
-      `tỷ lệ loại bỏ chỉ đạt ${latest.rejectionRatePercent.toFixed(1)}% (dưới chuẩn ${minRejectionPercent}%, vào ${latest.tdsIn} → ra ${latest.tdsOut} ppm)`
-    );
-  }
-  if (exceedsThreshold && latest?.tdsOut !== undefined) {
-    reasons.push(`TDS sau màng RO ${latest.tdsOut} ppm vượt ngưỡng ${maxThreshold} ppm`);
-  }
-  if (rapidIncrease && latest?.tdsOut !== undefined && baselineOut !== undefined && deltaFromBaseline !== undefined) {
-    reasons.push(
-      `TDS ${TDS_POINT_SHORT_LABELS[tdsPoint]} tăng +${deltaFromBaseline} ppm (lên ${latest.tdsOut} ppm so với mốc nền ${baselineOut} ppm của máy)`
-    );
+  if (hasNewAny || !hasLegacyAny) {
+    // Nếu còn sót tdsPoint cũ mà đã có dữ liệu mới -> dọn bỏ tdsPoint nhưng không đổi số
+    if (job.tdsPoint !== undefined && hasNewAny) {
+      const cleaned = { ...job };
+      delete cleaned.tdsPoint;
+      return { job: cleaned, migrated: true };
+    }
+    return { job, migrated: false };
   }
 
+  let tdsFeed: number | undefined = legacyIn;
+  let tdsAfterRo: number | undefined;
+  let tdsAfterFunctional: number | undefined;
+  let tdsLegacyUncertainPoint: boolean | undefined;
+
+  if (legacyOut !== undefined) {
+    if (job.tdsPoint === 'sau_mang_ro') {
+      tdsAfterRo = legacyOut;
+      tdsLegacyUncertainPoint = false;
+    } else if (job.tdsPoint === 'voi_cuoi') {
+      tdsAfterFunctional = legacyOut;
+      tdsLegacyUncertainPoint = false;
+    } else {
+      // 'khong_ro' hoặc chưa từng có tdsPoint
+      tdsAfterRo = legacyOut;
+      tdsLegacyUncertainPoint = true;
+    }
+  }
+
+  const next: T = {
+    ...job,
+    ...(tdsFeed !== undefined ? { tdsFeed } : {}),
+    ...(tdsAfterRo !== undefined ? { tdsAfterRo } : {}),
+    ...(tdsAfterFunctional !== undefined ? { tdsAfterFunctional } : {}),
+    ...(tdsLegacyUncertainPoint !== undefined ? { tdsLegacyUncertainPoint } : {}),
+  };
+  delete next.tdsIn;
+  delete next.tdsOut;
+  delete next.tdsPoint;
+
+  return { job: next, migrated: true };
+}
+
+/**
+ * Đọc chuẩn hóa 3 ô đo TDS của 1 công việc (tự quy đổi tại chỗ nếu là dữ liệu cũ chưa migrate).
+ * Mọi màn hình & engine đều đọc qua hàm này — NGUỒN DUY NHẤT!
+ */
+export function resolveJobTdsValues(
+  job: Pick<
+    Job,
+    'tdsFeed' | 'tdsAfterRo' | 'tdsAfterFunctional' | 'tdsLegacyUncertainPoint' | 'tdsIn' | 'tdsOut' | 'tdsPoint'
+  >
+): ResolvedJobTds {
+  const { job: normalized } = migrateJobLegacyTdsFields(job);
   return {
-    tdsPoint,
-    readings,
-    latest,
-    previous,
-    baselineOut,
-    deltaFromBaseline,
-    lowRejection,
-    exceedsThreshold,
-    rapidIncrease,
-    needsRoCheck,
-    warningDetail: reasons.length > 0 ? reasons.join('; ') + '.' : undefined,
+    tdsFeed: parseValidPpm(normalized.tdsFeed),
+    tdsAfterRo: parseValidPpm(normalized.tdsAfterRo),
+    tdsAfterFunctional: parseValidPpm(normalized.tdsAfterFunctional),
+    tdsLegacyUncertainPoint: Boolean(normalized.tdsLegacyUncertainPoint),
   };
 }
 
 /**
- * NGUỒN TÍNH DUY NHẤT cho sức khỏe TDS & màng RO của 1 máy (Chặng 6B.1 mục 4):
- * - (a) Điểm đo Sau màng RO + có TDS vào: tỷ lệ loại bỏ (1 - ra/vào) < 90% -> cảnh báo
- * - (b) Điểm đo Sau màng RO: TDS ra > 50 ppm -> cảnh báo
- * - (c) Mọi điểm đo: tăng > +20 ppm so với mốc nền (TB 2 lần gần nhất cùng điểm đo) -> cảnh báo
- * - (d) Vòi cuối & Không rõ: KHÔNG dùng ngưỡng tuyệt đối (tránh báo giả máy có lõi khoáng/hydrogen)
+ * NGUỒN TÍNH DUY NHẤT cho sức khỏe TDS 3 điểm đo của 1 máy (Chặng 6B.2):
+ * 1) Cảnh báo "Nên kiểm tra màng RO" CHỈ dựa vào ô `Nước sau lõi RO` (tdsAfterRo):
+ *    a) Có cả Nước cấp & Sau RO: tỷ lệ loại bỏ (1 - SauRO/NướcCấp) < 90% -> cảnh báo
+ *    b) Sau RO > 50 ppm -> cảnh báo (KHÔNG áp dụng cho bản ghi có cờ `tdsLegacyUncertainPoint`)
+ *    c) Sau RO tăng > +20 ppm so với mốc nền (TB 2 lần đo gần nhất trước đó của ô Sau RO) -> cảnh báo
+ * 2) Ô `Nước sau cụm lõi chức năng` (tdsAfterFunctional):
+ *    - KHÔNG dùng để cảnh báo màng RO.
+ *    - Chỉ hiện ghi chú nhẹ "Lõi chức năng thay đổi bất thường" khi lệch > ±40 ppm so với mốc nền cùng ô của máy.
  */
 export function evaluateMachineTdsHealth(params: {
   machineId: string;
@@ -184,113 +212,197 @@ export function evaluateMachineTdsHealth(params: {
     params.settings.tdsMinRejectionPercent < 100
       ? params.settings.tdsMinRejectionPercent
       : DEFAULT_TDS_MIN_REJECTION_PERCENT;
+  const functionalThreshold =
+    typeof params.settings?.tdsFunctionalChangeThreshold === 'number' &&
+    params.settings.tdsFunctionalChangeThreshold > 0
+      ? params.settings.tdsFunctionalChangeThreshold
+      : DEFAULT_TDS_FUNCTIONAL_CHANGE_THRESHOLD;
 
-  const readings: TdsReadingPoint[] = params.jobs
-    .filter(
-      (j) =>
-        !j.deleted &&
-        j.status !== 'huy' &&
-        j.machineId === params.machineId &&
-        (typeof j.tdsIn === 'number' || typeof j.tdsOut === 'number')
-    )
-    .map((j) => {
-      const tdsIn = typeof j.tdsIn === 'number' ? j.tdsIn : undefined;
-      const tdsOut = typeof j.tdsOut === 'number' ? j.tdsOut : undefined;
-      const rejectionRatePercent =
-        typeof tdsIn === 'number' && tdsIn > 0 && typeof tdsOut === 'number'
-          ? Math.round((1 - tdsOut / tdsIn) * 1000) / 10
-          : undefined;
-      return {
-        jobId: j.id,
-        date: j.executionDate || j.scheduledDate || j.contactDate || j.createdAt.slice(0, 10),
-        tdsPoint: resolveJobTdsPoint(j),
-        tdsIn,
-        tdsOut,
-        rejectionRatePercent,
-      };
-    })
-    .sort((a, b) => a.date.localeCompare(b.date) || a.jobId.localeCompare(b.jobId));
+  const readings: TdsReadingPoint[] = [];
 
-  const byPoint: Record<TdsPoint, PointTdsEvaluation> = {
-    sau_mang_ro: evaluatePointReadings({
-      tdsPoint: 'sau_mang_ro',
-      readings: readings.filter((r) => r.tdsPoint === 'sau_mang_ro'),
-      maxThreshold,
-      jumpThreshold,
-      minRejectionPercent,
-    }),
-    voi_cuoi: evaluatePointReadings({
-      tdsPoint: 'voi_cuoi',
-      readings: readings.filter((r) => r.tdsPoint === 'voi_cuoi'),
-      maxThreshold,
-      jumpThreshold,
-      minRejectionPercent,
-    }),
-    khong_ro: evaluatePointReadings({
-      tdsPoint: 'khong_ro',
-      readings: readings.filter((r) => r.tdsPoint === 'khong_ro'),
-      maxThreshold,
-      jumpThreshold,
-      minRejectionPercent,
-    }),
+  for (const j of params.jobs) {
+    if (j.deleted || j.status === 'huy' || j.machineId !== params.machineId) continue;
+    const vals = resolveJobTdsValues(j);
+    if (
+      vals.tdsFeed === undefined &&
+      vals.tdsAfterRo === undefined &&
+      vals.tdsAfterFunctional === undefined
+    ) {
+      continue;
+    }
+
+    const rejectionRatePercent =
+      vals.tdsFeed !== undefined && vals.tdsFeed > 0 && vals.tdsAfterRo !== undefined
+        ? Math.round((1 - vals.tdsAfterRo / vals.tdsFeed) * 1000) / 10
+        : undefined;
+
+    readings.push({
+      jobId: j.id,
+      date:
+        j.executionDate ||
+        j.scheduledDate ||
+        j.contactDate ||
+        (j.createdAt || '').slice(0, 10),
+      tdsFeed: vals.tdsFeed,
+      tdsAfterRo: vals.tdsAfterRo,
+      tdsAfterFunctional: vals.tdsAfterFunctional,
+      tdsLegacyUncertainPoint: vals.tdsLegacyUncertainPoint,
+      rejectionRatePercent,
+    });
+  }
+
+  readings.sort((a, b) => a.date.localeCompare(b.date) || a.jobId.localeCompare(b.jobId));
+
+  // Tách 3 chuỗi biểu đồ theo đúng thứ tự chuẩn
+  const seriesByField: Record<TdsFieldKey, TdsFieldSeriesPoint[]> = {
+    tdsFeed: readings
+      .filter((r) => typeof r.tdsFeed === 'number')
+      .map((r) => ({
+        jobId: r.jobId,
+        date: r.date,
+        value: r.tdsFeed!,
+        isLegacyUncertain: false,
+      })),
+    tdsAfterRo: readings
+      .filter((r) => typeof r.tdsAfterRo === 'number')
+      .map((r) => ({
+        jobId: r.jobId,
+        date: r.date,
+        value: r.tdsAfterRo!,
+        isLegacyUncertain: r.tdsLegacyUncertainPoint,
+      })),
+    tdsAfterFunctional: readings
+      .filter((r) => typeof r.tdsAfterFunctional === 'number')
+      .map((r) => ({
+        jobId: r.jobId,
+        date: r.date,
+        value: r.tdsAfterFunctional!,
+        isLegacyUncertain: false,
+      })),
   };
 
-  const outReadings = readings.filter((r) => typeof r.tdsOut === 'number');
-  const latestOverall =
-    outReadings.length > 0 ? outReadings[outReadings.length - 1] : readings[readings.length - 1];
+  // --- ĐÁNH GIÁ MÀNG RO (CHỈ DỰA VÀO Ô NƯỚC SAU LÕI RO) ---
+  const roReadings = readings.filter((r) => typeof r.tdsAfterRo === 'number');
+  const latestRo = roReadings.length > 0 ? roReadings[roReadings.length - 1] : undefined;
+  const previousRo = roReadings.length >= 2 ? roReadings[roReadings.length - 2] : undefined;
+  const priorRoTwo = roReadings.slice(0, -1).slice(-2);
+  const baselineRo =
+    priorRoTwo.length > 0
+      ? Math.round(
+          (priorRoTwo.reduce((s, r) => s + (r.tdsAfterRo ?? 0), 0) / priorRoTwo.length) * 10
+        ) / 10
+      : undefined;
+  const deltaRo =
+    latestRo && typeof latestRo.tdsAfterRo === 'number' && baselineRo !== undefined
+      ? Math.round((latestRo.tdsAfterRo - baselineRo) * 10) / 10
+      : undefined;
 
-  // Ưu tiên điểm đo đang có cảnh báo (sau_mang_ro trước), nếu không có cảnh báo thì lấy theo điểm đo của lần đo mới nhất
-  const alertingPoints = (['sau_mang_ro', 'voi_cuoi', 'khong_ro'] as TdsPoint[])
-    .map((pt) => byPoint[pt])
-    .filter((ev) => ev.needsRoCheck);
+  // (a) Tỷ lệ loại bỏ = 1 - SauRO / NướcCấp < ngưỡng (mặc định 90%)
+  const lowRejection =
+    typeof latestRo?.rejectionRatePercent === 'number' &&
+    latestRo.rejectionRatePercent < minRejectionPercent;
 
-  const primaryEval =
-    alertingPoints[0] ?? (latestOverall ? byPoint[latestOverall.tdsPoint] : byPoint.sau_mang_ro);
+  // (b) Ngưỡng tuyệt đối (mặc định 50 ppm) — KHÔNG áp dụng nếu có cờ dữ liệu cũ không chắc điểm đo!
+  const exceedsThreshold =
+    latestRo !== undefined &&
+    !latestRo.tdsLegacyUncertainPoint &&
+    typeof latestRo.tdsAfterRo === 'number' &&
+    latestRo.tdsAfterRo > maxThreshold;
 
-  const lowRejection = alertingPoints.some((p) => p.lowRejection);
-  const exceedsThreshold = alertingPoints.some((p) => p.exceedsThreshold);
-  const rapidIncrease = alertingPoints.some((p) => p.rapidIncrease);
-  const needsRoCheck = alertingPoints.length > 0;
+  // (c) Tăng hơn mốc của chính máy đó (TB 2 lần gần nhất của ô Sau RO) quá ngưỡng (+20 ppm)
+  const rapidIncrease = typeof deltaRo === 'number' && deltaRo > jumpThreshold;
 
-  const warningDetail =
-    alertingPoints.length > 0
-      ? alertingPoints.map((p) => p.warningDetail).filter(Boolean).join(' ')
+  const needsRoCheck = lowRejection || exceedsThreshold || rapidIncrease;
+
+  const roReasons: string[] = [];
+  if (lowRejection && latestRo?.rejectionRatePercent !== undefined) {
+    roReasons.push(
+      `tỷ lệ loại bỏ sau RO chỉ đạt ${latestRo.rejectionRatePercent.toFixed(1)}% (dưới chuẩn ${minRejectionPercent}%, Nước cấp ${latestRo.tdsFeed} → Sau RO ${latestRo.tdsAfterRo} ppm)`
+    );
+  }
+  if (exceedsThreshold && latestRo?.tdsAfterRo !== undefined) {
+    roReasons.push(`Nước sau lõi RO ${latestRo.tdsAfterRo} ppm vượt ngưỡng ${maxThreshold} ppm`);
+  }
+  if (rapidIncrease && latestRo?.tdsAfterRo !== undefined && baselineRo !== undefined && deltaRo !== undefined) {
+    roReasons.push(
+      `Nước sau lõi RO tăng +${deltaRo} ppm (lên ${latestRo.tdsAfterRo} ppm so với mốc nền ${baselineRo} ppm của máy)`
+    );
+  }
+
+  // --- ĐÁNH GIÁ NHẸ Ô NƯỚC SAU CỤM LÕI CHỨC NĂNG (KHÔNG CẢNH BÁO MÀNG RO) ---
+  const funcReadings = readings.filter((r) => typeof r.tdsAfterFunctional === 'number');
+  const latestFunctional =
+    funcReadings.length > 0 ? funcReadings[funcReadings.length - 1] : undefined;
+  const priorFuncTwo = funcReadings.slice(0, -1).slice(-2);
+  const baselineFunctional =
+    priorFuncTwo.length > 0
+      ? Math.round(
+          (priorFuncTwo.reduce((s, r) => s + (r.tdsAfterFunctional ?? 0), 0) /
+            priorFuncTwo.length) *
+            10
+        ) / 10
+      : undefined;
+  const deltaFunctional =
+    latestFunctional &&
+    typeof latestFunctional.tdsAfterFunctional === 'number' &&
+    baselineFunctional !== undefined
+      ? Math.round((latestFunctional.tdsAfterFunctional - baselineFunctional) * 10) / 10
+      : undefined;
+
+  const functionalAbnormal =
+    typeof deltaFunctional === 'number' && Math.abs(deltaFunctional) > functionalThreshold;
+  const functionalNote = functionalAbnormal ? 'Lõi chức năng thay đổi bất thường' : undefined;
+  const functionalNoteDetail =
+    functionalAbnormal &&
+    latestFunctional?.tdsAfterFunctional !== undefined &&
+    baselineFunctional !== undefined &&
+    deltaFunctional !== undefined
+      ? `Nước sau cụm lõi chức năng ${latestFunctional.tdsAfterFunctional} ppm (lệch ${
+          deltaFunctional > 0 ? '+' : ''
+        }${deltaFunctional} ppm so với mốc ${baselineFunctional} ppm, ngưỡng ±${functionalThreshold} ppm).`
       : undefined;
 
   return {
     machineId: params.machineId,
     readings,
-    byPoint,
-    latest: primaryEval.latest ?? latestOverall,
-    previous: primaryEval.previous,
-    deltaOut: primaryEval.deltaFromBaseline,
-    baselineOut: primaryEval.baselineOut,
+    seriesByField,
+    latestRo,
+    previousRo,
+    baselineRo,
+    deltaRo,
+    latestFunctional,
+    baselineFunctional,
+    deltaFunctional,
     lowRejection,
     exceedsThreshold,
     rapidIncrease,
     needsRoCheck,
     warningLabel: needsRoCheck ? 'Nên kiểm tra màng RO' : undefined,
-    warningDetail,
+    warningDetail: roReasons.length > 0 ? roReasons.join('; ') + '.' : undefined,
     consultationSuggestion: needsRoCheck
-      ? 'Gợi ý: Kiểm tra màng RO (đo lại trực tiếp sau màng RO nếu vừa đo ở vòi cuối, xả rửa hoặc thay màng RO mới).'
+      ? 'Gợi ý: Kiểm tra màng RO (xả rửa hoặc thay màng RO mới) và kiểm tra cốc màng / van 1 chiều.'
       : undefined,
+    functionalAbnormal,
+    functionalNote,
+    functionalNoteDetail,
   };
 }
 
 /**
- * Đánh giá bản nháp chỉ số TDS đang nhập trên form việc (QuickJobForm)
- * bằng CHÍNH quy tắc của `tdsEngine` — tuyệt đối không tự so > 50 riêng lẻ!
+ * Đánh giá bản nháp 3 ô TDS đang nhập trên form việc (`QuickJobForm`)
+ * bằng CHÍNH quy tắc của `tdsEngine` — không sao chép logic!
  */
 export function evaluateSingleTdsPreview(params: {
   machineId?: string;
-  draftTdsIn?: number;
-  draftTdsOut?: number;
-  draftTdsPoint: TdsPoint;
+  draftTdsFeed?: number;
+  draftTdsAfterRo?: number;
+  draftTdsAfterFunctional?: number;
+  draftLegacyUncertainPoint?: boolean;
   draftDateISO?: string;
   excludeJobId?: string;
   jobs: Job[];
   settings?: TdsThresholdSettings;
-}): PointTdsEvaluation {
+}): MachineTdsHealth {
   const virtualMachineId = params.machineId || '__draft_machine__';
   const priorJobs = params.machineId
     ? params.jobs.filter((j) => j.id !== params.excludeJobId)
@@ -311,77 +423,148 @@ export function evaluateSingleTdsPreview(params: {
     status: 'da_xong',
     executionDate: params.draftDateISO || '9999-12-31',
     coreGroupsReplaced: [],
-    tdsIn: params.draftTdsIn,
-    tdsOut: params.draftTdsOut,
-    tdsPoint: params.draftTdsPoint,
+    tdsFeed: params.draftTdsFeed,
+    tdsAfterRo: params.draftTdsAfterRo,
+    tdsAfterFunctional: params.draftTdsAfterFunctional,
+    tdsLegacyUncertainPoint: params.draftLegacyUncertainPoint,
     createdAt: '9999-12-31T23:59:59.000Z',
     updatedAt: '9999-12-31T23:59:59.000Z',
   };
 
-  const health = evaluateMachineTdsHealth({
+  return evaluateMachineTdsHealth({
     machineId: virtualMachineId,
     jobs: [...priorJobs, syntheticJob],
     settings: params.settings,
   });
-
-  return health.byPoint[params.draftTdsPoint];
 }
 
-/** Tạo dòng tóm tắt TDS chuẩn từ tdsEngine (dùng cho Phiếu dịch vụ & prompt AI nhận xét phiếu) */
+export interface ReceiptTdsLine {
+  key: TdsFieldKey;
+  label: string;
+  value: number;
+  isLegacyUncertain: boolean;
+}
+
+/**
+ * Tạo dữ liệu 3 dòng TDS theo đúng thứ tự chuẩn (bỏ qua ô trống) + đánh giá từ `tdsEngine`
+ * để dùng thống nhất cho Phiếu dịch vụ và prompt AI nhận xét phiếu.
+ */
 export function formatTdsAssessmentForReceipt(params: {
-  job: Pick<Job, 'id' | 'machineId' | 'tdsIn' | 'tdsOut' | 'tdsPoint'>;
+  job: Pick<
+    Job,
+    | 'id'
+    | 'machineId'
+    | 'tdsFeed'
+    | 'tdsAfterRo'
+    | 'tdsAfterFunctional'
+    | 'tdsLegacyUncertainPoint'
+    | 'tdsIn'
+    | 'tdsOut'
+    | 'tdsPoint'
+  >;
   allJobs: Job[];
   settings?: TdsThresholdSettings;
 }): {
-  tdsPoint: TdsPoint;
-  tdsPointLabel: string;
+  lines: ReceiptTdsLine[];
   needsRoCheck: boolean;
-  summaryLine?: string;
   warningDetail?: string;
+  functionalAbnormal: boolean;
+  functionalNote?: string;
+  summaryLine?: string;
 } {
-  const tdsPoint = resolveJobTdsPoint(params.job);
-  const tdsPointLabel = TDS_POINT_LABELS[tdsPoint];
-
-  if (typeof params.job.tdsIn !== 'number' && typeof params.job.tdsOut !== 'number') {
-    return { tdsPoint, tdsPointLabel, needsRoCheck: false };
+  const vals = resolveJobTdsValues(params.job);
+  const lines: ReceiptTdsLine[] = [];
+  if (vals.tdsFeed !== undefined) {
+    lines.push({
+      key: 'tdsFeed',
+      label: TDS_FIELD_LABELS.tdsFeed,
+      value: vals.tdsFeed,
+      isLegacyUncertain: false,
+    });
+  }
+  if (vals.tdsAfterRo !== undefined) {
+    lines.push({
+      key: 'tdsAfterRo',
+      label: TDS_FIELD_LABELS.tdsAfterRo,
+      value: vals.tdsAfterRo,
+      isLegacyUncertain: vals.tdsLegacyUncertainPoint,
+    });
+  }
+  if (vals.tdsAfterFunctional !== undefined) {
+    lines.push({
+      key: 'tdsAfterFunctional',
+      label: TDS_FIELD_LABELS.tdsAfterFunctional,
+      value: vals.tdsAfterFunctional,
+      isLegacyUncertain: false,
+    });
   }
 
-  const evalRes = params.job.machineId
+  if (lines.length === 0) {
+    return { lines: [], needsRoCheck: false, functionalAbnormal: false };
+  }
+
+  const jobsWithCurrent = params.allJobs.some((j) => j.id === params.job.id)
+    ? params.allJobs
+    : [
+        ...params.allJobs,
+        {
+          id: params.job.id,
+          apartmentId: '',
+          machineId: params.job.machineId,
+          contactId: '',
+          serviceTypes: ['thay_loi'],
+          items: [],
+          totalCost: 0,
+          totalRefPrice: 0,
+          collectedAmount: 0,
+          commissionAmount: 0,
+          profit: 0,
+          status: 'da_xong',
+          coreGroupsReplaced: [],
+          tdsFeed: vals.tdsFeed,
+          tdsAfterRo: vals.tdsAfterRo,
+          tdsAfterFunctional: vals.tdsAfterFunctional,
+          tdsLegacyUncertainPoint: vals.tdsLegacyUncertainPoint,
+          createdAt: '9999-12-31T23:59:59.000Z',
+          updatedAt: '9999-12-31T23:59:59.000Z',
+        } as Job,
+      ];
+
+  const health = params.job.machineId
     ? evaluateMachineTdsHealth({
         machineId: params.job.machineId,
-        jobs: params.allJobs,
+        jobs: jobsWithCurrent,
         settings: params.settings,
-      }).byPoint[tdsPoint]
+      })
     : evaluateSingleTdsPreview({
-        draftTdsIn: params.job.tdsIn,
-        draftTdsOut: params.job.tdsOut,
-        draftTdsPoint: tdsPoint,
+        draftTdsFeed: vals.tdsFeed,
+        draftTdsAfterRo: vals.tdsAfterRo,
+        draftTdsAfterFunctional: vals.tdsAfterFunctional,
+        draftLegacyUncertainPoint: vals.tdsLegacyUncertainPoint,
         jobs: [],
         settings: params.settings,
       });
 
-  const parts: string[] = [];
-  if (typeof params.job.tdsIn === 'number') parts.push(`Đầu vào ${params.job.tdsIn} ppm`);
-  if (typeof params.job.tdsOut === 'number') parts.push(`Sau lọc ${params.job.tdsOut} ppm`);
-  if (typeof evalRes.latest?.rejectionRatePercent === 'number' && tdsPoint === 'sau_mang_ro') {
-    parts.push(`loại bỏ ${evalRes.latest.rejectionRatePercent.toFixed(1)}%`);
-  }
-  const statusText = evalRes.needsRoCheck
-    ? 'Cần kiểm tra màng RO'
-    : tdsPoint === 'voi_cuoi'
-      ? 'Ổn định (đo tại vòi cuối có lõi khoáng/hydrogen)'
+  const valueSummary = lines
+    .map((l) => `${l.label}: ${l.value} ppm${l.isLegacyUncertain ? ' (dữ liệu cũ)' : ''}`)
+    .join(' | ');
+  const statusText = health.needsRoCheck
+    ? 'Nên kiểm tra màng RO'
+    : health.functionalAbnormal
+      ? 'Màng RO ổn định • Lõi chức năng thay đổi bất thường'
       : 'Ổn định';
 
   return {
-    tdsPoint,
-    tdsPointLabel,
-    needsRoCheck: evalRes.needsRoCheck,
-    summaryLine: `${parts.join(' • ')} [${tdsPointLabel}] — ${statusText}`,
-    warningDetail: evalRes.warningDetail,
+    lines,
+    needsRoCheck: health.needsRoCheck,
+    warningDetail: health.warningDetail,
+    functionalAbnormal: health.functionalAbnormal,
+    functionalNote: health.functionalNote,
+    summaryLine: `${valueSummary} — ${statusText}`,
   };
 }
 
-/** Danh sách các máy đang có cảnh báo TDS cần chăm sóc / kiểm tra màng RO (NGUỒN TÍNH DUY NHẤT) */
+/** Danh sách các máy đang có cảnh báo "Nên kiểm tra màng RO" (NGUỒN TÍNH DUY NHẤT — chỉ dựa vào Nước sau lõi RO) */
 export function getMachinesNeedingRoCheck(params: {
   machines: Machine[];
   apartments: Apartment[];
@@ -412,6 +595,6 @@ export function getMachinesNeedingRoCheck(params: {
     });
   }
 
-  alerts.sort((a, b) => (b.health.latest?.tdsOut ?? 0) - (a.health.latest?.tdsOut ?? 0));
+  alerts.sort((a, b) => (b.health.latestRo?.tdsAfterRo ?? 0) - (a.health.latestRo?.tdsAfterRo ?? 0));
   return alerts;
 }

@@ -345,6 +345,34 @@ export class WaterPurifierDB extends Dexie {
       settings: 'id',
     });
 
+    // Version 12: giữ nguyên toàn bộ dữ liệu cũ, bổ sung chuẩn hóa 3 ô TDS (tdsFeed / tdsAfterRo / tdsAfterFunctional)
+    // & cấu hình vật tư mặc định khi thay lõi — Chặng 6B.2
+    this.version(12).stores({
+      apartments: 'id, project, normalizedUnitCode, ownerContactId, currentTenantContactId, updatedAt',
+      machines: 'id, apartmentId, brand, machineType, updatedAt',
+      contacts: 'id, name, phone, zaloName, role, source, referrerId, updatedAt',
+      jobs: 'id, apartmentId, machineId, contactId, status, paymentStatus, contactDate, executionDate, scheduledDate, referrerId, commissionStatus, updatedAt',
+      jobPhotos: 'id, jobId, machineId, apartmentId, category, takenAt, updatedAt',
+      materials: 'id, name, group, active, updatedAt',
+      packages: 'id, name, targetRole, isFullSet, active, updatedAt',
+      referrers: 'id, name, phone, updatedAt',
+      templates: 'id, key, updatedAt',
+      notebook: 'id, updatedAt',
+      inventory: 'id, name, materialId, updatedAt',
+      stockMovements: 'id, materialId, type, date, jobId, receiptId, updatedAt',
+      purchaseReceipts: 'id, date, supplier, updatedAt',
+      materialAliases: 'id, aliasKey, materialId, updatedAt',
+      machineProducts: 'id, brand, model, machineType, status, updatedAt',
+      aiLearningExamples: 'id, feature, createdAt, updatedAt',
+      aiPeriodicRuns: 'id, feature, periodKey, updatedAt',
+      troubleshootingLogs: 'id, jobId, machineId, apartmentId, date, updatedAt',
+      bankReceiptFingerprints: 'id, referenceCode, imageHash, amount, updatedAt',
+      dailyBatchSendCounts: 'id, dateISO, deviceId, updatedAt',
+      reminderCycles: 'id, machineId, apartmentId, coreGroup, forDueDate, updatedAt',
+      mergeCandidates: 'id, normalizedKey, resolved, updatedAt',
+      settings: 'id',
+    });
+
     // Gắn hook tự động ghi updatedAt (UTC) & deviceId cho MỌI đường ghi cục bộ,
     // nhưng bỏ qua hoàn toàn khi đang áp dụng dữ liệu từ Drive (chống vòng lặp đồng bộ!).
     for (const tableName of SYNCED_TABLE_NAMES) {

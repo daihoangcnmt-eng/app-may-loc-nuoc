@@ -53,6 +53,7 @@ import { copyToClipboard } from '../utils/messaging';
 import { shiftMonthKey } from '../utils/statsEngine';
 import { stripVietnameseAccents } from '../utils/templatesNotebookLogic';
 import { getAiAvailability, runReportCommentaryAI } from '../ai/aiActions';
+import { formatDefaultCoreMaterialsForPrompt } from '../utils/defaultCoreMaterials';
 import type { ReportCommentaryResult } from '../ai/schemas';
 import type { QuickJobPrefill } from './TodayView';
 
@@ -1460,11 +1461,16 @@ export function InventoryView({
                       .slice(0, 6)
                       .map((i) => `${i.material.name} (còn ${i.stockQty})`)
                       .join('; ');
+                    const defaultCoresText = formatDefaultCoreMaterialsForPrompt({
+                      materials,
+                      settings,
+                    });
                     const metricsText = [
                       `- Tổng tồn đầu kỳ: ${monthlyReport.totalOpeningQty} | Nhập trong tháng: ${monthlyReport.totalInQty} | Xuất trong tháng: ${monthlyReport.totalOutQty} | Tồn cuối kỳ: ${monthlyReport.totalClosingQty}`,
                       `- Giá trị tồn cuối kỳ: ${formatMoney(monthlyReport.totalClosingValue)}`,
                       `- Vật tư dùng nhiều nhất tháng: ${topUsed || 'Chưa có'}`,
                       `- Vật tư sắp hết/hết hàng: ${lowList || 'Đang đủ hàng'}`,
+                      ...(defaultCoresText ? [`- Vật tư mặc định khi thay lõi (ưu tiên giữ đủ tồn):\n${defaultCoresText}`] : []),
                     ].join('\n');
                     const res = await runReportCommentaryAI({
                       reportType: 'inventory',

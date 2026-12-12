@@ -293,13 +293,13 @@ export function buildCareList(params: {
       category: 'kiem_tra_mang_ro',
       priority: 5,
       title: `${unitLabel} — ${ten}`,
-      subtitle: `TDS ra ${al.health.latest?.tdsOut ?? '?'} ppm • Nên kiểm tra màng RO`,
+      subtitle: `Nước sau lõi RO ${al.health.latestRo?.tdsAfterRo ?? '?'} ppm • Nên kiểm tra màng RO`,
       apartment: al.apartment,
       contact: al.contact,
       machine: al.machine,
       effectiveRole: resolveRole(al.apartment, al.contact),
       defaultMessage: cleanMessageText(
-        `Chào anh/chị ${ten}, đợt kiểm tra gần nhất chỉ số TDS nước sau lọc máy căn ${unitLabel} là ${al.health.latest?.tdsOut ?? ''} ppm (cao hơn mức chuẩn). Em nhắn để anh/chị lưu ý sắp xếp kiểm tra lại màng lọc RO giúp nước luôn sạch ngọt và đảm bảo sức khỏe nhé!`
+        `Chào anh/chị ${ten}, đợt kiểm tra gần nhất chỉ số TDS nước sau lõi RO máy căn ${unitLabel} là ${al.health.latestRo?.tdsAfterRo ?? ''} ppm (cao hơn mức chuẩn). Em nhắn để anh/chị lưu ý sắp xếp kiểm tra lại màng lọc RO giúp nước luôn sạch ngọt và đảm bảo sức khỏe nhé!`
       ),
       aiContextSummary: `Máy ${al.machine.brand} ${al.machine.model} căn ${unitLabel} có cảnh báo TDS (${al.health.warningDetail}). Nhắn khách nhẹ nhàng tư vấn kiểm tra màng RO.`,
     });

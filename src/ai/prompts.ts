@@ -166,10 +166,12 @@ NHIỆM VỤ: Trích xuất chính xác thông tin từ ảnh chuyển khoản t
 ${params.domainContext}`;
 }
 
-export function buildTdsReaderPrompt(): string {
+export function buildTdsReaderPrompt(targetFieldLabel?: string): string {
+  const targetHint = targetFieldLabel
+    ? `Người dùng đang chụp màn hình bút đo cho ô: "${targetFieldLabel}". Hãy đọc chính xác con số ppm hiển thị trên màn hình bút và trả vào "singleReading".`
+    : 'Nếu ảnh chụp 1 màn hình bút đo: trả số nguyên vào "singleReading".';
   return `Bạn là trợ lý kỹ thuật đọc con số hiển thị trên màn hình bút đo TDS (đơn vị ppm).
-- Nếu ảnh chụp 1 màn hình bút đo: trả số nguyên vào "singleReading" (lưu ý nếu màn hình có ký hiệu "x10" thì nhân 10).
-- Nếu ảnh chụp 2 bút hoặc có ghi chú rõ đầu vào / đầu ra: điền "tdsIn" (nước vào) và "tdsOut" (nước sau lọc).
+- ${targetHint} (lưu ý nếu màn hình có ký hiệu "x10" thì nhân 10).
 - Nếu ảnh mờ hoặc màn hình lóa không rõ số, ghi tên trường vào "uncertainFields".
 Trả về JSON đúng schema.`;
 }
@@ -177,20 +179,21 @@ Trả về JSON đúng schema.`;
 export function buildReceiptCommentPrompt(params: {
   machineLabel: string;
   replacedSummary: string;
-  tdsIn?: number;
-  tdsOut?: number;
   tdsAssessmentText?: string;
   tdsNeedsRoCheck?: boolean;
+  tdsFunctionalAbnormal?: boolean;
   notes?: string;
   domainContext: string;
 }): string {
   const safeNotes = stripPrivateCustomerTagsFromText(params.notes || 'Máy hoạt động ổn định');
   const safeDomain = stripPrivateCustomerTagsFromText(params.domainContext);
-  const tdsLine =
-    params.tdsAssessmentText ||
-    `${params.tdsIn !== undefined ? `Đầu vào ${params.tdsIn} ppm` : 'Chưa đo đầu vào'} | ${
-      params.tdsOut !== undefined ? `Sau lọc ${params.tdsOut} ppm` : 'Chưa đo sau lọc'
-    }`;
+  const tdsLine = params.tdsAssessmentText || 'Chưa đo chỉ số TDS trong lần này';
+
+  const statusGuidance = params.tdsNeedsRoCheck
+    ? '• Hệ thống ghi nhận Nước sau lõi RO cần kiểm tra -> nhẹ nhàng khuyên theo dõi hoặc kiểm tra màng RO lần tới.'
+    : params.tdsFunctionalAbnormal
+      ? '• Màng RO bình thường, riêng Nước sau cụm lõi chức năng thay đổi nhiều so với mốc trước -> nhận xét màng RO ổn định và ghi chú nhẹ theo dõi cụm lõi chức năng.'
+      : '• Hệ thống ghi nhận chỉ số nước ổn định (lưu ý Nước sau cụm lõi chức năng có lõi khoáng/hydrogen nên TDS cao hơn Nước sau lõi RO là bình thường, TUYỆT ĐỐI KHÔNG khuyên thay màng RO chỉ vì Nước sau cụm lõi chức năng cao) -> khen nước ổn định, yên tâm sử dụng.';
 
   return `Bạn là kỹ thuật viên máy lọc nước lịch sự, chuyên nghiệp. Hãy viết ĐÚNG 1–2 câu ngắn gọn, thân thiện (tiếng Việt, không markdown) để in vào mục "Nhận xét tình trạng máy" trên Phiếu dịch vụ gửi khách hàng / chủ nhà.
 
@@ -202,11 +205,7 @@ THÔNG TIN BUỔI BẢO TRÌ:
 
 QUY TẮC:
 - Tuân theo đúng đánh giá TDS từ hệ thống ở trên:
-  ${
-    params.tdsNeedsRoCheck
-      ? '• Hệ thống ghi nhận cần kiểm tra màng RO -> nhẹ nhàng khuyên theo dõi hoặc kiểm tra màng RO lần tới.'
-      : '• Hệ thống ghi nhận chỉ số nước ổn định (lưu ý nếu đo tại vòi cuối có lõi khoáng/hydrogen thì TDS tự nhiên cao hơn sau màng RO là bình thường) -> khen nước ổn định, yên tâm sử dụng.'
-  }
+  ${statusGuidance}
 - Không bịa giá tiền, không dài dòng, tuyệt đối không nhắc nhãn phân loại nội bộ.
 
 ${safeDomain}`;
@@ -219,6 +218,7 @@ export function buildTroubleshooterPrompt(params: {
   coreAgesInfo?: string;
   machineHistory?: string;
   pastTroubleshootingLogs?: string;
+  defaultCoreMaterialsText?: string;
   catalogWithStock: string;
   domainContext: string;
 }): string {
@@ -233,7 +233,7 @@ TRIỆU CHỨNG KHÁCH BÁO:
 
 SỔ TAY SỰ CỐ ĐÃ GẶP TRƯỚC ĐÂY (THAM KHẢO):
 ${params.pastTroubleshootingLogs || '(Chưa có ca cũ tương tự)'}
-
+${params.defaultCoreMaterialsText ? `\nVẬT TƯ MẶC ĐỊNH KHI THAY LÕI (ƯU TIÊN GỢI Ý KHI CẦN THAY LÕI THÔ HOẶC MÀNG RO):\n${params.defaultCoreMaterialsText}\n` : ''}
 DANH MỤC VẬT TƯ HIỆN CÓ TRONG APP (KÈM ID VÀ TỒN KHO):
 ${params.catalogWithStock}
 

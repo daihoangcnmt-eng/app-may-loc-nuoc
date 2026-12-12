@@ -599,7 +599,13 @@ console.log('\n=== 7. Đồng bộ 2 máy (Sổ tay sự cố + Bank) & Xuất E
   });
   const jobSheet = wb.Sheets['Công việc'];
   const jobHeaderRow = XLSX.utils.sheet_to_json(jobSheet, { header: 1 })[0] || [];
-  check('Sheet Công việc có cột TT Thanh toán, Đã thu, Còn nợ, TDS vào, TDS ra', jobHeaderRow.includes('TT Thanh toán') && jobHeaderRow.includes('TDS ra (ppm)'));
+  check(
+    'Sheet Công việc có cột TT Thanh toán, Đã thu, Còn nợ & đủ 3 cột TDS (6B.2)',
+    jobHeaderRow.includes('TT Thanh toán') &&
+      jobHeaderRow.includes('TDS Nước cấp (ppm)') &&
+      jobHeaderRow.includes('TDS Nước sau lõi RO (ppm)') &&
+      jobHeaderRow.includes('TDS Nước sau cụm lõi chức năng (ppm)')
+  );
   check('Workbook xuất Excel có trang tính "Sổ tay sự cố" chứa bản ghi', wb.SheetNames.includes('Sổ tay sự cố') && XLSX.utils.sheet_to_json(wb.Sheets['Sổ tay sự cố']).length === 1);
 }
 

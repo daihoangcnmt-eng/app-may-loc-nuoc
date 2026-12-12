@@ -23,7 +23,10 @@ import {
   getJobRemainingDebt,
   PAYMENT_STATUS_LABELS,
 } from './paymentEngine.ts';
-import { formatTdsAssessmentForReceipt } from './tdsEngine.ts';
+import {
+  formatTdsAssessmentForReceipt,
+  type ReceiptTdsLine,
+} from './tdsEngine.ts';
 import {
   buildDefaultTransferNote,
   buildVietQRPayload,
@@ -84,10 +87,11 @@ export interface ServiceReceiptModel {
   vietQrPayload?: string;
   vietQrTransferNote?: string;
   bankSummary?: string;
-  tdsIn?: number;
-  tdsOut?: number;
-  tdsPointLabel?: string;
+  /** 3 ô đo TDS theo đúng thứ tự (Nước cấp -> Nước sau lõi RO -> Nước sau cụm lõi chức năng), bỏ qua ô trống */
+  tdsLines: ReceiptTdsLine[];
   tdsNeedsRoCheck?: boolean;
+  tdsFunctionalAbnormal?: boolean;
+  tdsFunctionalNote?: string;
   tdsAssessmentSummary?: string;
   aiComment?: string;
   notes?: string;
@@ -246,13 +250,10 @@ export function buildServiceReceiptModel(params: {
           bankSummary,
         }
       : {}),
-    tdsIn: typeof job.tdsIn === 'number' ? job.tdsIn : undefined,
-    tdsOut: typeof job.tdsOut === 'number' ? job.tdsOut : undefined,
-    tdsPointLabel:
-      typeof job.tdsIn === 'number' || typeof job.tdsOut === 'number'
-        ? tdsAssessment.tdsPointLabel
-        : undefined,
+    tdsLines: tdsAssessment.lines,
     tdsNeedsRoCheck: tdsAssessment.needsRoCheck,
+    tdsFunctionalAbnormal: tdsAssessment.functionalAbnormal,
+    tdsFunctionalNote: tdsAssessment.functionalNote,
     tdsAssessmentSummary: tdsAssessment.summaryLine,
     aiComment: params.aiComment?.trim() || undefined,
     notes: job.notes?.trim() || undefined,
@@ -273,13 +274,18 @@ export function buildServiceReceiptSummaryText(model: ServiceReceiptModel): stri
   } else if (model.replacedCoreLabels.length > 0) {
     lines.push(`- Nhóm lõi: ${model.replacedCoreLabels.join(', ')}`);
   }
-  if (typeof model.tdsIn === 'number' || typeof model.tdsOut === 'number') {
-    const ptSuffix = model.tdsPointLabel ? ` (${model.tdsPointLabel})` : '';
-    lines.push(
-      `- Chỉ số TDS${ptSuffix}: Đầu vào ${model.tdsIn ?? '—'} ppm → Sau lọc ${model.tdsOut ?? '—'} ppm${
-        model.tdsNeedsRoCheck ? ' — Nên kiểm tra màng RO' : ''
-      }`
-    );
+  if (model.tdsLines.length > 0) {
+    lines.push('- Chỉ số TDS:');
+    for (const tl of model.tdsLines) {
+      lines.push(
+        `  • ${tl.label}: ${tl.value} ppm${tl.isLegacyUncertain ? ' (dữ liệu cũ)' : ''}`
+      );
+    }
+    if (model.tdsNeedsRoCheck) {
+      lines.push('  • Lưu ý: Nên kiểm tra màng RO');
+    } else if (model.tdsFunctionalNote) {
+      lines.push(`  • Ghi chú: ${model.tdsFunctionalNote}`);
+    }
   }
   if (model.nextDueLines.length > 0) {
     lines.push(
@@ -568,28 +574,35 @@ export async function renderServiceReceiptImageBlob(params: {
       cy += 30;
     }
 
-    // TDS nếu có (hiển thị kèm điểm đo & trạng thái từ tdsEngine)
-    if (typeof model.tdsIn === 'number' || typeof model.tdsOut === 'number') {
+    // TDS 3 điểm đo theo đúng thứ tự chuẩn (ô trống thì bỏ dòng đó)
+    if (model.tdsLines.length > 0) {
       cy += 6;
-      const boxH = model.tdsPointLabel ? 58 : 40;
+      const extraStatus = model.tdsNeedsRoCheck || Boolean(model.tdsFunctionalNote);
+      const boxH = 32 + model.tdsLines.length * 26 + (extraStatus ? 24 : 0);
       ctx.fillStyle = model.tdsNeedsRoCheck ? '#fff1f2' : '#ecfeff';
       ctx.fillRect(PAD + 18, cy - 22, CONTENT_W - 36, boxH);
       ctx.fillStyle = model.tdsNeedsRoCheck ? '#be123c' : '#0e7490';
-      ctx.font = 'bold 19px system-ui, -apple-system, sans-serif';
-      ctx.fillText(
-        `Chỉ số TDS: Đầu vào ${model.tdsIn ?? '—'} ppm  →  Sau lọc ${model.tdsOut ?? '—'} ppm`,
-        PAD + 30,
-        cy + 4
-      );
-      if (model.tdsPointLabel) {
-        ctx.font = '600 16px system-ui, -apple-system, sans-serif';
+      ctx.font = 'bold 18px system-ui, -apple-system, sans-serif';
+      ctx.fillText('Chỉ số chất lượng nước (TDS):', PAD + 30, cy + 2);
+      let ty = cy + 28;
+      ctx.font = '600 17px system-ui, -apple-system, sans-serif';
+      for (const tl of model.tdsLines) {
         ctx.fillText(
-          `Điểm đo: ${model.tdsPointLabel}${model.tdsNeedsRoCheck ? ' • Nên kiểm tra màng RO' : ''}`,
-          PAD + 30,
-          cy + 27
+          `• ${tl.label}: ${tl.value} ppm${tl.isLegacyUncertain ? ' (dữ liệu cũ)' : ''}`,
+          PAD + 38,
+          ty
         );
+        ty += 26;
       }
-      cy += boxH - 6;
+      if (model.tdsNeedsRoCheck) {
+        ctx.font = 'bold 16px system-ui, -apple-system, sans-serif';
+        ctx.fillText('Lưu ý: Nên kiểm tra màng RO', PAD + 38, ty);
+      } else if (model.tdsFunctionalNote) {
+        ctx.fillStyle = '#92400e';
+        ctx.font = '600 16px system-ui, -apple-system, sans-serif';
+        ctx.fillText(`Ghi chú: ${model.tdsFunctionalNote}`, PAD + 38, ty);
+      }
+      cy += boxH - 8;
     }
 
     // Nhận xét tình trạng máy (AI hoặc ghi chú)

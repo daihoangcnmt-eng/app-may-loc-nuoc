@@ -61,6 +61,11 @@ import {
   todayISO,
 } from '../utils/format';
 import { computeInventorySnapshot } from '../utils/inventoryEngine';
+import {
+  computeDefaultCoreQuantity,
+  inspectAutoDefaultCoreMaterials,
+  resolveDefaultMaterialForCoreGroup,
+} from '../utils/defaultCoreMaterials';
 import { canNativeShare, shareMessageNative } from '../utils/messaging';
 import {
   buildAndroidCalendarIntentUrl,
@@ -231,8 +236,11 @@ export function SettingsView({
     return computeReceivablesSummary({ jobs: allJobs, apartments: allApts, contacts: allCts });
   }, []) ?? { items: [], totalUnpaidAmount: 0, totalJobs: 0 };
 
+  const allMaterials =
+    useLiveQuery(() => db.materials.filter((x) => !x.deleted && x.active).toArray(), []) ?? [];
   const [showSafetyGuide, setShowSafetyGuide] = useState(false);
   const [showRulesEditor, setShowRulesEditor] = useState(false);
+  const [showDefaultCoreEditor, setShowDefaultCoreEditor] = useState(false);
   const [showBankEditor, setShowBankEditor] = useState(false);
   const [showScheduleEditor, setShowScheduleEditor] = useState(false);
   const [showZaloSettings, setShowZaloSettings] = useState(false);
@@ -443,6 +451,25 @@ export function SettingsView({
   const [tdsMinRejection, setTdsMinRejection] = useState(
     String(settings.tdsMinRejectionPercent ?? 90)
   );
+  const [tdsFunctionalThreshold, setTdsFunctionalThreshold] = useState(
+    String(settings.tdsFunctionalChangeThreshold ?? 40)
+  );
+  const [defThoMatId, setDefThoMatId] = useState(
+    settings.defaultCoreMaterials?.loiThoMaterialId ?? '__auto__'
+  );
+  const [defThoQty, setDefThoQty] = useState(
+    settings.defaultCoreMaterials?.loiThoQty
+      ? String(settings.defaultCoreMaterials.loiThoQty)
+      : ''
+  );
+  const [defRoMatId, setDefRoMatId] = useState(
+    settings.defaultCoreMaterials?.loiRoMaterialId ?? '__auto__'
+  );
+  const [defRoQty, setDefRoQty] = useState(
+    settings.defaultCoreMaterials?.loiRoQty
+      ? String(settings.defaultCoreMaterials.loiRoQty)
+      : ''
+  );
   const [showPrivateTagsDefault, setShowPrivateTagsDefault] = useState(
     Boolean(settings.showPrivateTagsDefault)
   );
@@ -484,6 +511,42 @@ export function SettingsView({
     onNotify(acc ? `Đã lưu tài khoản nhận tiền ${bankObj.name}!` : 'Đã xóa tài khoản nhận tiền.');
   }
 
+  function openDefaultCoreEditor() {
+    const cfg = settings.defaultCoreMaterials;
+    setDefThoMatId(cfg?.loiThoMaterialId === undefined ? '__auto__' : cfg.loiThoMaterialId);
+    setDefThoQty(cfg?.loiThoQty ? String(cfg.loiThoQty) : '');
+    setDefRoMatId(cfg?.loiRoMaterialId === undefined ? '__auto__' : cfg.loiRoMaterialId);
+    setDefRoQty(cfg?.loiRoQty ? String(cfg.loiRoQty) : '');
+    setShowDefaultCoreEditor((v) => !v);
+  }
+
+  async function saveDefaultCoreMaterials() {
+    const parsedThoQty = Number(defThoQty);
+    const parsedRoQty = Number(defRoQty);
+    await db.settings.put({
+      ...DEFAULT_SETTINGS,
+      ...settings,
+      id: 'main',
+      defaultCoreMaterials: {
+        loiThoMaterialId: defThoMatId === '__auto__' ? undefined : defThoMatId,
+        loiThoQty:
+          defThoQty.trim() !== '' && Number.isFinite(parsedThoQty) && parsedThoQty > 0
+            ? Math.round(parsedThoQty)
+            : undefined,
+        loiRoMaterialId: defRoMatId === '__auto__' ? undefined : defRoMatId,
+        loiRoQty:
+          defRoQty.trim() !== '' && Number.isFinite(parsedRoQty) && parsedRoQty > 0
+            ? Math.round(parsedRoQty)
+            : undefined,
+      },
+      sharedSettingsUpdatedAt: new Date().toISOString(),
+      sharedSettingsDeviceId: getLocalDeviceId(),
+    });
+    notifyLocalDataMutated('settings');
+    setShowDefaultCoreEditor(false);
+    onNotify('Đã lưu Vật tư mặc định khi thay lõi (đồng bộ 2 máy)!');
+  }
+
   function openRules() {
     setThoMonths(String(settings.coreMonths.loi_tho));
     setCnMonths(String(settings.coreMonths.cum_chuc_nang));
@@ -497,6 +560,7 @@ export function SettingsView({
     setTdsMaxThreshold(String(settings.tdsMaxThreshold ?? 50));
     setTdsJumpThreshold(String(settings.tdsJumpThreshold ?? 20));
     setTdsMinRejection(String(settings.tdsMinRejectionPercent ?? 90));
+    setTdsFunctionalThreshold(String(settings.tdsFunctionalChangeThreshold ?? 40));
     setShowPrivateTagsDefault(Boolean(settings.showPrivateTagsDefault));
     setDailyBatchLimit(String(settings.dailyBatchMessageLimit ?? 20));
     setShowRulesEditor((v) => !v);
@@ -520,6 +584,10 @@ export function SettingsView({
       tdsMaxThreshold: Math.max(10, Math.round(Number(tdsMaxThreshold) || 50)),
       tdsJumpThreshold: Math.max(5, Math.round(Number(tdsJumpThreshold) || 20)),
       tdsMinRejectionPercent: Math.max(50, Math.min(99, Math.round(Number(tdsMinRejection) || 90))),
+      tdsFunctionalChangeThreshold: Math.max(
+        10,
+        Math.round(Number(tdsFunctionalThreshold) || 40)
+      ),
       showPrivateTagsDefault,
       dailyBatchMessageLimit: Math.max(1, Math.min(200, Math.round(Number(dailyBatchLimit) || 20))),
       sharedSettingsUpdatedAt: new Date().toISOString(),
@@ -1382,9 +1450,9 @@ export function SettingsView({
 
             <div>
               <div className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">
-                Ngưỡng cảnh báo TDS (kiểm tra màng RO)
+                Ngưỡng cảnh báo TDS (Nước sau lõi RO & Lõi chức năng)
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="mb-1 block text-[11px] text-slate-600">Sau RO vượt (ppm)</label>
                   <input
@@ -1396,7 +1464,7 @@ export function SettingsView({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] text-slate-600">Tăng so nền (+ppm)</label>
+                  <label className="mb-1 block text-[11px] text-slate-600">Sau RO tăng so nền (+ppm)</label>
                   <input
                     type="number"
                     inputMode="numeric"
@@ -1406,7 +1474,7 @@ export function SettingsView({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] text-slate-600">Loại bỏ tối thiểu (%)</label>
+                  <label className="mb-1 block text-[11px] text-slate-600">Loại bỏ RO tối thiểu (%)</label>
                   <input
                     type="number"
                     inputMode="numeric"
@@ -1415,9 +1483,19 @@ export function SettingsView({
                     className="h-11 w-full rounded-xl border border-slate-300 px-2 text-center font-bold"
                   />
                 </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-600">Lõi chức năng lệch (±ppm)</label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    value={tdsFunctionalThreshold}
+                    onChange={(e) => setTdsFunctionalThreshold(e.target.value)}
+                    className="h-11 w-full rounded-xl border border-slate-300 px-2 text-center font-bold"
+                  />
+                </div>
               </div>
               <p className="mt-1 text-[11px] text-slate-500">
-                Ngưỡng tuyệt đối & tỷ lệ loại bỏ CHỈ áp dụng cho điểm đo Sau màng RO; Vòi cuối (lõi khoáng) chỉ cảnh báo khi tăng vọt so với mốc của máy.
+                Cảnh báo "Nên kiểm tra màng RO" CHỈ dựa vào ô Nước sau lõi RO. Ô Nước sau cụm lõi chức năng chỉ hiện ghi chú nhẹ khi lệch quá ±{tdsFunctionalThreshold || 40} ppm so với mốc nền của chính máy đó.
               </p>
             </div>
 
@@ -1467,6 +1545,194 @@ export function SettingsView({
           </div>
         )}
       </section>
+
+      {/* Cài đặt Vật tư mặc định khi thay lõi (Chặng 6B.2 mục 5 — đồng bộ 2 máy) */}
+      {(() => {
+        const resolvedTho = resolveDefaultMaterialForCoreGroup({
+          coreGroup: 'loi_tho',
+          materials: allMaterials,
+          settings,
+        });
+        const resolvedRo = resolveDefaultMaterialForCoreGroup({
+          coreGroup: 'loi_ro',
+          materials: allMaterials,
+          settings,
+        });
+        const autoInspection = inspectAutoDefaultCoreMaterials(allMaterials);
+        const thoCandidates = allMaterials.filter((m) => m.group === 'loi_tho');
+        const roCandidates = allMaterials.filter((m) => m.group === 'loi_ro');
+        const draftThoMat =
+          defThoMatId === '__auto__'
+            ? autoInspection.loiTho.material
+            : allMaterials.find((m) => m.id === defThoMatId);
+        const draftRoMat =
+          defRoMatId === '__auto__'
+            ? autoInspection.loiRo.material
+            : allMaterials.find((m) => m.id === defRoMatId);
+
+        return (
+          <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs">
+            <button
+              type="button"
+              onClick={openDefaultCoreEditor}
+              className="flex w-full items-center justify-between text-left"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-cyan-50 text-cyan-700">
+                  <Wrench className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="font-bold text-slate-900">Vật tư mặc định khi thay lõi</div>
+                  <div className="text-xs text-slate-500 truncate">
+                    3 lõi thô:{' '}
+                    {resolvedTho
+                      ? `${resolvedTho.material.name} (SL ${resolvedTho.quantity})`
+                      : 'Chưa đặt'}{' '}
+                    • RO:{' '}
+                    {resolvedRo
+                      ? `${resolvedRo.material.name} (SL ${resolvedRo.quantity})`
+                      : 'Chưa đặt'}
+                  </div>
+                </div>
+              </div>
+              <ChevronDown
+                className={`h-5 w-5 shrink-0 text-slate-400 transition-transform ${
+                  showDefaultCoreEditor ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {showDefaultCoreEditor && (
+              <div className="mt-4 space-y-4 border-t border-slate-100 pt-4">
+                <p className="text-[11px] text-slate-500">
+                  Chỉ tự điền sẵn cho việc MỚI, Đồ cần mang hôm nay, Chẩn đoán sự cố & Dự báo nhập hàng. Bạn vẫn đổi tay được trong từng việc và không ảnh hưởng các việc cũ đã lưu.
+                </p>
+
+                {/* Thay 3 lõi thô */}
+                <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+                  <div className="text-xs font-extrabold text-slate-800">
+                    1. Thay 3 lõi thô
+                  </div>
+                  <select
+                    value={defThoMatId}
+                    onChange={(e) => setDefThoMatId(e.target.value)}
+                    className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-900"
+                  >
+                    <option value="__auto__">
+                      Tự động theo danh mục (
+                      {autoInspection.loiTho.material
+                        ? autoInspection.loiTho.material.name
+                        : 'Chưa khớp duy nhất'}
+                      )
+                    </option>
+                    <option value="">Không điền sẵn</option>
+                    {thoCandidates.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} ({m.unit})
+                      </option>
+                    ))}
+                  </select>
+                  <div className="flex items-center gap-2">
+                    <label className="text-xs font-semibold text-slate-600 shrink-0">
+                      Số lượng (để trống = tự theo đơn vị):
+                    </label>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      value={defThoQty}
+                      onChange={(e) => setDefThoQty(e.target.value)}
+                      placeholder={
+                        draftThoMat
+                          ? String(computeDefaultCoreQuantity('loi_tho', draftThoMat).quantity)
+                          : '1'
+                      }
+                      className="h-9 w-20 rounded-xl border border-slate-300 bg-white px-2 text-center text-sm font-bold"
+                    />
+                  </div>
+                  {draftThoMat && (() => {
+                    const qInfo = computeDefaultCoreQuantity('loi_tho', draftThoMat);
+                    return (
+                      <div className="text-[11px] text-slate-500">
+                        Đơn vị danh mục: <strong>{qInfo.unit}</strong> → mặc định{' '}
+                        <strong>
+                          {defThoQty.trim() !== '' ? defThoQty : qInfo.quantity} {qInfo.unit}
+                        </strong>{' '}
+                        ({qInfo.reason})
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                {/* Thay lõi RO */}
+                <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+                  <div className="text-xs font-extrabold text-slate-800">
+                    2. Thay lõi RO
+                  </div>
+                  <select
+                    value={defRoMatId}
+                    onChange={(e) => setDefRoMatId(e.target.value)}
+                    className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-900"
+                  >
+                    <option value="__auto__">
+                      Tự động theo danh mục (
+                      {autoInspection.loiRo.material
+                        ? autoInspection.loiRo.material.name
+                        : 'Chưa khớp duy nhất'}
+                      )
+                    </option>
+                    <option value="">Không điền sẵn</option>
+                    {roCandidates.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} ({m.unit})
+                      </option>
+                    ))}
+                  </select>
+                  <div className="flex items-center gap-2">
+                    <label className="text-xs font-semibold text-slate-600 shrink-0">
+                      Số lượng (để trống = tự theo đơn vị):
+                    </label>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      value={defRoQty}
+                      onChange={(e) => setDefRoQty(e.target.value)}
+                      placeholder={
+                        draftRoMat
+                          ? String(computeDefaultCoreQuantity('loi_ro', draftRoMat).quantity)
+                          : '1'
+                      }
+                      className="h-9 w-20 rounded-xl border border-slate-300 bg-white px-2 text-center text-sm font-bold"
+                    />
+                  </div>
+                  {draftRoMat && (() => {
+                    const qInfo = computeDefaultCoreQuantity('loi_ro', draftRoMat);
+                    return (
+                      <div className="text-[11px] text-slate-500">
+                        Đơn vị danh mục: <strong>{qInfo.unit}</strong> → mặc định{' '}
+                        <strong>
+                          {defRoQty.trim() !== '' ? defRoQty : qInfo.quantity} {qInfo.unit}
+                        </strong>{' '}
+                        ({qInfo.reason})
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={saveDefaultCoreMaterials}
+                  className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-cyan-600 text-base font-bold text-white active:bg-cyan-700"
+                >
+                  <CheckCircle2 className="h-5 w-5" />
+                  Lưu vật tư mặc định
+                </button>
+              </div>
+            )}
+          </section>
+        );
+      })()}
 
       {/* Cài đặt Tài khoản ngân hàng nhận tiền VietQR (Chặng 6B) */}
       <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs">

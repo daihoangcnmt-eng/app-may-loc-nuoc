@@ -46,6 +46,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   tdsMaxThreshold: 50,
   tdsJumpThreshold: 20,
   tdsMinRejectionPercent: 90,
+  tdsFunctionalChangeThreshold: 40,
   showPrivateTagsDefault: false,
   dailyBatchMessageLimit: 20,
   defaultDurations: { ...DEFAULT_SERVICE_DURATIONS },

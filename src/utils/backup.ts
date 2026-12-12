@@ -1,6 +1,7 @@
 import { db, SYNCED_TABLE_NAMES } from '../db/database';
 import type { AppSettings, JobPhoto } from '../types/models';
 import { base64ToBlob, blobToBase64 } from './photoUtils';
+import { migrateJobLegacyTdsFields } from './tdsEngine';
 import { getLocalDeviceId } from './uuid';
 
 export interface SerializedJobPhoto extends Omit<JobPhoto, 'blob'> {
@@ -9,7 +10,7 @@ export interface SerializedJobPhoto extends Omit<JobPhoto, 'blob'> {
 
 export interface FullBackupPayload {
   app: 'app-may-loc-nuoc';
-  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11;
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
   exportedAt: string;
   includesPhotos?: boolean;
   tables: {
@@ -77,7 +78,7 @@ export async function createFullBackupJSON(options?: {
 
   const payload: FullBackupPayload = {
     app: 'app-may-loc-nuoc',
-    version: 11,
+    version: 12,
     exportedAt,
     includesPhotos: includePhotos,
     tables: {
@@ -236,7 +237,7 @@ export async function restoreFromBackupJSON(
         apartments: stampRestored(t.apartments),
         machines: stampRestored(t.machines),
         contacts: stampRestored(t.contacts),
-        jobs: stampRestored(t.jobs),
+        jobs: stampRestored(t.jobs).map((j) => migrateJobLegacyTdsFields(j).job),
         materials: stampRestored(t.materials),
         packages: stampRestored(t.packages),
         referrers: stampRestored(t.referrers),

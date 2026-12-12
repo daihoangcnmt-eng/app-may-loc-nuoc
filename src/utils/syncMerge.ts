@@ -12,11 +12,12 @@ import {
   derivePaymentFieldsFromHistory,
   mergeJobPaymentsById,
 } from './paymentEngine.ts';
+import { migrateJobLegacyTdsFields } from './tdsEngine.ts';
 import type { SyncTablesDataset } from './uuidMigration.ts';
 import { slugText } from './reviewEngine.ts';
 
-/** Phiên bản cấu trúc file đồng bộ Google Drive hiện tại (Chặng 6B.1 nâng lên 2) */
-export const CURRENT_SYNC_SCHEMA_VERSION = 2;
+/** Phiên bản cấu trúc file đồng bộ Google Drive hiện tại (Chặng 6B.2 nâng lên 3 để chặn máy 6B.1 đẩy đè) */
+export const CURRENT_SYNC_SCHEMA_VERSION = 3;
 
 export interface SharedAppSettings {
   coreMonths: AppSettings['coreMonths'];
@@ -50,6 +51,8 @@ export interface SharedAppSettings {
   tdsMaxThreshold?: number;
   tdsJumpThreshold?: number;
   tdsMinRejectionPercent?: number;
+  tdsFunctionalChangeThreshold?: number;
+  defaultCoreMaterials?: AppSettings['defaultCoreMaterials'];
   thankYouFollowUpEnabled?: boolean;
   showPrivateTagsDefault?: boolean;
   dailyBatchMessageLimit?: number;
@@ -209,6 +212,10 @@ export function extractSharedSettings(
     tdsMaxThreshold: settings.tdsMaxThreshold,
     tdsJumpThreshold: settings.tdsJumpThreshold,
     tdsMinRejectionPercent: settings.tdsMinRejectionPercent,
+    tdsFunctionalChangeThreshold: settings.tdsFunctionalChangeThreshold,
+    defaultCoreMaterials: settings.defaultCoreMaterials
+      ? { ...settings.defaultCoreMaterials }
+      : undefined,
     thankYouFollowUpEnabled: settings.thankYouFollowUpEnabled,
     showPrivateTagsDefault: settings.showPrivateTagsDefault,
     dailyBatchMessageLimit: settings.dailyBatchMessageLimit,
@@ -275,6 +282,9 @@ export function mergeSharedSettings(
       tdsMaxThreshold: remote.tdsMaxThreshold ?? local.tdsMaxThreshold,
       tdsJumpThreshold: remote.tdsJumpThreshold ?? local.tdsJumpThreshold,
       tdsMinRejectionPercent: remote.tdsMinRejectionPercent ?? local.tdsMinRejectionPercent,
+      tdsFunctionalChangeThreshold:
+        remote.tdsFunctionalChangeThreshold ?? local.tdsFunctionalChangeThreshold,
+      defaultCoreMaterials: remote.defaultCoreMaterials ?? local.defaultCoreMaterials,
       thankYouFollowUpEnabled:
         remote.thankYouFollowUpEnabled ?? local.thankYouFollowUpEnabled,
       showPrivateTagsDefault:
@@ -416,8 +426,18 @@ export function mergeTableLWW<T extends { id: string } & SyncMeta>(params: {
   const toWriteLocally: T[] = [];
   const conflicts: SyncConflictLog[] = [];
 
-  for (const remote of remoteRows) {
-    const local = mergedMap.get(remote.id);
+  for (const rawRemote of remoteRows) {
+    // Chặng 6B.2: Nếu máy kia chưa migrate TDS cũ (6B.1 -> 3 ô), tự quy đổi ngay khi merge!
+    const remote =
+      tableName === 'jobs'
+        ? (migrateJobLegacyTdsFields(rawRemote as unknown as Job).job as unknown as T)
+        : rawRemote;
+
+    const rawLocal = mergedMap.get(remote.id);
+    const local =
+      rawLocal && tableName === 'jobs'
+        ? (migrateJobLegacyTdsFields(rawLocal as unknown as Job).job as unknown as T)
+        : rawLocal;
 
     if (!local) {
       mergedMap.set(remote.id, remote);

@@ -157,10 +157,9 @@ export function ServiceReceiptModal({ job, onClose, onNotify }: ServiceReceiptMo
       const res = await runReceiptCommentAI({
         machineLabel: model.machineLabel,
         replacedSummary,
-        tdsIn: job.tdsIn,
-        tdsOut: job.tdsOut,
         tdsAssessmentText: model.tdsAssessmentSummary,
         tdsNeedsRoCheck: model.tdsNeedsRoCheck,
+        tdsFunctionalAbnormal: model.tdsFunctionalAbnormal,
         notes: job.notes,
       });
       setAiComment(res.comment);

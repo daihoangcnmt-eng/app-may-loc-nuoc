@@ -15,6 +15,7 @@ import { getAiAvailability, runTroubleshooterAI } from '../ai/aiActions';
 import { COMMON_SYMPTOMS, type TroubleshooterResult } from '../ai/schemas';
 import { evaluateMachineCoreDue } from '../utils/dueEngine';
 import { CORE_GROUP_LABELS, formatDateVN, todayISO } from '../utils/format';
+import { resolveJobTdsValues } from '../utils/tdsEngine';
 import type { QuickJobPrefill } from './TodayView';
 
 interface TroubleshooterModalProps {
@@ -116,10 +117,15 @@ export function TroubleshooterModal({
         machineHistory = mJobs
           .sort((a, b) => (b.executionDate || b.contactDate || '').localeCompare(a.executionDate || a.contactDate || ''))
           .slice(0, 5)
-          .map(
-            (j) =>
-              `[${formatDateVN(j.executionDate || j.contactDate)}] ${(j.items ?? []).map((i) => i.name).join(', ') || j.notes || ''}${j.tdsOut !== undefined ? ` (TDS ra ${j.tdsOut} ppm)` : ''}`
-          )
+          .map((j) => {
+            const tds = resolveJobTdsValues(j);
+            const tdsParts = [
+              tds.tdsFeed !== undefined ? `Nước cấp ${tds.tdsFeed}` : '',
+              tds.tdsAfterRo !== undefined ? `Sau RO ${tds.tdsAfterRo}` : '',
+              tds.tdsAfterFunctional !== undefined ? `Sau chức năng ${tds.tdsAfterFunctional}` : '',
+            ].filter(Boolean);
+            return `[${formatDateVN(j.executionDate || j.contactDate)}] ${(j.items ?? []).map((i) => i.name).join(', ') || j.notes || ''}${tdsParts.length > 0 ? ` (TDS: ${tdsParts.join(' / ')} ppm)` : ''}`;
+          })
           .join(' | ');
       }
 

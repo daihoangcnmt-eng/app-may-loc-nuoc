@@ -1094,10 +1094,10 @@ export function TodayView({
             </span>
             <div>
               <h2 className="text-sm font-extrabold text-cyan-950">
-                Nên kiểm tra màng RO ({tdsAlerts.length} máy TDS cao)
+                Nên kiểm tra màng RO ({tdsAlerts.length} máy)
               </h2>
               <p className="text-[11px] text-cyan-900">
-                TDS nước ra vượt ngưỡng {settings.tdsMaxThreshold ?? 50} ppm hoặc tăng nhanh
+                Nước sau lõi RO vượt ngưỡng {settings.tdsMaxThreshold ?? 50} ppm, tỷ lệ loại bỏ dưới {settings.tdsMinRejectionPercent ?? 90}% hoặc tăng nhanh
               </p>
             </div>
           </div>

@@ -624,29 +624,32 @@ console.log('\n=== 4. TDS theo điểm đo — máy có lõi khoáng KHÔNG báo
       receiptMin.tdsNeedsRoCheck === false
   );
 
-  // Dữ liệu cũ không có tdsPoint -> gán "Không rõ" và KHÔNG dùng ngưỡng tuyệt đối 50 ppm
+  // Dữ liệu cũ không có tdsPoint -> chuyển sang Nước sau lõi RO kèm cờ tdsLegacyUncertainPoint và KHÔNG dùng ngưỡng tuyệt đối 50 ppm (6B.2)
   const legacyNoPointHealth = evaluateMachineTdsHealth({
     machineId: 'mac-old',
     jobs: [{ id: 'jold-1', machineId: 'mac-old', apartmentId: 'a', status: 'da_xong', executionDate: '2026-01-01', tdsOut: 78, createdAt: '2026-01-01T00:00:00Z' }],
     settings: DEFAULT_SETTINGS,
   });
   check(
-    'Dữ liệu cũ không có điểm đo -> gán khong_ro & KHÔNG cảnh báo theo ngưỡng tuyệt đối 50 ppm',
-    legacyNoPointHealth.latest?.tdsPoint === 'khong_ro' && legacyNoPointHealth.needsRoCheck === false
+    'Dữ liệu cũ không có điểm đo -> gắn cờ dữ liệu cũ (tdsLegacyUncertainPoint) & KHÔNG cảnh báo theo ngưỡng tuyệt đối 50 ppm',
+    legacyNoPointHealth.latestRo?.tdsAfterRo === 78 &&
+      legacyNoPointHealth.latestRo?.tdsLegacyUncertainPoint === true &&
+      legacyNoPointHealth.needsRoCheck === false
   );
 
-  // Vòi cuối tăng vọt +25 ppm so với mốc nền TB 2 lần gần nhất ((65+69)/2 = 67 -> 92) -> CÓ cảnh báo!
+  // Nước sau cụm lõi chức năng (lõi khoáng) lệch quá ±40 ppm so với mốc nền máy (70.5 -> 120) -> CHỈ ghi chú nhẹ lõi chức năng, KHÔNG cảnh báo màng RO (6B.2)
   const mineralJump = evaluateSingleTdsPreview({
     machineId: 'mac-min',
-    draftTdsOut: 95,
-    draftTdsPoint: 'voi_cuoi',
+    draftTdsAfterFunctional: 120,
     draftDateISO: '2026-12-20',
     jobs: mineralJobs,
     settings: DEFAULT_SETTINGS,
   });
   check(
-    'Vòi cuối tăng vọt > +20 ppm so với mốc nền máy (67 -> 95) -> CÓ cảnh báo',
-    mineralJump.needsRoCheck === true && mineralJump.rapidIncrease === true && !mineralJump.exceedsThreshold
+    'Nước sau cụm lõi chức năng lệch > ±40 ppm so với mốc nền máy (70.5 -> 120) -> CHỈ ghi chú nhẹ lõi chức năng, KHÔNG cảnh báo màng RO',
+    mineralJump.needsRoCheck === false &&
+      mineralJump.functionalAbnormal === true &&
+      mineralJump.functionalNote === 'Lõi chức năng thay đổi bất thường'
   );
 
   // Sau màng RO: TDS vào 200, TDS ra 25 (<= 50 ppm) nhưng tỷ lệ loại bỏ = 87.5% < 90% -> CẢNH BÁO!

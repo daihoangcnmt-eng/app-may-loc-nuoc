@@ -145,7 +145,22 @@ export type MachineType =
   | 'loc_tong'
   | 'khac';
 
+/** @deprecated Chỉ giữ để đọc & migrate dữ liệu 6B.1 sang 3 ô đo TDS độc lập (Chặng 6B.2) */
 export type TdsPoint = 'sau_mang_ro' | 'voi_cuoi' | 'khong_ro';
+
+/** Khóa 3 ô đo TDS chuẩn (Chặng 6B.2 — luôn đúng thứ tự: Nước cấp → Nước sau lõi RO → Nước sau cụm lõi chức năng) */
+export type TdsFieldKey = 'tdsFeed' | 'tdsAfterRo' | 'tdsAfterFunctional';
+
+/** Cấu hình vật tư mặc định khi thay lõi (Chặng 6B.2 — đồng bộ 2 máy qua sharedSettings) */
+export interface DefaultCoreMaterialConfig {
+  /** ID vật tư mặc định cho "Thay 3 lõi thô" (undefined = tự khớp danh mục, '' = bỏ trống không điền sẵn) */
+  loiThoMaterialId?: string;
+  /** ID vật tư mặc định cho "Thay lõi RO" (undefined = tự khớp danh mục, '' = bỏ trống không điền sẵn) */
+  loiRoMaterialId?: string;
+  /** Ghi đè số lượng nếu cần; bỏ trống = tự suy theo đơn vị (bộ = 1, cái/lõi = 3 cho lõi thô; RO = 1) */
+  loiThoQty?: number;
+  loiRoQty?: number;
+}
 
 export interface Machine extends SyncMeta {
   id: string;
@@ -157,8 +172,6 @@ export interface Machine extends SyncMeta {
   purchaseDate?: ApproxDate;
   purchaseNote?: string;
   warrantyStatus?: string;
-  /** Điểm đo TDS mặc định của máy (Chặng 6B.1: nhớ theo từng máy) */
-  defaultTdsPoint?: TdsPoint;
   /** Chu kỳ thay lõi riêng của máy này (nếu bán từ danh mục máy có chu kỳ riêng) */
   coreMonths?: Partial<Record<CoreGroup, number>>;
   /** Liên kết tới mẫu máy trong danh mục máy bán (nếu lắp qua mình) */
@@ -312,11 +325,17 @@ export interface Job extends SyncMeta {
   paidDate?: string;
   /** Ghi chú thanh toán / mã tham chiếu CK */
   paymentNote?: string;
-  /** Chỉ số TDS nước đầu vào (ppm) */
+  /** Chỉ số TDS 3 điểm đo chuẩn (Chặng 6B.2 — thứ tự: 1. Nước cấp, 2. Nước sau lõi RO, 3. Nước sau cụm lõi chức năng) */
+  tdsFeed?: number;
+  tdsAfterRo?: number;
+  tdsAfterFunctional?: number;
+  /** Cờ "dữ liệu cũ, không chắc điểm đo" (sinh ra khi migrate dữ liệu 6B.1 có tdsPoint='khong_ro'/trống) */
+  tdsLegacyUncertainPoint?: boolean;
+  /** @deprecated Trường cũ trước 6B.2 (chỉ giữ để đọc & migrate dữ liệu cũ / bản đồng bộ cũ) */
   tdsIn?: number;
-  /** Chỉ số TDS nước sau lọc (ppm) */
+  /** @deprecated Trường cũ trước 6B.2 */
   tdsOut?: number;
-  /** Điểm đo TDS của lần làm này (Chặng 6B.1: Sau màng RO / Vòi cuối / Không rõ) */
+  /** @deprecated Trường cũ của 6B.1 (đã bỏ, thay bằng 3 ô đo độc lập ở 6B.2) */
   tdsPoint?: TdsPoint;
   /** Triệu chứng khách báo hỏng (dùng cho Chẩn đoán sự cố & Sổ tay sự cố) */
   symptoms?: string[];
@@ -617,7 +636,12 @@ export interface TroubleshootingLog extends SyncMeta {
   actualCause: string;
   resolution?: string;
   materialsUsed?: string[];
+  tdsFeed?: number;
+  tdsAfterRo?: number;
+  tdsAfterFunctional?: number;
+  /** @deprecated Trường cũ trước 6B.2 */
   tdsIn?: number;
+  /** @deprecated Trường cũ trước 6B.2 */
   tdsOut?: number;
   date: string; // YYYY-MM-DD
   createdAt: string;
@@ -714,14 +738,20 @@ export interface AppSettings {
   stage6bBackedUpAt?: string;
   /** Đã tự sao lưu JSON 1 lần trước khi nâng lên Dexie v11 (Chặng 6B.1) */
   stage6b1BackedUpAt?: string;
+  /** Đã tự sao lưu JSON 1 lần trước khi nâng lên Dexie v12 (Chặng 6B.2) */
+  stage6b2BackedUpAt?: string;
   /** Tài khoản ngân hàng nhận tiền VietQR (đồng bộ qua sharedSettings) */
   bankAccount?: BankAccountConfig;
-  /** Ngưỡng TDS nước ra cảnh báo kiểm tra màng RO (ppm, mặc định 50 — CHỈ áp dụng cho điểm đo Sau màng RO) */
+  /** Ngưỡng TDS Nước sau lõi RO cảnh báo kiểm tra màng RO (ppm, mặc định 50) */
   tdsMaxThreshold?: number;
-  /** Ngưỡng tăng đột biến TDS nước ra so với mốc trung bình máy (ppm, mặc định 20 — áp dụng mọi điểm đo) */
+  /** Ngưỡng tăng đột biến TDS Nước sau lõi RO so với mốc trung bình máy (ppm, mặc định 20) */
   tdsJumpThreshold?: number;
-  /** Tỷ lệ loại bỏ tối thiểu (1 - ra/vào) cho điểm đo Sau màng RO (%, mặc định 90) */
+  /** Tỷ lệ loại bỏ tối thiểu (1 - SauRO/NướcCấp) (%, mặc định 90) */
   tdsMinRejectionPercent?: number;
+  /** Ngưỡng lệch ±ppm của ô Nước sau cụm lõi chức năng để hiện ghi chú nhẹ "Lõi chức năng thay đổi bất thường" (mặc định 40) */
+  tdsFunctionalChangeThreshold?: number;
+  /** Vật tư mặc định theo loại thay lõi (Thay 3 lõi thô / Thay lõi RO — đồng bộ 2 máy) */
+  defaultCoreMaterials?: DefaultCoreMaterialConfig;
   /** Bật/tắt gợi ý tin cảm ơn sau khi làm xong 1–2 ngày (Chặng 6C, mặc định true) */
   thankYouFollowUpEnabled?: boolean;
   /** Mặc định false: ẩn nhãn riêng tư dưới tên căn ở danh sách & chỉ hiện trong chi tiết khi chạm "Hiện nhãn riêng" */

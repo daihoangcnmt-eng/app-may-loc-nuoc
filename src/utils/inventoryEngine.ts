@@ -9,6 +9,7 @@ import type {
   StockMovement,
   StockMovementType,
 } from '../types/models.ts';
+import { resolveDefaultMaterialForCoreGroup } from './defaultCoreMaterials.ts';
 import { addDaysISO } from './dueEngine.ts';
 import { newUUID } from './uuid.ts';
 
@@ -341,7 +342,7 @@ export function computeInventorySnapshot(params: {
   inventory?: InventoryItem[];
   jobs?: Job[];
   packages?: ServicePackage[];
-  settings?: Pick<AppSettings, 'defaultMinStock'>;
+  settings?: Pick<AppSettings, 'defaultMinStock' | 'defaultCoreMaterials'>;
   todayISO: string;
 }): InventorySnapshot {
   const activeMaterials = params.materials.filter((m) => !m.deleted);
@@ -364,11 +365,29 @@ export function computeInventorySnapshot(params: {
     movementsByMat.set(m.materialId, arr);
   }
 
-  // Nhu cầu vật tư cho các việc đã Hẹn
+  // Nhu cầu vật tư cho các việc đã Hẹn (dùng thêm vật tư mặc định thay lõi nếu việc hẹn chưa chọn vật tư/gói)
   const scheduledDemandByMat = new Map<string, number>();
   for (const j of activeJobs) {
     if (j.status !== 'hen') continue;
     const req = resolveJobMaterialQuantities(j, activePkgs, { ignoreStatus: true });
+    if (req.size === 0 && j.serviceTypes?.includes('thay_loi')) {
+      const targetGroups =
+        j.coreGroupsReplaced && j.coreGroupsReplaced.length > 0
+          ? j.coreGroupsReplaced
+          : (['loi_tho'] as const);
+      for (const cg of targetGroups) {
+        if (cg === 'loi_tho' || cg === 'loi_ro') {
+          const def = resolveDefaultMaterialForCoreGroup({
+            coreGroup: cg,
+            materials: activeMaterials,
+            settings: params.settings,
+          });
+          if (def) {
+            req.set(def.material.id, (req.get(def.material.id) ?? 0) + def.quantity);
+          }
+        }
+      }
+    }
     for (const [mid, q] of req.entries()) {
       scheduledDemandByMat.set(mid, (scheduledDemandByMat.get(mid) ?? 0) + q);
     }

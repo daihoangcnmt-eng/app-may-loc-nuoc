@@ -16,6 +16,7 @@ import { appendAiCallLog, buildPrunedLearningExamples } from './aiLogs';
 import { buildDomainDictionarySlice } from './domainDictionary';
 import { normalizeAliasKey } from './moneyParserVN';
 import { computeInventorySnapshot } from '../utils/inventoryEngine';
+import { formatDefaultCoreMaterialsForPrompt } from '../utils/defaultCoreMaterials';
 import {
   canRunMorningBriefingAI,
   MORNING_BRIEFING_FEATURE,
@@ -734,11 +735,12 @@ export async function runBankTransferReaderAI(params: {
 // =========================================================================
 export async function runTdsReaderAI(params: {
   image: AiInlineMediaPart;
+  targetFieldLabel?: string;
   provider?: AIProvider;
 }): Promise<TdsPhotoScanResult> {
   const provider = params.provider ?? defaultAiProvider;
   const { apiKey, model } = await getAiRuntimeConfig(false);
-  const prompt = buildTdsReaderPrompt();
+  const prompt = buildTdsReaderPrompt(params.targetFieldLabel);
 
   try {
     const res = await provider.generateStructuredJSON({
@@ -781,10 +783,9 @@ export async function runTdsReaderAI(params: {
 export async function runReceiptCommentAI(params: {
   machineLabel: string;
   replacedSummary: string;
-  tdsIn?: number;
-  tdsOut?: number;
   tdsAssessmentText?: string;
   tdsNeedsRoCheck?: boolean;
+  tdsFunctionalAbnormal?: boolean;
   notes?: string;
   provider?: AIProvider;
 }): Promise<ReceiptCommentResult> {
@@ -800,10 +801,9 @@ export async function runReceiptCommentAI(params: {
   const prompt = buildReceiptCommentPrompt({
     machineLabel: params.machineLabel,
     replacedSummary: params.replacedSummary,
-    tdsIn: params.tdsIn,
-    tdsOut: params.tdsOut,
     tdsAssessmentText: params.tdsAssessmentText,
     tdsNeedsRoCheck: params.tdsNeedsRoCheck,
+    tdsFunctionalAbnormal: params.tdsFunctionalAbnormal,
     notes: params.notes,
     domainContext,
   });
@@ -896,6 +896,11 @@ export async function runTroubleshooterAI(params: {
     todayISO: today,
   });
 
+  const defaultCoreMaterialsText = formatDefaultCoreMaterialsForPrompt({
+    materials: activeMats,
+    settings,
+  });
+
   const prompt = buildTroubleshooterPrompt({
     symptoms: params.symptoms,
     description: params.description,
@@ -903,6 +908,7 @@ export async function runTroubleshooterAI(params: {
     coreAgesInfo: params.coreAgesInfo,
     machineHistory: params.machineHistory,
     pastTroubleshootingLogs,
+    defaultCoreMaterialsText,
     catalogWithStock,
     domainContext,
   });

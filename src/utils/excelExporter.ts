@@ -51,7 +51,7 @@ import {
   getLatestPaymentDate,
   PAYMENT_STATUS_LABELS,
 } from './paymentEngine.ts';
-import { resolveJobTdsPoint, TDS_POINT_LABELS } from './tdsEngine.ts';
+import { resolveJobTdsValues } from './tdsEngine.ts';
 import { filterAndSortNotebook, sortMessageTemplates } from './templatesNotebookLogic.ts';
 
 export interface FullExcelExportDataset {
@@ -336,9 +336,9 @@ export function buildFullExportWorkbook(dataset: FullExcelExportDataset): XLSX.W
     'Đã thu (đ)',
     'Còn nợ (đ)',
     'Ngày thu',
-    'TDS vào (ppm)',
-    'TDS ra (ppm)',
-    'Điểm đo TDS',
+    'TDS Nước cấp (ppm)',
+    'TDS Nước sau lõi RO (ppm)',
+    'TDS Nước sau cụm lõi chức năng (ppm)',
     'Nguyên nhân sự cố',
   ];
   const jobRows = sortedJobs.map((j) => {
@@ -347,6 +347,7 @@ export function buildFullExportWorkbook(dataset: FullExcelExportDataset): XLSX.W
     const role = resolveJobEffectiveRole(j, aptById, contactById);
     const source = resolveJobCustomerSource(j, contactById);
     const ref = j.referrerId ? refById.get(j.referrerId) : undefined;
+    const tds = resolveJobTdsValues(j);
     return [
       j.stt ?? '',
       formatDateForExcel(j.contactDate),
@@ -379,11 +380,9 @@ export function buildFullExportWorkbook(dataset: FullExcelExportDataset): XLSX.W
       getJobPaidAmount(j),
       getJobRemainingDebt(j),
       formatDateForExcel(getLatestPaymentDate(j)),
-      typeof j.tdsIn === 'number' ? j.tdsIn : '',
-      typeof j.tdsOut === 'number' ? j.tdsOut : '',
-      typeof j.tdsIn === 'number' || typeof j.tdsOut === 'number'
-        ? TDS_POINT_LABELS[resolveJobTdsPoint(j)]
-        : '',
+      tds.tdsFeed !== undefined ? tds.tdsFeed : '',
+      tds.tdsAfterRo !== undefined ? tds.tdsAfterRo : '',
+      tds.tdsAfterFunctional !== undefined ? tds.tdsAfterFunctional : '',
       j.actualCause || '',
     ];
   });
@@ -650,20 +649,26 @@ export function buildFullExportWorkbook(dataset: FullExcelExportDataset): XLSX.W
     'Nguyên nhân thực tế',
     'Cách xử lý',
     'Vật tư đã dùng',
-    'TDS vào (ppm)',
-    'TDS ra (ppm)',
+    'TDS Nước cấp (ppm)',
+    'TDS Nước sau lõi RO (ppm)',
+    'TDS Nước sau cụm lõi chức năng (ppm)',
   ];
-  const troubleRows: Array<Array<string | number>> = activeTroubleLogs.map((t) => [
-    formatDateForExcel(t.date),
-    t.brand || '',
-    t.model || '',
-    (t.symptoms ?? []).join(', '),
-    t.actualCause || '',
-    t.resolution || '',
-    (t.materialsUsed ?? []).join('; '),
-    typeof t.tdsIn === 'number' ? t.tdsIn : '',
-    typeof t.tdsOut === 'number' ? t.tdsOut : '',
-  ]);
+  const troubleRows: Array<Array<string | number>> = activeTroubleLogs.map((t) => {
+    const feed = typeof t.tdsFeed === 'number' ? t.tdsFeed : t.tdsIn;
+    const afterRo = typeof t.tdsAfterRo === 'number' ? t.tdsAfterRo : t.tdsOut;
+    return [
+      formatDateForExcel(t.date),
+      t.brand || '',
+      t.model || '',
+      (t.symptoms ?? []).join(', '),
+      t.actualCause || '',
+      t.resolution || '',
+      (t.materialsUsed ?? []).join('; '),
+      typeof feed === 'number' ? feed : '',
+      typeof afterRo === 'number' ? afterRo : '',
+      typeof t.tdsAfterFunctional === 'number' ? t.tdsAfterFunctional : '',
+    ];
+  });
   XLSX.utils.book_append_sheet(
     wb,
     createSheetFromAoA(troubleHeaders, troubleRows),
