@@ -1,5 +1,12 @@
 # APP QUẢN LÝ DỊCH VỤ MÁY LỌC NƯỚC (PWA OFFLINE)
 
+## QUY TẮC LÀM VIỆC (áp dụng mọi chặng)
+1. Nói rõ giả định: chỗ nào yêu cầu chưa rõ thì chọn cách hợp lý nhất, làm tiếp, và ghi rõ giả định trong báo cáo cuối. CHỈ dừng lại hỏi khi quyết định có thể làm mất/hỏng dữ liệu hoặc không đảo ngược được.
+2. Đơn giản trước: không thêm tính năng, cài đặt, lớp trừu tượng ngoài yêu cầu. Thấy cách đơn giản hơn thì nói trong báo cáo.
+3. Sửa đúng chỗ: mỗi dòng thay đổi phải truy được về yêu cầu của chặng. Không tiện tay "cải thiện", đổi định dạng, đổi tên hay refactor code không liên quan. Thấy code thừa/lỗi ngoài phạm vi thì ghi vào báo cáo, không tự sửa. Chỉ dọn import/biến/hàm do chính thay đổi của mình làm thừa ra.
+4. Kiểm chứng được: sửa lỗi thì viết test tái hiện lỗi trước rồi mới sửa. Không nới điều kiện test cũ để qua.
+5. Báo cáo cuối có thêm mục "Thay đổi ngoài phạm vi": liệt kê file/đoạn đã sửa mà không trực tiếp thuộc yêu cầu (lý tưởng là trống).
+
 ## QUY TẮC BẮT BUỘC CHO AI LẬP TRÌNH
 - Đọc file này trước mỗi nhiệm vụ. Làm trọn từng chặng, tự quyết các chi tiết kỹ thuật hợp lý, chỉ hỏi khi thật sự cần chủ app quyết định nghiệp vụ.
 - ĐƯỢC đọc trực tiếp file Excel thật và hiển thị dữ liệu khi cần để làm đúng.
