@@ -16,6 +16,12 @@ export const AI_FEATURE_LABELS: Record<AiFeatureKey, string> = {
   receipt_comment: 'Nhận xét tình trạng máy trên phiếu',
   tds_reader: 'Đọc chỉ số bút đo TDS từ ảnh',
   troubleshooter: 'Chẩn đoán sự cố & vật tư nên mang',
+  morning_briefing: 'Bản tin buổi sáng (ưu tiên hôm nay)',
+  care_message_composer: 'Soạn tin chăm sóc riêng từng khách',
+  customer_tagger: 'Phân loại nhãn khách hàng theo lô',
+  stats_voice_qa: 'Hỏi số liệu kinh doanh bằng lời',
+  knowledge_qa: 'Hỏi đáp Sổ tay & Kỹ thuật',
+  report_commentary: 'Nhận xét báo cáo thống kê & kho',
 };
 
 export interface AiCallLogEntry {

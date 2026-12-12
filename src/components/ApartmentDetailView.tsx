@@ -55,6 +55,13 @@ import {
 } from '../utils/dueEngine';
 import { evaluateMachineTdsHealth } from '../utils/tdsEngine';
 import {
+  ALL_CUSTOMER_TAGS,
+  CUSTOMER_TAG_COLORS,
+  CUSTOMER_TAG_LABELS,
+  evaluateApartmentTags,
+  toggleManualApartmentTag,
+} from '../utils/customerTagEngine';
+import {
   CORE_GROUP_LABELS,
   formatDateVN,
   formatMoney,
@@ -142,6 +149,7 @@ export function ApartmentDetailView({
   onNotify,
 }: ApartmentDetailViewProps) {
   const apartment = useLiveQuery(() => db.apartments.get(apartmentId).then((a) => (a && !a.deleted ? a : undefined)), [apartmentId]);
+  const allApartments = useLiveQuery(() => db.apartments.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
   const aptMachines =
     useLiveQuery(() => db.machines.where('apartmentId').equals(apartmentId).toArray().then((l) => l.filter((x) => !x.deleted)), [apartmentId]) ??
     [];
@@ -808,6 +816,63 @@ export function ApartmentDetailView({
             </button>
           </div>
         )}
+      </section>
+
+      {/* KHỐI NHÃN PHÂN LOẠI KHÁCH HÀNG (Chặng 6C — bấm để tự gắn/gỡ, không bị AI/quy tắc ghi đè) */}
+      <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-2">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-extrabold text-slate-900">Nhãn phân loại khách</h3>
+          <span className="text-[11px] text-slate-400">Chạm để bật / tắt (giữ nguyên khi sửa tay)</span>
+        </div>
+        {(() => {
+          const tagEval = evaluateApartmentTags({
+            apartment,
+            allApartments,
+            machines: aptMachines,
+            contacts,
+            jobs: aptJobs,
+            referrers,
+            settings,
+            todayISO: today,
+          });
+          return (
+            <div className="flex flex-wrap gap-1.5">
+              {ALL_CUSTOMER_TAGS.map((tag) => {
+                const active = tagEval.effectiveTags.includes(tag);
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={async () => {
+                      const next = toggleManualApartmentTag({
+                        apartment,
+                        tag,
+                        currentlyActive: active,
+                      });
+                      await db.apartments.update(apartment.id, {
+                        manualTags: next.manualTags,
+                        removedAutoTags: next.removedAutoTags,
+                      });
+                      onNotify(
+                        active
+                          ? `Đã gỡ nhãn "${CUSTOMER_TAG_LABELS[tag]}" (sẽ không tự gắn lại).`
+                          : `Đã gắn nhãn "${CUSTOMER_TAG_LABELS[tag]}".`
+                      );
+                    }}
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
+                      active
+                        ? CUSTOMER_TAG_COLORS[tag]
+                        : 'border-dashed border-slate-200 bg-slate-50 text-slate-400'
+                    }`}
+                  >
+                    {active ? '✓ ' : '+ '}
+                    {CUSTOMER_TAG_LABELS[tag]}
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })()}
       </section>
 
       {/* KHỐI CHỦ NHÀ (tách riêng) */}

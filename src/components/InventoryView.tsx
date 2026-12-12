@@ -15,6 +15,7 @@ import {
   Copy,
   FileSpreadsheet,
   History,
+  Loader2,
   PackagePlus,
   Plus,
   ReceiptText,
@@ -51,6 +52,8 @@ import { exportMonthlyInventoryToExcel } from '../utils/excelExportRunner';
 import { copyToClipboard } from '../utils/messaging';
 import { shiftMonthKey } from '../utils/statsEngine';
 import { stripVietnameseAccents } from '../utils/templatesNotebookLogic';
+import { getAiAvailability, runReportCommentaryAI } from '../ai/aiActions';
+import type { ReportCommentaryResult } from '../ai/schemas';
 import type { QuickJobPrefill } from './TodayView';
 
 export type InventorySubTab = 'stock' | 'purchase' | 'audit' | 'report';
@@ -138,6 +141,8 @@ export function InventoryView({
   const [reportMonth, setReportMonth] = useState(() => today.slice(0, 7));
   const [exportingExcel, setExportingExcel] = useState(false);
   const touchStartXRef = useRef<number | null>(null);
+  const [invAiBusy, setInvAiBusy] = useState(false);
+  const [invCommentary, setInvCommentary] = useState<ReportCommentaryResult | null>(null);
 
   const snapshot = useMemo(
     () =>
@@ -1431,6 +1436,64 @@ export function InventoryView({
             >
               <ChevronRight className="h-5 w-5" />
             </button>
+          </div>
+
+          {/* AI nhận xét báo cáo kho tháng (Chặng 6C — chỉ gửi số tổng hợp) */}
+          <div className="rounded-2xl border border-amber-200 bg-white p-3.5 shadow-xs space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-xs font-extrabold text-slate-900">
+                <Sparkles className="h-4 w-4 text-amber-500" />
+                AI nhận xét kho {formatMonthLabelVN(reportMonth)}
+              </span>
+              <button
+                type="button"
+                disabled={!getAiAvailability(settings, 'report_commentary').available || invAiBusy}
+                onClick={async () => {
+                  setInvAiBusy(true);
+                  try {
+                    const topUsed = [...monthlyReport.rows]
+                      .sort((a, b) => b.outQty - a.outQty)
+                      .slice(0, 5)
+                      .map((r) => `${r.material.name}: xuất ${r.outQty}, còn ${r.closingQty}`)
+                      .join('; ');
+                    const lowList = snapshot.lowOrOutItems
+                      .slice(0, 6)
+                      .map((i) => `${i.material.name} (còn ${i.stockQty})`)
+                      .join('; ');
+                    const metricsText = [
+                      `- Tổng tồn đầu kỳ: ${monthlyReport.totalOpeningQty} | Nhập trong tháng: ${monthlyReport.totalInQty} | Xuất trong tháng: ${monthlyReport.totalOutQty} | Tồn cuối kỳ: ${monthlyReport.totalClosingQty}`,
+                      `- Giá trị tồn cuối kỳ: ${formatMoney(monthlyReport.totalClosingValue)}`,
+                      `- Vật tư dùng nhiều nhất tháng: ${topUsed || 'Chưa có'}`,
+                      `- Vật tư sắp hết/hết hàng: ${lowList || 'Đang đủ hàng'}`,
+                    ].join('\n');
+                    const res = await runReportCommentaryAI({
+                      reportType: 'inventory',
+                      periodLabel: formatMonthLabelVN(reportMonth),
+                      aggregatedMetricsText: metricsText,
+                    });
+                    setInvCommentary(res);
+                  } catch (err) {
+                    onNotify(err instanceof Error ? err.message : 'Không lấy được nhận xét kho.');
+                  } finally {
+                    setInvAiBusy(false);
+                  }
+                }}
+                className="flex items-center gap-1 rounded-xl bg-amber-500 px-3 py-1.5 text-[11px] font-extrabold text-white active:bg-amber-600 disabled:opacity-45"
+              >
+                {invAiBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                {invCommentary ? 'Nhận xét lại' : 'AI gợi ý nhập hàng'}
+              </button>
+            </div>
+            {invCommentary && (
+              <div className="space-y-1.5 rounded-xl bg-amber-50/70 p-3 text-xs text-slate-800">
+                <p className="font-bold text-slate-900">{invCommentary.summary}</p>
+                {invCommentary.actionItems.map((a, i) => (
+                  <p key={i} className="text-slate-700">
+                    • {a}
+                  </p>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Nút Xuất Excel báo cáo kho tháng */}

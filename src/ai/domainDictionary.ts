@@ -63,7 +63,8 @@ export function buildDomainDictionarySlice(
     input.businessProfile &&
     (feature === 'message_rewrite' ||
       feature === 'customer_chat_reader' ||
-      feature === 'receipt_comment')
+      feature === 'receipt_comment' ||
+      feature === 'care_message_composer')
   ) {
     const bp = input.businessProfile;
     const profLines = [

@@ -10,6 +10,7 @@ import {
   PinOff,
   Plus,
   Search,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -22,6 +23,7 @@ import { getLocalDeviceId, newUUID } from '../utils/uuid';
 
 interface NotebookViewProps {
   onBack: () => void;
+  onOpenKnowledgeQa?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -32,7 +34,7 @@ interface EditingNoteState {
   pinned: boolean;
 }
 
-export function NotebookView({ onBack, onNotify }: NotebookViewProps) {
+export function NotebookView({ onBack, onOpenKnowledgeQa, onNotify }: NotebookViewProps) {
   const entries =
     useLiveQuery(() => db.notebook.filter((x) => !x.deleted).toArray(), []) ?? [];
 
@@ -145,7 +147,18 @@ export function NotebookView({ onBack, onNotify }: NotebookViewProps) {
         </button>
       </div>
 
-      {/* Tìm kiếm không dấu */}
+      {/* Tìm kiếm không dấu + Hỏi đáp Sổ tay AI (Chặng 6C) */}
+      {onOpenKnowledgeQa && (
+        <button
+          type="button"
+          onClick={onOpenKnowledgeQa}
+          className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-violet-600 to-sky-600 text-xs font-extrabold text-white shadow-xs active:opacity-90"
+        >
+          <Sparkles className="h-4 w-4" />
+          Hỏi đáp Sổ tay & Kỹ thuật bằng AI (trích dẫn đúng nguồn)
+        </button>
+      )}
+
       <div className="relative">
         <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
         <input

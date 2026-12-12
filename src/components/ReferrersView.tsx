@@ -6,6 +6,8 @@ import {
   CheckCircle2,
   ChevronRight,
   Coins,
+  Copy,
+  FileText,
   MessageCircle,
   Pencil,
   Phone,
@@ -34,6 +36,7 @@ import {
   softDeleteReferrer,
 } from '../utils/referrerActions';
 import { getJobStatsDate, summarizeReferrers } from '../utils/statsEngine';
+import { buildReferrerCommissionStatement } from '../utils/commissionStatement';
 import {
   getEffectiveNoPhoneMethod,
   getEffectiveWithPhoneMethod,
@@ -92,6 +95,10 @@ export function ReferrersView({
   } | null>(null);
 
   const [busy, setBusy] = useState(false);
+  const [statementModal, setStatementModal] = useState<{
+    referrer: Referrer;
+    monthKey: string; // 'YYYY-MM' hoặc 'all'
+  } | null>(null);
 
   const overview = useMemo(
     () => summarizeReferrers({ referrers, jobs, apartments, contacts }),
@@ -348,6 +355,107 @@ export function ReferrersView({
               </button>
             )}
           </div>
+
+          <button
+            type="button"
+            onClick={() =>
+              setStatementModal({
+                referrer,
+                monthKey: todayISO().slice(0, 7),
+              })
+            }
+            className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl border border-indigo-200 bg-indigo-50 text-xs font-extrabold text-indigo-800 active:bg-indigo-100"
+          >
+            <FileText className="h-4 w-4" />
+            Gửi đối soát hoa hồng tháng qua Zalo
+          </button>
+
+          {statementModal && statementModal.referrer.id === referrer.id && (() => {
+            const st = buildReferrerCommissionStatement({
+              referrer: statementModal.referrer,
+              jobs,
+              apartments,
+              contacts,
+              monthKey: statementModal.monthKey,
+              businessProfile: settings.businessProfile,
+            });
+            return (
+              <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-3 sm:items-center">
+                <div className="w-full max-w-md rounded-3xl bg-white p-4 shadow-2xl space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-extrabold text-slate-900">
+                      Đối soát hoa hồng — {referrer.name}
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setStatementModal(null)}
+                      className="rounded-xl bg-slate-100 p-1.5 text-slate-500"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setStatementModal({ ...statementModal, monthKey: 'all' })
+                      }
+                      className={`rounded-xl px-3 py-1.5 text-xs font-extrabold ${
+                        statementModal.monthKey === 'all'
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-slate-100 text-slate-700'
+                      }`}
+                    >
+                      Tất cả các kỳ
+                    </button>
+                    <input
+                      type="month"
+                      value={
+                        statementModal.monthKey === 'all'
+                          ? todayISO().slice(0, 7)
+                          : statementModal.monthKey
+                      }
+                      onChange={(e) =>
+                        setStatementModal({
+                          ...statementModal,
+                          monthKey: e.target.value || 'all',
+                        })
+                      }
+                      className="h-9 flex-1 rounded-xl border border-slate-300 px-2.5 text-xs font-bold"
+                    />
+                  </div>
+                  <div className="max-h-60 overflow-y-auto whitespace-pre-wrap rounded-2xl border border-slate-200 bg-slate-50 p-3 text-xs leading-relaxed text-slate-800">
+                    {st.messageText}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await copyToClipboard(st.messageText);
+                        onNotify('Đã chép bảng đối soát hoa hồng!');
+                      }}
+                      className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white text-xs font-extrabold text-slate-700"
+                    >
+                      <Copy className="h-4 w-4" />
+                      Chép tin
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await copyToClipboard(st.messageText);
+                        setStatementModal(null);
+                        await handleOpenZalo(referrer);
+                      }}
+                      className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-sky-600 text-xs font-extrabold text-white"
+                    >
+                      <MessageCircle className="h-4 w-4" />
+                      Chép & Mở Zalo
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
         </section>
 
         {/* Bảng tổng hợp số liệu */}

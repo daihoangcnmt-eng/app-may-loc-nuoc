@@ -5,6 +5,7 @@ import {
   Backpack,
   BellOff,
   BellRing,
+  BookOpen,
   Boxes,
   CalendarClock,
   CalendarDays,
@@ -18,6 +19,7 @@ import {
   Droplets,
   ExternalLink,
   FolderOpen,
+  HeartHandshake,
   Home,
   LogIn,
   MapPin,
@@ -76,6 +78,8 @@ import { buildPurchaseListText, computeInventorySnapshot } from '../utils/invent
 import { signInAndEnableSync } from '../utils/syncEngine';
 import { getAiAvailability } from '../ai/aiActions';
 import { getMachinesNeedingRoCheck } from '../utils/tdsEngine';
+import { computeMorningBriefing } from '../utils/morningBriefingEngine';
+import { MorningBriefingCard } from './MorningBriefingCard';
 
 export interface QuickJobPrefill {
   jobId?: string;
@@ -109,6 +113,11 @@ interface TodayViewProps {
   onOpenAiHub: (tab?: 'voice' | 'bill' | 'chat' | 'label') => void;
   onOpenPackingList: () => void;
   onOpenTroubleshooter: (seed?: { apartmentId?: string; machineId?: string; description?: string }) => void;
+  onOpenCareList: () => void;
+  onOpenKnowledgeQa: () => void;
+  onOpenReceivables: () => void;
+  onOpenReferrers: () => void;
+  onOpenStats: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -122,6 +131,11 @@ export function TodayView({
   onOpenAiHub,
   onOpenPackingList,
   onOpenTroubleshooter,
+  onOpenCareList,
+  onOpenKnowledgeQa,
+  onOpenReceivables,
+  onOpenReferrers,
+  onOpenStats,
   onNotify,
 }: TodayViewProps) {
   const apartments = useLiveQuery(() => db.apartments.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
@@ -134,6 +148,8 @@ export function TodayView({
   const materials = useLiveQuery(() => db.materials.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
   const stockMovements = useLiveQuery(() => db.stockMovements.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
   const inventory = useLiveQuery(() => db.inventory.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
+  const referrers = useLiveQuery(() => db.referrers.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
+  const aiPeriodicRuns = useLiveQuery(() => db.aiPeriodicRuns.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
   const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
 
   const today = todayISO();
@@ -240,6 +256,26 @@ export function TodayView({
         settings,
       }),
     [machines, apartments, contacts, jobs, settings]
+  );
+
+  const morningBriefing = useMemo(
+    () =>
+      computeMorningBriefing({
+        todayISO: today,
+        apartments,
+        machines,
+        contacts,
+        jobs,
+        materials,
+        packages,
+        stockMovements,
+        inventory,
+        referrers,
+        reminderCycles,
+        aiPeriodicRuns,
+        settings,
+      }),
+    [today, apartments, machines, contacts, jobs, materials, packages, stockMovements, inventory, referrers, reminderCycles, aiPeriodicRuns, settings]
   );
   const showMonthlyAuditReminder =
     !isEmptyDB &&
@@ -780,6 +816,25 @@ export function TodayView({
         </section>
       )}
 
+      {/* Bản tin buổi sáng đầu màn Hôm nay (Chặng 6C — gập/mở được, số liệu 100% offline) */}
+      {!isEmptyDB && (
+        <MorningBriefingCard
+          briefing={morningBriefing}
+          settings={settings}
+          onOpenSchedule={onOpenSchedule}
+          onOpenPackingList={onOpenPackingList}
+          onOpenCareList={onOpenCareList}
+          onOpenReceivables={onOpenReceivables}
+          onOpenInventory={() => onOpenInventory('stock')}
+          onOpenReferrers={onOpenReferrers}
+          onOpenStats={onOpenStats}
+          onScrollToDue={() => {
+            document.getElementById('today-due-section')?.scrollIntoView({ behavior: 'smooth' });
+          }}
+          onNotify={onNotify}
+        />
+      )}
+
       {/* Nếu chưa có dữ liệu khách nào -> ưu tiên Đăng nhập Google để tải dữ liệu từ Drive */}
       {isEmptyDB && (
         <div className="space-y-2.5">
@@ -992,7 +1047,7 @@ export function TodayView({
         </section>
       )}
 
-      {/* Thanh công cụ Hiện trường: Đồ cần mang hôm nay & Chẩn đoán sự cố (Chặng 6B) */}
+      {/* Thanh công cụ Hiện trường & Chăm sóc (Chặng 6B + 6C) */}
       {!isEmptyDB && (
         <div className="grid grid-cols-2 gap-2">
           <button
@@ -1010,6 +1065,22 @@ export function TodayView({
           >
             <Wrench className="h-4 w-4 shrink-0 text-amber-600" />
             Chẩn đoán sự cố
+          </button>
+          <button
+            type="button"
+            onClick={onOpenCareList}
+            className="flex items-center justify-center gap-1.5 rounded-2xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-extrabold text-rose-800 shadow-xs active:bg-rose-100"
+          >
+            <HeartHandshake className="h-4 w-4 shrink-0 text-rose-600" />
+            Nhắc chăm sóc lại
+          </button>
+          <button
+            type="button"
+            onClick={onOpenKnowledgeQa}
+            className="flex items-center justify-center gap-1.5 rounded-2xl border border-sky-200 bg-sky-50 px-3 py-2.5 text-xs font-extrabold text-sky-900 shadow-xs active:bg-sky-100"
+          >
+            <BookOpen className="h-4 w-4 shrink-0 text-sky-600" />
+            Hỏi Sổ tay (AI)
           </button>
         </div>
       )}
@@ -1067,7 +1138,7 @@ export function TodayView({
 
       {/* Tóm tắt nhanh & Nút Nhắc hàng loạt */}
       {!isEmptyDB && (
-        <section className="rounded-3xl bg-gradient-to-br from-sky-600 to-sky-700 p-4 text-white shadow-md space-y-3">
+        <section id="today-due-section" className="rounded-3xl bg-gradient-to-br from-sky-600 to-sky-700 p-4 text-white shadow-md space-y-3">
           <div className="grid grid-cols-4 gap-1.5 text-center">
             <div className="rounded-2xl bg-white/15 px-1 py-2">
               <div className="text-xl font-extrabold">{dashboard.summary.overdueMachineCount}</div>

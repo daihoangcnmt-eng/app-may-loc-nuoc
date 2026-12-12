@@ -42,6 +42,7 @@ export interface SharedAppSettings {
   bankAccount?: AppSettings['bankAccount'];
   tdsMaxThreshold?: number;
   tdsJumpThreshold?: number;
+  thankYouFollowUpEnabled?: boolean;
   updatedAt: string;
   deviceId: string;
 }
@@ -142,6 +143,7 @@ export function extractSharedSettings(
     bankAccount: settings.bankAccount ? { ...settings.bankAccount } : undefined,
     tdsMaxThreshold: settings.tdsMaxThreshold,
     tdsJumpThreshold: settings.tdsJumpThreshold,
+    thankYouFollowUpEnabled: settings.thankYouFollowUpEnabled,
     updatedAt: settings.sharedSettingsUpdatedAt || '2020-01-01T00:00:00.000Z',
     deviceId: settings.sharedSettingsDeviceId || deviceId,
   };
@@ -204,6 +206,8 @@ export function mergeSharedSettings(
       bankAccount: remote.bankAccount ?? local.bankAccount,
       tdsMaxThreshold: remote.tdsMaxThreshold ?? local.tdsMaxThreshold,
       tdsJumpThreshold: remote.tdsJumpThreshold ?? local.tdsJumpThreshold,
+      thankYouFollowUpEnabled:
+        remote.thankYouFollowUpEnabled ?? local.thankYouFollowUpEnabled,
       sharedSettingsUpdatedAt: remote.updatedAt,
       sharedSettingsDeviceId: remote.deviceId,
     },

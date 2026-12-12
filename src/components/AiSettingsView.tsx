@@ -45,6 +45,12 @@ const ALL_FEATURE_KEYS: AiFeatureKey[] = [
   'receipt_comment',
   'tds_reader',
   'troubleshooter',
+  'morning_briefing',
+  'care_message_composer',
+  'customer_tagger',
+  'stats_voice_qa',
+  'knowledge_qa',
+  'report_commentary',
 ];
 
 const TONE_OPTIONS: Array<{ key: DefaultVoiceTone; label: string; desc: string }> = [

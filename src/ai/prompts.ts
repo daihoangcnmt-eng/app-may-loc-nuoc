@@ -225,3 +225,116 @@ YÊU CẦU BẮT BUỘC:
 
 ${params.domainContext}`;
 }
+
+export function buildMorningBriefingPriorityPrompt(params: {
+  todayISO: string;
+  summaryLines: string;
+}): string {
+  return `Bạn là trợ lý điều phối công việc cho thợ dịch vụ máy lọc nước. Hôm nay là ngày ${params.todayISO}.
+
+TỔNG HỢP SỐ LIỆU SÁNG NAY:
+${params.summaryLines}
+
+YÊU CẦU: Viết ĐÚNG 1–2 câu tiếng Việt cực ngắn gọn, tự nhiên, thực tế để gợi ý "Ưu tiên hôm nay" (ví dụ: chú ý mua hàng thiếu trước khi đi hẹn, ưu tiên đòi nợ hoặc gọi khách quá hạn / kiểm tra màng RO). Không dùng markdown (**), không nhắc lại toàn bộ số liệu. Trả về JSON { "priorityMessage": "..." }.`;
+}
+
+export function buildCareMessagePrompt(params: {
+  careContext: string;
+  defaultDraft: string;
+  roleLabel: string;
+  domainContext: string;
+}): string {
+  return `Bạn là trợ lý chăm sóc khách hàng của dịch vụ máy lọc nước tại nhà.
+
+NGỮ CẢNH KHÁCH HÀNG:
+- Đối tượng: ${params.roleLabel}
+- Chi tiết: ${params.careContext}
+- Bản nháp chuẩn của app:
+"""
+${params.defaultDraft}
+"""
+
+YÊU CẦU:
+1. Viết lại 1 tin nhắn Zalo riêng cho khách này, tự nhiên như người thật nhắn (xưng "em", gọi "anh/chị"), đúng giọng văn trong Hồ sơ của tôi bên dưới.
+2. Phân biệt rõ Chủ nhà (nhấn mạnh bền máy, nước sạch lâu dài) vs Khách thuê (ngắn gọn, tiết kiệm, nhanh).
+3. Giữ nguyên 100% số tiền, mã căn, ngày tháng, STK ngân hàng nếu có trong bản nháp — TUYỆT ĐỐI không bịa giá. Không dùng dấu sao markdown (**).
+4. Trả về JSON { "message": "..." }.
+
+${params.domainContext}`;
+}
+
+export function buildCustomerTagBatchPrompt(params: {
+  items: Array<{ apartmentId: string; summary: string }>;
+}): string {
+  const listText = params.items
+    .map((it) => `- apartmentId="${it.apartmentId}": ${it.summary}`)
+    .join('\n');
+  return `Bạn là trợ lý phân loại khách hàng cho dịch vụ máy lọc nước. Đọc danh sách ghi chú của từng căn hộ sau và CHỈ gắn 2 nhãn nếu có dấu hiệu rõ ràng:
+- "khach_so_gia": khách hỏi so sánh giá nhiều nơi, chê đắt, mặc cả.
+- "tiem_nang_mua_may": khách hỏi mua máy mới, muốn đổi máy, máy cũ hư nhiều nên nâng cấp.
+Nếu không có dấu hiệu rõ ràng thì trả mảng rỗng [].
+
+DANH SÁCH CĂN HỘ:
+${listText}
+
+Trả về JSON đúng schema { "results": [{ "apartmentId": "...", "aiTags": [...] }] }.`;
+}
+
+export function buildStatsVoiceQueryPrompt(params: {
+  question: string;
+  todayISO: string;
+}): string {
+  return `Bạn là bộ dịch câu hỏi tiếng Việt sang truy vấn số liệu có cấu trúc cho app Quản Lý Máy Lọc Nước. Hôm nay là ngày ${params.todayISO} (năm ${params.todayISO.slice(0, 4)}, tháng ${Number(params.todayISO.slice(5, 7))}).
+
+CÂU HỎI CỦA CHỦ APP: "${params.question}"
+
+DANH SÁCH CHỈ SỐ ĐƯỢC PHÉP (CHỈ CHỌN 1):
+- "profit_revenue_summary": hỏi doanh thu, tiền thu, vốn, lợi nhuận, lãi, số việc làm được.
+- "top_materials_used": hỏi lõi lọc / vật tư nào dùng nhiều nhất, bán chạy nhất.
+- "top_customers": hỏi khách hàng / căn hộ nào làm nhiều nhất, chi nhiều tiền nhất.
+- "best_customer_source": hỏi nguồn khách nào hiệu quả nhất (Zalo, Facebook, giới thiệu...).
+- "unpaid_receivables": hỏi còn bao nhiêu tiền chưa thu, khách nào còn nợ.
+- "machine_sales_count": hỏi bán được bao nhiêu máy lọc nước mới, doanh thu bán máy.
+- "commission_owed": hỏi còn nợ bao nhiêu hoa hồng người giới thiệu.
+- "unsupported": MỌI câu hỏi khác ngoài danh sách trên (ví dụ thời tiết, chứng khoán, dự báo tương lai, hỏi thông tin không có trong app...).
+
+KỲ THỜI GIAN ("periodType"):
+- "this_month", "last_month", "specific_month" (điền periodValue="YYYY-MM", ví dụ "tháng 11" -> "${params.todayISO.slice(0, 4)}-11"), "this_quarter", "this_year", "specific_year" (periodValue="YYYY"), "all_time".
+
+Trả về JSON đúng schema, KHÔNG tự tính toán số liệu.`;
+}
+
+export function buildKnowledgeQaPrompt(params: {
+  question: string;
+  snippetsText: string;
+}): string {
+  return `Bạn là trợ lý tra cứu Sổ tay & Kỹ thuật cho thợ máy lọc nước.
+
+CÂU HỎI: "${params.question}"
+
+DỮ LIỆU CÓ THẬT TRONG APP (KÈM MÃ NGUỒN):
+${params.snippetsText || '(KHÔNG CÓ MỤC NÀO KHỚP TRONG DỮ LIỆU APP)'}
+
+QUY TẮC TUYỆT ĐỐI:
+1. CHỈ trả lời dựa trên các mục trong DỮ LIỆU CÓ THẬT TRONG APP ở trên. TUYỆT ĐỐI KHÔNG tự bịa giá, mã lõi hay lịch sử không có trong dữ liệu.
+2. Nếu dữ liệu phía trên trống hoặc không chứa thông tin để trả lời câu hỏi, đặt "found": false và trả lời rõ ràng: "Trong Sổ tay, danh mục và lịch sử app hiện chưa có dữ liệu về nội dung này."
+3. Liệt kê chính xác các mã nguồn đã dùng (ví dụ "notebook:...", "material:...", "apartment:...") vào "citedSourceKeys".
+Trả về JSON đúng schema.`;
+}
+
+export function buildReportCommentaryPrompt(params: {
+  reportType: 'stats' | 'inventory';
+  periodLabel: string;
+  aggregatedMetricsText: string;
+}): string {
+  return `Bạn là cố vấn kinh doanh cho chủ dịch vụ máy lọc nước tại nhà.
+Dưới đây là SỐ LIỆU TỔNG HỢP của ${params.reportType === 'stats' ? 'Báo cáo Thống kê' : 'Báo cáo Kho vật tư'} kỳ ${params.periodLabel}:
+
+${params.aggregatedMetricsText}
+
+YÊU CẦU:
+1. "summary": 1–2 câu tổng quan sắc bén (tăng/giảm, tình hình chung).
+2. "highlights": 2–3 điểm sáng / cảnh báo nổi bật (nguồn khách hiệu quả, tỷ lệ thay full, công nợ, hoặc hàng bán chạy / tồn lâu).
+3. "actionItems": 2–3 việc cụ thể nên làm ngay tháng tới (vật tư nên nhập, nhóm khách nên đẩy mạnh, thu hồi công nợ...).
+Viết ngắn gọn, thực chiến, không dùng markdown (**). Trả về JSON đúng schema.`;
+}

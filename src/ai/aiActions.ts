@@ -17,12 +17,31 @@ import { buildDomainDictionarySlice } from './domainDictionary';
 import { normalizeAliasKey } from './moneyParserVN';
 import { computeInventorySnapshot } from '../utils/inventoryEngine';
 import {
+  canRunMorningBriefingAI,
+  MORNING_BRIEFING_FEATURE,
+  type MorningBriefingData,
+} from '../utils/morningBriefingEngine';
+import {
+  executeStructuredStatsQuery,
+  type StatsQueryExecutionResult,
+} from '../utils/statsQueryEngine';
+import {
+  retrieveKnowledgeSnippets,
+  type KnowledgeSnippet,
+} from '../utils/knowledgeSearchEngine';
+import {
   buildBankTransferReaderPrompt,
   buildBillScannerPrompt,
+  buildCareMessagePrompt,
   buildCustomerChatPrompt,
+  buildCustomerTagBatchPrompt,
+  buildKnowledgeQaPrompt,
   buildMachineLabelPrompt,
   buildMessageRewritePrompt,
+  buildMorningBriefingPriorityPrompt,
   buildReceiptCommentPrompt,
+  buildReportCommentaryPrompt,
+  buildStatsVoiceQueryPrompt,
   buildTdsReaderPrompt,
   buildTroubleshooterPrompt,
   buildVoiceQuickEntryPrompt,
@@ -39,10 +58,16 @@ import {
   BANK_TRANSFER_SCHEMA,
   BILL_SCANNER_SCHEMA,
   buildBillReconciliationPreview,
+  CARE_MESSAGE_SCHEMA,
   CUSTOMER_CHAT_SCHEMA,
+  CUSTOMER_TAG_BATCH_SCHEMA,
+  KNOWLEDGE_QA_SCHEMA,
   MACHINE_LABEL_SCHEMA,
   MESSAGE_REWRITE_SCHEMA,
+  MORNING_PRIORITY_SCHEMA,
   RECEIPT_COMMENT_SCHEMA,
+  REPORT_COMMENTARY_SCHEMA,
+  STATS_VOICE_QUERY_SCHEMA,
   TDS_READER_SCHEMA,
   TROUBLESHOOTER_SCHEMA,
   validateAndEnrichCustomerChatJSON,
@@ -50,8 +75,14 @@ import {
   validateAndFilterTroubleshooterJSON,
   validateBankTransferJSON,
   validateBillScannerJSON,
+  validateCareMessageJSON,
+  validateCustomerTagBatchJSON,
+  validateKnowledgeQaJSON,
   validateMessageRewriteJSON,
+  validateMorningPriorityJSON,
   validateReceiptCommentJSON,
+  validateReportCommentaryJSON,
+  validateStatsVoiceQueryJSON,
   validateTdsPhotoJSON,
   validateVoiceQuickEntryJSON,
   VOICE_QUICK_ENTRY_SCHEMA,
@@ -59,10 +90,12 @@ import {
   type BillPreviewLine,
   type BillReconciliationPreview,
   type CustomerChatAnalysisResult,
+  type KnowledgeQaResult,
   type MachineLabelScanResult,
   type MessageRewriteResult,
   type MessageRewriteStyle,
   type ReceiptCommentResult,
+  type ReportCommentaryResult,
   type TdsPhotoScanResult,
   type TroubleshooterResult,
   type VoiceQuickEntryResult,
@@ -78,6 +111,12 @@ export const DEFAULT_AI_FEATURES: AiFeatureToggles = {
   receipt_comment: true,
   tds_reader: true,
   troubleshooter: true,
+  morning_briefing: true,
+  care_message_composer: true,
+  customer_tagger: true,
+  stats_voice_qa: true,
+  knowledge_qa: true,
+  report_commentary: true,
 };
 
 export function getEffectiveAiFeatures(settings?: AppSettings): AiFeatureToggles {
@@ -891,6 +930,445 @@ export async function runTroubleshooterAI(params: {
         : new AiFriendlyError('invalid_json', err instanceof Error ? err.message : String(err));
     appendAiCallLog({
       feature: 'troubleshooter',
+      model,
+      ok: false,
+      durationMs: 0,
+      summary: friendly.message,
+      errorCode: friendly.code,
+    });
+    throw friendly;
+  }
+}
+
+// =========================================================================
+// 10. BẢN TIN BUỔI SÁNG — CÂU "ƯU TIÊN HÔM NAY" (TỐI ĐA 1 LẦN/NGÀY CHO CẢ 2 MÁY!)
+// =========================================================================
+export async function runMorningBriefingPriorityAI(params: {
+  briefing: MorningBriefingData;
+  syncCompletedAfterOpen: boolean;
+  provider?: AIProvider;
+}): Promise<{ text: string; fromCache: boolean; skippedReason?: string }> {
+  const provider = params.provider ?? defaultAiProvider;
+  const existingRuns = await db.aiPeriodicRuns.filter((r) => !r.deleted).toArray();
+  const settings = (await db.settings.get('main')) ?? DEFAULT_SETTINGS;
+
+  // Nếu hôm nay đã có bản ghi (từ máy này hoặc đồng bộ từ máy kia) -> trả về ngay, KHÔNG gọi API!
+  const existingToday = existingRuns.find(
+    (r) => r.feature === MORNING_BRIEFING_FEATURE && r.periodKey === params.briefing.todayISO
+  );
+  if (existingToday?.resultText) {
+    return { text: existingToday.resultText, fromCache: true };
+  }
+
+  const gate = canRunMorningBriefingAI({
+    todayISO: params.briefing.todayISO,
+    syncEnabled: Boolean(settings.syncEnabled),
+    syncCompletedAfterOpen: params.syncCompletedAfterOpen,
+    existingRuns,
+  });
+  if (!gate.allowed) {
+    return { text: existingToday?.resultText || '', fromCache: true, skippedReason: gate.reason };
+  }
+
+  const { apiKey, model } = await getAiRuntimeConfig(false);
+  const b = params.briefing;
+  const summaryLines = [
+    `- Lịch hẹn hôm nay: ${b.scheduledTodayCount} việc (đồ cần mang: ${b.packingItemsCount} món, thiếu kho: ${b.packingShortageCount} món)`,
+    `- Khách cần gọi/nhắn lại: ${b.needCallbackCount}`,
+    `- Khách đến hạn/quá hạn thay lõi: ${b.dueCoreMachinesCount} máy (quá hạn: ${b.overdueMachinesCount})`,
+    `- Tiền chưa thu: ${b.unpaidAmount.toLocaleString('vi-VN')}đ (${b.unpaidCount} việc)`,
+    `- Máy TDS cao cần kiểm tra màng RO: ${b.roCheckCount}`,
+    `- Vật tư sắp hết/hết hàng: ${b.lowStockCount} loại`,
+    `- Hôm qua: ${b.yesterdayJobsCount} việc, thu ${b.yesterdayRevenue.toLocaleString('vi-VN')}đ, lãi ${b.yesterdayProfit.toLocaleString('vi-VN')}đ`,
+    `- Hoa hồng còn nợ: ${b.unpaidCommissionAmount.toLocaleString('vi-VN')}đ (${b.unpaidCommissionReferrersCount} người)`,
+  ].join('\n');
+
+  try {
+    const res = await provider.generateStructuredJSON({
+      apiKey,
+      model,
+      prompt: buildMorningBriefingPriorityPrompt({ todayISO: b.todayISO, summaryLines }),
+      responseSchema: MORNING_PRIORITY_SCHEMA,
+      temperature: 0.3,
+    });
+    const parsed = validateMorningPriorityJSON(res.json);
+    const cleanText = cleanMessageText(parsed.priorityMessage);
+    const nowISO = new Date().toISOString();
+    const deviceId = getLocalDeviceId();
+    await db.aiPeriodicRuns.put({
+      id: gate.runId,
+      feature: MORNING_BRIEFING_FEATURE,
+      periodKey: b.todayISO,
+      createdByDeviceId: deviceId,
+      resultText: cleanText,
+      createdAt: nowISO,
+      updatedAt: nowISO,
+      deviceId,
+      deleted: false,
+    });
+    appendAiCallLog({
+      feature: 'morning_briefing',
+      model: res.modelUsed,
+      ok: true,
+      durationMs: res.durationMs,
+      summary: cleanText.slice(0, 80),
+    });
+    return { text: cleanText, fromCache: false };
+  } catch (err) {
+    const friendly =
+      err instanceof AiFriendlyError
+        ? err
+        : new AiFriendlyError('invalid_json', err instanceof Error ? err.message : String(err));
+    appendAiCallLog({
+      feature: 'morning_briefing',
+      model,
+      ok: false,
+      durationMs: 0,
+      summary: friendly.message,
+      errorCode: friendly.code,
+    });
+    throw friendly;
+  }
+}
+
+// =========================================================================
+// 11. AI SOẠN TIN CHĂM SÓC RIÊNG TỪNG NGƯỜI (CHẶNG 6C #2)
+// =========================================================================
+export async function runCareMessageComposerAI(params: {
+  careContext: string;
+  defaultDraft: string;
+  roleLabel: string;
+  provider?: AIProvider;
+}): Promise<string> {
+  const provider = params.provider ?? defaultAiProvider;
+  const { settings, apiKey, model } = await getAiRuntimeConfig(false);
+  const learningExamples = await db.aiLearningExamples.filter((x) => !x.deleted).toArray();
+
+  const domainContext = buildDomainDictionarySlice('care_message_composer', {
+    businessProfile: settings.businessProfile,
+    learningExamples,
+    todayISO: todayISO(),
+  });
+  const prompt = buildCareMessagePrompt({
+    careContext: params.careContext,
+    defaultDraft: params.defaultDraft,
+    roleLabel: params.roleLabel,
+    domainContext,
+  });
+
+  try {
+    const res = await provider.generateStructuredJSON({
+      apiKey,
+      model,
+      prompt,
+      responseSchema: CARE_MESSAGE_SCHEMA,
+      temperature: 0.35,
+    });
+    const parsed = validateCareMessageJSON(res.json);
+    const cleaned = cleanMessageText(parsed.message);
+    appendAiCallLog({
+      feature: 'care_message_composer',
+      model: res.modelUsed,
+      ok: true,
+      durationMs: res.durationMs,
+      summary: cleaned.slice(0, 75),
+    });
+    return cleaned;
+  } catch (err) {
+    const friendly =
+      err instanceof AiFriendlyError
+        ? err
+        : new AiFriendlyError('invalid_json', err instanceof Error ? err.message : String(err));
+    appendAiCallLog({
+      feature: 'care_message_composer',
+      model,
+      ok: false,
+      durationMs: 0,
+      summary: friendly.message,
+      errorCode: friendly.code,
+    });
+    throw friendly;
+  }
+}
+
+// =========================================================================
+// 12. AI PHÂN LOẠI NHÃN KHÁCH THEO LÔ (CHỈ GẮN aiTags, KHÔNG ĐỤNG manualTags!)
+// =========================================================================
+export async function runCustomerTagBatchAI(params?: {
+  maxApartments?: number;
+  provider?: AIProvider;
+}): Promise<{ processed: number; taggedCount: number }> {
+  const provider = params?.provider ?? defaultAiProvider;
+  const { apiKey, model } = await getAiRuntimeConfig(false);
+  const [apartments, contacts, jobs] = await Promise.all([
+    db.apartments.filter((x) => !x.deleted).toArray(),
+    db.contacts.filter((x) => !x.deleted).toArray(),
+    db.jobs.filter((x) => !x.deleted).toArray(),
+  ]);
+
+  const ctMap = new Map(contacts.map((c) => [c.id, c]));
+  const batchInput: Array<{ apartmentId: string; summary: string }> = [];
+
+  for (const apt of apartments) {
+    const aptJobs = jobs.filter((j) => j.apartmentId === apt.id);
+    const ownerNotes = apt.ownerContactId ? ctMap.get(apt.ownerContactId)?.notes : '';
+    const tenantNotes = apt.currentTenantContactId ? ctMap.get(apt.currentTenantContactId)?.notes : '';
+    const combined = [
+      apt.notes,
+      ownerNotes,
+      tenantNotes,
+      ...aptJobs.slice(0, 5).map((j) => j.notes),
+    ]
+      .filter((s) => Boolean(s && s.trim()))
+      .join(' | ');
+    if (combined.length >= 6) {
+      batchInput.push({ apartmentId: apt.id, summary: combined.slice(0, 220) });
+    }
+    if (batchInput.length >= (params?.maxApartments ?? 25)) break;
+  }
+
+  if (batchInput.length === 0) {
+    return { processed: 0, taggedCount: 0 };
+  }
+
+  try {
+    const res = await provider.generateStructuredJSON({
+      apiKey,
+      model,
+      prompt: buildCustomerTagBatchPrompt({ items: batchInput }),
+      responseSchema: CUSTOMER_TAG_BATCH_SCHEMA,
+      temperature: 0.1,
+    });
+    const parsed = validateCustomerTagBatchJSON(res.json);
+    let taggedCount = 0;
+    for (const row of parsed) {
+      if (row.aiTags.length > 0) taggedCount++;
+      await db.apartments.update(row.apartmentId, { aiTags: row.aiTags });
+    }
+    appendAiCallLog({
+      feature: 'customer_tagger',
+      model: res.modelUsed,
+      ok: true,
+      durationMs: res.durationMs,
+      summary: `Phân loại lô ${batchInput.length} căn (${taggedCount} căn có nhãn AI)`,
+    });
+    return { processed: batchInput.length, taggedCount };
+  } catch (err) {
+    const friendly =
+      err instanceof AiFriendlyError
+        ? err
+        : new AiFriendlyError('invalid_json', err instanceof Error ? err.message : String(err));
+    appendAiCallLog({
+      feature: 'customer_tagger',
+      model,
+      ok: false,
+      durationMs: 0,
+      summary: friendly.message,
+      errorCode: friendly.code,
+    });
+    throw friendly;
+  }
+}
+
+// =========================================================================
+// 13. HỎI SỐ LIỆU BẰNG LỜI (CHẶNG 6C #4 — AI DỊCH TRUY VẤN, APP TỰ TÍNH!)
+// =========================================================================
+export async function runStatsVoiceQueryAI(params: {
+  question?: string;
+  audio?: AiInlineMediaPart;
+  provider?: AIProvider;
+}): Promise<StatsQueryExecutionResult> {
+  const provider = params.provider ?? defaultAiProvider;
+  const { apiKey, model } = await getAiRuntimeConfig(false);
+  const today = todayISO();
+
+  const prompt = buildStatsVoiceQueryPrompt({
+    question: params.question?.trim() || '(Nghe câu hỏi trong file âm thanh đính kèm)',
+    todayISO: today,
+  });
+
+  try {
+    const res = await provider.generateStructuredJSON({
+      apiKey,
+      model,
+      prompt,
+      media: params.audio ? [params.audio] : undefined,
+      responseSchema: STATS_VOICE_QUERY_SCHEMA,
+      temperature: 0.1,
+    });
+    const query = validateStatsVoiceQueryJSON(res.json);
+
+    const [jobs, apartments, contacts, packages, materials, stockMovements, referrers] =
+      await Promise.all([
+        db.jobs.filter((x) => !x.deleted).toArray(),
+        db.apartments.filter((x) => !x.deleted).toArray(),
+        db.contacts.filter((x) => !x.deleted).toArray(),
+        db.packages.filter((x) => !x.deleted).toArray(),
+        db.materials.filter((x) => !x.deleted).toArray(),
+        db.stockMovements.filter((x) => !x.deleted).toArray(),
+        db.referrers.filter((x) => !x.deleted).toArray(),
+      ]);
+
+    const result = executeStructuredStatsQuery({
+      query,
+      jobs,
+      apartments,
+      contacts,
+      packages,
+      materials,
+      stockMovements,
+      referrers,
+      todayISO: today,
+    });
+
+    appendAiCallLog({
+      feature: 'stats_voice_qa',
+      model: res.modelUsed,
+      ok: true,
+      durationMs: res.durationMs,
+      summary: `${query.metric} (${query.periodType}) -> ${result.primaryValueText}`,
+    });
+    return result;
+  } catch (err) {
+    const friendly =
+      err instanceof AiFriendlyError
+        ? err
+        : new AiFriendlyError('invalid_json', err instanceof Error ? err.message : String(err));
+    appendAiCallLog({
+      feature: 'stats_voice_qa',
+      model,
+      ok: false,
+      durationMs: 0,
+      summary: friendly.message,
+      errorCode: friendly.code,
+    });
+    throw friendly;
+  }
+}
+
+// =========================================================================
+// 14. HỎI ĐÁP SỔ TAY & KỸ THUẬT (CHẶNG 6C #5 — CHỈ TRÍCH TỪ DỮ LIỆU THẬT)
+// =========================================================================
+export async function runKnowledgeQaAI(params: {
+  question: string;
+  provider?: AIProvider;
+}): Promise<{ qa: KnowledgeQaResult; citedSnippets: KnowledgeSnippet[] }> {
+  const provider = params.provider ?? defaultAiProvider;
+  const [notebook, troubleshootingLogs, materials, machineProducts, apartments, machines, contacts, jobs] =
+    await Promise.all([
+      db.notebook.filter((x) => !x.deleted).toArray(),
+      db.troubleshootingLogs.filter((x) => !x.deleted).toArray(),
+      db.materials.filter((x) => !x.deleted).toArray(),
+      db.machineProducts.filter((x) => !x.deleted).toArray(),
+      db.apartments.filter((x) => !x.deleted).toArray(),
+      db.machines.filter((x) => !x.deleted).toArray(),
+      db.contacts.filter((x) => !x.deleted).toArray(),
+      db.jobs.filter((x) => !x.deleted).toArray(),
+    ]);
+
+  const snippets = retrieveKnowledgeSnippets({
+    question: params.question,
+    notebook,
+    troubleshootingLogs,
+    materials,
+    machineProducts,
+    apartments,
+    machines,
+    contacts,
+    jobs,
+    limit: 8,
+  });
+
+  // Nếu không có bất kỳ dữ liệu nào khớp -> báo không có ngay, tuyệt đối không bịa & tiết kiệm lượt gọi AI!
+  if (snippets.length === 0) {
+    return {
+      qa: {
+        found: false,
+        answer: 'Trong Sổ tay, Sổ tay sự cố, danh mục và lịch sử căn hộ hiện chưa có dữ liệu liên quan đến câu hỏi này.',
+        citedSourceKeys: [],
+      },
+      citedSnippets: [],
+    };
+  }
+
+  const { apiKey, model } = await getAiRuntimeConfig(false);
+  const snippetsText = snippets
+    .map((s) => `[${s.sourceKey}] ${s.title}\n${s.excerpt}`)
+    .join('\n\n');
+  const allowedKeys = new Set(snippets.map((s) => s.sourceKey));
+
+  try {
+    const res = await provider.generateStructuredJSON({
+      apiKey,
+      model,
+      prompt: buildKnowledgeQaPrompt({ question: params.question, snippetsText }),
+      responseSchema: KNOWLEDGE_QA_SCHEMA,
+      temperature: 0.1,
+    });
+    const qa = validateKnowledgeQaJSON(res.json, allowedKeys);
+    qa.answer = cleanMessageText(qa.answer);
+    const citedSnippets = snippets.filter((s) => qa.citedSourceKeys.includes(s.sourceKey));
+    appendAiCallLog({
+      feature: 'knowledge_qa',
+      model: res.modelUsed,
+      ok: true,
+      durationMs: res.durationMs,
+      summary: `Hỏi đáp: ${params.question.slice(0, 60)} (${citedSnippets.length} nguồn)`,
+    });
+    return { qa, citedSnippets };
+  } catch (err) {
+    const friendly =
+      err instanceof AiFriendlyError
+        ? err
+        : new AiFriendlyError('invalid_json', err instanceof Error ? err.message : String(err));
+    appendAiCallLog({
+      feature: 'knowledge_qa',
+      model,
+      ok: false,
+      durationMs: 0,
+      summary: friendly.message,
+      errorCode: friendly.code,
+    });
+    throw friendly;
+  }
+}
+
+// =========================================================================
+// 15. AI NHẬN XÉT BÁO CÁO (THỐNG KÊ & BÁO CÁO KHO — CHỈ GỬI SỐ TỔNG HỢP)
+// =========================================================================
+export async function runReportCommentaryAI(params: {
+  reportType: 'stats' | 'inventory';
+  periodLabel: string;
+  aggregatedMetricsText: string;
+  provider?: AIProvider;
+}): Promise<ReportCommentaryResult> {
+  const provider = params.provider ?? defaultAiProvider;
+  const { apiKey, model } = await getAiRuntimeConfig(false);
+
+  try {
+    const res = await provider.generateStructuredJSON({
+      apiKey,
+      model,
+      prompt: buildReportCommentaryPrompt(params),
+      responseSchema: REPORT_COMMENTARY_SCHEMA,
+      temperature: 0.3,
+    });
+    const parsed = validateReportCommentaryJSON(res.json);
+    appendAiCallLog({
+      feature: 'report_commentary',
+      model: res.modelUsed,
+      ok: true,
+      durationMs: res.durationMs,
+      summary: `Nhận xét ${params.reportType} (${params.periodLabel})`,
+    });
+    return parsed;
+  } catch (err) {
+    const friendly =
+      err instanceof AiFriendlyError
+        ? err
+        : new AiFriendlyError('invalid_json', err instanceof Error ? err.message : String(err));
+    appendAiCallLog({
+      feature: 'report_commentary',
       model,
       ok: false,
       durationMs: 0,

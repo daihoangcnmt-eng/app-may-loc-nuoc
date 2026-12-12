@@ -1195,3 +1195,256 @@ export function validateAndFilterTroubleshooterJSON(
       : [],
   };
 }
+
+// =========================================================================
+// 10. STAGE 6C SCHEMAS & VALIDATORS (BẢN TIN SÁNG, CHĂM SÓC, PHÂN LOẠI, HỎI SỐ LIỆU, HỎI SỔ TAY, NHẬN XÉT BÁO CÁO)
+// =========================================================================
+
+export const MORNING_PRIORITY_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    priorityMessage: { type: 'STRING' },
+  },
+  required: ['priorityMessage'],
+};
+
+export function validateMorningPriorityJSON(raw: unknown): { priorityMessage: string } {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('JSON bản tin sáng không hợp lệ.');
+  }
+  const msg = String((raw as Record<string, unknown>).priorityMessage || '').trim();
+  if (!msg) throw new Error('AI không trả về câu ưu tiên hôm nay.');
+  return { priorityMessage: msg };
+}
+
+export const CARE_MESSAGE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    message: { type: 'STRING' },
+  },
+  required: ['message'],
+};
+
+export function validateCareMessageJSON(raw: unknown): { message: string } {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('JSON soạn tin chăm sóc không hợp lệ.');
+  }
+  const msg = String((raw as Record<string, unknown>).message || '').trim();
+  if (!msg) throw new Error('AI không tạo được nội dung tin nhắn chăm sóc.');
+  return { message: msg };
+}
+
+export const CUSTOMER_TAG_BATCH_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    results: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          apartmentId: { type: 'STRING' },
+          aiTags: {
+            type: 'ARRAY',
+            items: { type: 'STRING', enum: ['khach_so_gia', 'tiem_nang_mua_may'] },
+          },
+        },
+        required: ['apartmentId', 'aiTags'],
+      },
+    },
+  },
+  required: ['results'],
+};
+
+export function validateCustomerTagBatchJSON(
+  raw: unknown
+): Array<{ apartmentId: string; aiTags: Array<'khach_so_gia' | 'tiem_nang_mua_may'> }> {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('JSON phân loại khách theo lô không hợp lệ.');
+  }
+  const arr = (raw as Record<string, unknown>).results;
+  if (!Array.isArray(arr)) return [];
+  return arr
+    .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object' && r.apartmentId))
+    .map((r) => ({
+      apartmentId: String(r.apartmentId),
+      aiTags: (Array.isArray(r.aiTags) ? r.aiTags : []).filter(
+        (t): t is 'khach_so_gia' | 'tiem_nang_mua_may' =>
+          t === 'khach_so_gia' || t === 'tiem_nang_mua_may'
+      ),
+    }));
+}
+
+export const STATS_VOICE_QUERY_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    metric: {
+      type: 'STRING',
+      enum: [
+        'profit_revenue_summary',
+        'top_materials_used',
+        'top_customers',
+        'best_customer_source',
+        'unpaid_receivables',
+        'machine_sales_count',
+        'commission_owed',
+        'unsupported',
+      ],
+    },
+    periodType: {
+      type: 'STRING',
+      enum: [
+        'this_month',
+        'last_month',
+        'specific_month',
+        'this_quarter',
+        'this_year',
+        'specific_year',
+        'all_time',
+      ],
+    },
+    periodValue: { type: 'STRING' },
+    unsupportedReason: { type: 'STRING' },
+  },
+  required: ['metric', 'periodType'],
+};
+
+export function validateStatsVoiceQueryJSON(raw: unknown): {
+  metric:
+    | 'profit_revenue_summary'
+    | 'top_materials_used'
+    | 'top_customers'
+    | 'best_customer_source'
+    | 'unpaid_receivables'
+    | 'machine_sales_count'
+    | 'commission_owed'
+    | 'unsupported';
+  periodType:
+    | 'this_month'
+    | 'last_month'
+    | 'specific_month'
+    | 'this_quarter'
+    | 'this_year'
+    | 'specific_year'
+    | 'all_time';
+  periodValue?: string;
+  unsupportedReason?: string;
+} {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('JSON truy vấn số liệu không hợp lệ.');
+  }
+  const obj = raw as Record<string, unknown>;
+  const validMetrics = new Set([
+    'profit_revenue_summary',
+    'top_materials_used',
+    'top_customers',
+    'best_customer_source',
+    'unpaid_receivables',
+    'machine_sales_count',
+    'commission_owed',
+    'unsupported',
+  ]);
+  const validPeriods = new Set([
+    'this_month',
+    'last_month',
+    'specific_month',
+    'this_quarter',
+    'this_year',
+    'specific_year',
+    'all_time',
+  ]);
+  const metric = validMetrics.has(String(obj.metric))
+    ? (String(obj.metric) as ReturnType<typeof validateStatsVoiceQueryJSON>['metric'])
+    : 'unsupported';
+  const periodType = validPeriods.has(String(obj.periodType))
+    ? (String(obj.periodType) as ReturnType<typeof validateStatsVoiceQueryJSON>['periodType'])
+    : 'this_month';
+
+  return {
+    metric,
+    periodType,
+    periodValue:
+      typeof obj.periodValue === 'string' && obj.periodValue.trim()
+        ? obj.periodValue.trim()
+        : undefined,
+    unsupportedReason:
+      typeof obj.unsupportedReason === 'string' && obj.unsupportedReason.trim()
+        ? obj.unsupportedReason.trim()
+        : undefined,
+  };
+}
+
+export interface KnowledgeQaResult {
+  found: boolean;
+  answer: string;
+  citedSourceKeys: string[];
+}
+
+export const KNOWLEDGE_QA_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    found: { type: 'BOOLEAN' },
+    answer: { type: 'STRING' },
+    citedSourceKeys: { type: 'ARRAY', items: { type: 'STRING' } },
+  },
+  required: ['found', 'answer', 'citedSourceKeys'],
+};
+
+/**
+ * Kiểm tra kết quả Hỏi đáp Sổ tay & Kỹ thuật:
+ * CHỈ giữ lại các `citedSourceKeys` thực sự tồn tại trong danh sách trích dẫn đã cung cấp cho AI (chống bịa nguồn!).
+ */
+export function validateKnowledgeQaJSON(
+  raw: unknown,
+  allowedSourceKeys: Set<string>
+): KnowledgeQaResult {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('JSON hỏi đáp sổ tay không hợp lệ.');
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawCited = Array.isArray(obj.citedSourceKeys)
+    ? obj.citedSourceKeys.map((x) => String(x)).filter((k) => allowedSourceKeys.has(k))
+    : [];
+  const found = Boolean(obj.found) && (rawCited.length > 0 || allowedSourceKeys.size > 0);
+  const answer =
+    String(obj.answer || '').trim() ||
+    'Hiện chưa có dữ liệu về nội dung này trong Sổ tay, danh mục hoặc lịch sử căn hộ.';
+  return {
+    found,
+    answer,
+    citedSourceKeys: rawCited,
+  };
+}
+
+export interface ReportCommentaryResult {
+  summary: string;
+  highlights: string[];
+  actionItems: string[];
+}
+
+export const REPORT_COMMENTARY_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    summary: { type: 'STRING' },
+    highlights: { type: 'ARRAY', items: { type: 'STRING' } },
+    actionItems: { type: 'ARRAY', items: { type: 'STRING' } },
+  },
+  required: ['summary', 'highlights', 'actionItems'],
+};
+
+export function validateReportCommentaryJSON(raw: unknown): ReportCommentaryResult {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('JSON nhận xét báo cáo không hợp lệ.');
+  }
+  const obj = raw as Record<string, unknown>;
+  const summary = String(obj.summary || '').trim();
+  if (!summary) throw new Error('AI không trả về tóm tắt nhận xét.');
+  return {
+    summary,
+    highlights: Array.isArray(obj.highlights)
+      ? obj.highlights.map((x) => String(x).trim()).filter(Boolean).slice(0, 4)
+      : [],
+    actionItems: Array.isArray(obj.actionItems)
+      ? obj.actionItems.map((x) => String(x).trim()).filter(Boolean).slice(0, 4)
+      : [],
+  };
+}

@@ -8,6 +8,11 @@ import {
   CloudUpload,
   Coins,
   FileSpreadsheet,
+  Loader2,
+  Mic,
+  MicOff,
+  Search,
+  Sparkles,
   TrendingUp,
   UserCheck,
   Users,
@@ -16,6 +21,17 @@ import {
 import { db } from '../db/database';
 import { DEFAULT_SETTINGS } from '../data/defaultCatalog';
 import type { Job } from '../types/models';
+import {
+  getAiAvailability,
+  runReportCommentaryAI,
+  runStatsVoiceQueryAI,
+} from '../ai/aiActions';
+import type { ReportCommentaryResult } from '../ai/schemas';
+import { blobToBase64 } from '../utils/photoUtils';
+import {
+  SAMPLE_STATS_QUESTIONS,
+  type StatsQueryExecutionResult,
+} from '../utils/statsQueryEngine';
 import { exportPeriodStatsToExcel } from '../utils/excelExportRunner';
 import {
   formatDateVN,
@@ -82,6 +98,16 @@ export function StatsView({ onOpenQuickJob, onNotify }: StatsViewProps) {
   const [userPickedPeriod, setUserPickedPeriod] = useState(false);
   const [drilldown, setDrilldown] = useState<DrilldownState | null>(null);
   const [exporting, setExporting] = useState(false);
+
+  // Chặng 6C: Hỏi số liệu bằng lời (gõ hoặc mic) & AI nhận xét báo cáo
+  const [voiceQuestion, setVoiceQuestion] = useState('');
+  const [qaBusy, setQaBusy] = useState(false);
+  const [qaResult, setQaResult] = useState<StatsQueryExecutionResult | null>(null);
+  const [recording, setRecording] = useState(false);
+  const mediaRecRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const [commentaryBusy, setCommentaryBusy] = useState(false);
+  const [commentary, setCommentary] = useState<ReportCommentaryResult | null>(null);
 
   const touchStartX = useRef<number | null>(null);
   const touchStartY = useRef<number | null>(null);
@@ -186,6 +212,97 @@ export function StatsView({ onOpenQuickJob, onNotify }: StatsViewProps) {
   }
 
   const periodLabel = mode === 'month' ? formatMonthLabelVN(selectedMonth) : `Cả năm ${selectedYear}`;
+  const qaAiAvail = getAiAvailability(settings, 'stats_voice_qa');
+  const commentAiAvail = getAiAvailability(settings, 'report_commentary');
+
+  async function handleAskStatsQuestion(qOverride?: string) {
+    const q = (qOverride ?? voiceQuestion).trim();
+    if (!q) return;
+    if (qOverride) setVoiceQuestion(qOverride);
+    if (!qaAiAvail.available) {
+      onNotify(qaAiAvail.reason || 'Chưa cấu hình AI.');
+      return;
+    }
+    setQaBusy(true);
+    setQaResult(null);
+    try {
+      const res = await runStatsVoiceQueryAI({ question: q });
+      setQaResult(res);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Không tra cứu được số liệu.');
+    } finally {
+      setQaBusy(false);
+    }
+  }
+
+  async function handleToggleVoiceMic() {
+    if (recording && mediaRecRef.current) {
+      mediaRecRef.current.stop();
+      setRecording(false);
+      return;
+    }
+    if (!qaAiAvail.available) {
+      onNotify(qaAiAvail.reason || 'Chưa cấu hình AI.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const rec = new MediaRecorder(stream);
+      chunksRef.current = [];
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunksRef.current.push(ev.data);
+      };
+      rec.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunksRef.current, { type: rec.mimeType || 'audio/webm' });
+        if (blob.size < 400) return;
+        setQaBusy(true);
+        setQaResult(null);
+        try {
+          const base64Data = await blobToBase64(blob);
+          const res = await runStatsVoiceQueryAI({
+            audio: { mimeType: blob.type || 'audio/webm', base64Data },
+          });
+          setQaResult(res);
+        } catch (err) {
+          onNotify(err instanceof Error ? err.message : 'Không nghe rõ câu hỏi.');
+        } finally {
+          setQaBusy(false);
+        }
+      };
+      mediaRecRef.current = rec;
+      rec.start();
+      setRecording(true);
+    } catch {
+      onNotify('Không mở được micro — bạn có thể gõ câu hỏi vào ô bên cạnh nhé.');
+    }
+  }
+
+  async function handleGenerateStatsCommentary() {
+    if (!commentAiAvail.available || commentaryBusy) return;
+    setCommentaryBusy(true);
+    try {
+      const metricsText = [
+        `- Kỳ báo cáo: ${periodLabel}`,
+        `- Tổng việc Đã xong: ${stats.jobCount} (Khách mới: ${stats.newCustomerJobs.length}, Quay lại: ${stats.returningCustomerJobs.length})`,
+        `- Doanh thu: ${formatMoney(stats.revenue)} | Thực thu: ${formatMoney(stats.paidRevenue)} | Chưa thu: ${formatMoney(stats.unpaidRevenue)}`,
+        `- Vốn: ${formatMoney(stats.cost)} | Hoa hồng: ${formatMoney(stats.commission)} | Lợi nhuận: ${formatMoney(stats.profit)}`,
+        `- Bán máy mới: ${stats.machineSales.jobCount} máy, doanh thu ${formatMoney(stats.machineSales.revenue)}, lãi ${formatMoney(stats.machineSales.profit)}`,
+        `- Theo vai trò: ${stats.byRole.map((r) => `${ROLE_LABELS[r.role]} ${r.jobCount} việc (full ${r.fullSetRate}%, lãi TB ${formatMoney(r.avgProfit)})`).join('; ')}`,
+        `- Top nguồn khách: ${stats.bySource.slice(0, 4).map((s) => `${SOURCE_LABELS[s.source]} ${s.jobCount} việc (${formatMoney(s.totalProfit)} lãi)`).join('; ')}`,
+      ].join('\n');
+      const res = await runReportCommentaryAI({
+        reportType: 'stats',
+        periodLabel,
+        aggregatedMetricsText: metricsText,
+      });
+      setCommentary(res);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Không lấy được nhận xét AI.');
+    } finally {
+      setCommentaryBusy(false);
+    }
+  }
 
   return (
     <div
@@ -283,6 +400,149 @@ export function StatsView({ onOpenQuickJob, onNotify }: StatsViewProps) {
       </div>
 
       {/* Khối KPI tài chính chính (bấm vào từng ô mở danh sách việc) */}
+      {/* Hỏi số liệu bằng lời (gõ hoặc nói mic — AI dịch truy vấn, App tự tính 100%) */}
+      <section className="rounded-3xl border border-violet-200 bg-white p-3.5 shadow-xs space-y-2.5">
+        <div className="flex items-center justify-between">
+          <span className="flex items-center gap-1.5 text-xs font-extrabold text-violet-900">
+            <Sparkles className="h-4 w-4 text-violet-600" />
+            Hỏi số liệu bằng lời (AI)
+          </span>
+          {!qaAiAvail.available && (
+            <span className="text-[10px] font-semibold text-slate-400">{qaAiAvail.reason}</span>
+          )}
+        </div>
+        <div className="flex gap-1.5">
+          <button
+            type="button"
+            disabled={!qaAiAvail.available || qaBusy}
+            onClick={() => void handleToggleVoiceMic()}
+            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-white ${
+              recording ? 'bg-rose-600 animate-pulse' : 'bg-violet-600 active:bg-violet-700'
+            } disabled:opacity-45`}
+            title={recording ? 'Bấm dừng ghi âm' : 'Nói câu hỏi số liệu'}
+          >
+            {recording ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
+          </button>
+          <input
+            type="text"
+            value={voiceQuestion}
+            onChange={(e) => setVoiceQuestion(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void handleAskStatsQuestion();
+            }}
+            placeholder='VD: "tháng này lãi bao nhiêu", "tháng 11 bán mấy máy"...'
+            className="h-11 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold"
+          />
+          <button
+            type="button"
+            disabled={!qaAiAvail.available || qaBusy || !voiceQuestion.trim()}
+            onClick={() => void handleAskStatsQuestion()}
+            className="flex h-11 shrink-0 items-center justify-center rounded-xl bg-sky-600 px-3 text-xs font-extrabold text-white disabled:opacity-45"
+          >
+            {qaBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
+          </button>
+        </div>
+        <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+          {SAMPLE_STATS_QUESTIONS.map((sq) => (
+            <button
+              key={sq}
+              type="button"
+              disabled={!qaAiAvail.available || qaBusy}
+              onClick={() => void handleAskStatsQuestion(sq)}
+              className="shrink-0 rounded-full border border-violet-200 bg-violet-50 px-2.5 py-1 text-[10px] font-bold text-violet-800 disabled:opacity-45"
+            >
+              {sq}
+            </button>
+          ))}
+        </div>
+
+        {qaResult && (
+          <div
+            className={`rounded-2xl border p-3 space-y-1.5 ${
+              qaResult.supported
+                ? 'border-sky-200 bg-sky-50/70'
+                : 'border-amber-200 bg-amber-50'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="text-[11px] font-bold text-slate-600">{qaResult.headline}</p>
+                <p className="text-lg font-black text-sky-800">{qaResult.primaryValueText}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQaResult(null)}
+                className="rounded-lg bg-white p-1 text-slate-400"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            {qaResult.details.map((line, i) => (
+              <p key={i} className="text-xs text-slate-700">
+                {line}
+              </p>
+            ))}
+            {qaResult.jobs.length > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  openDrilldown(qaResult.headline, qaResult.jobs, `${qaResult.jobs.length} việc liên quan`)
+                }
+                className="mt-1 inline-flex items-center gap-1 rounded-xl bg-sky-600 px-3 py-1.5 text-[11px] font-extrabold text-white"
+              >
+                Xem {qaResult.jobs.length} việc tạo nên con số này ›
+              </button>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* AI nhận xét báo cáo thống kê (chỉ gửi số tổng hợp) */}
+      <section className="rounded-3xl border border-slate-200 bg-white p-3.5 shadow-xs space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="flex items-center gap-1.5 text-xs font-extrabold text-slate-900">
+            <Sparkles className="h-4 w-4 text-amber-500" />
+            AI nhận xét báo cáo ({periodLabel})
+          </span>
+          <button
+            type="button"
+            disabled={!commentAiAvail.available || commentaryBusy}
+            onClick={() => void handleGenerateStatsCommentary()}
+            title={commentAiAvail.reason}
+            className="flex items-center gap-1 rounded-xl bg-amber-500 px-3 py-1.5 text-[11px] font-extrabold text-white active:bg-amber-600 disabled:opacity-45"
+          >
+            {commentaryBusy ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5" />
+            )}
+            {commentary ? 'Phân tích lại' : 'Nhận xét nhanh'}
+          </button>
+        </div>
+        {commentary && (
+          <div className="space-y-2 rounded-2xl bg-amber-50/70 p-3 text-xs text-slate-800">
+            <p className="font-bold text-slate-900">{commentary.summary}</p>
+            {commentary.highlights.length > 0 && (
+              <ul className="list-disc pl-4 space-y-0.5 text-slate-700">
+                {commentary.highlights.map((h, i) => (
+                  <li key={i}>{h}</li>
+                ))}
+              </ul>
+            )}
+            {commentary.actionItems.length > 0 && (
+              <div className="rounded-xl bg-white p-2.5 border border-amber-200 space-y-1">
+                <p className="text-[11px] font-extrabold text-amber-900">Việc nên làm tháng tới:</p>
+                {commentary.actionItems.map((a, i) => (
+                  <p key={i} className="text-slate-700">
+                    • {a}
+                  </p>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
       <section className="rounded-3xl bg-gradient-to-br from-sky-600 to-sky-700 p-4 text-white shadow-md space-y-3">
         <div className="grid grid-cols-2 gap-2.5">
           <button

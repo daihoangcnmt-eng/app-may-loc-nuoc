@@ -5,18 +5,18 @@ import type {
   Material,
   MessageTemplate,
   ServicePackage,
-} from '../types/models';
-import type { EnrichedDueItem } from './dueEngine';
-import { formatOverdueLabel } from './dueEngine';
-import { CORE_GROUP_LABELS, formatDateVN, formatMoney } from './format';
+} from '../types/models.ts';
+import type { EnrichedDueItem } from './dueEngine.ts';
+import { formatOverdueLabel } from './dueEngine.ts';
+import { CORE_GROUP_LABELS, formatDateVN, formatMoney } from './format.ts';
 import {
   getEffectiveNoPhoneMethod,
   getEffectiveWithPhoneMethod,
   launchZaloUrl,
   normalizePhoneVN,
   resolveZaloSearchKeyword,
-} from './zalo';
-import { cleanMessageText, formatPlaceName } from './textClean';
+} from './zalo.ts';
+import { cleanMessageText, formatPlaceName } from './textClean.ts';
 
 export { cleanMessageText, formatPlaceName };
 

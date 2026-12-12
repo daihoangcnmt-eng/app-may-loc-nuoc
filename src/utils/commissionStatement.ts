@@ -1,0 +1,106 @@
+import type { Apartment, BusinessProfile, Contact, Job, Referrer } from '../types/models.ts';
+import { formatDateVN, formatMoney } from './format.ts';
+import { getJobStatsDate } from './statsEngine.ts';
+import { cleanMessageText } from './textClean.ts';
+
+export interface CommissionStatementResult {
+  referrerName: string;
+  periodLabel: string;
+  jobCount: number;
+  totalRevenue: number;
+  totalCommission: number;
+  paidCommission: number;
+  unpaidCommission: number;
+  messageText: string;
+}
+
+/**
+ * Tạo bảng tin nhắn Đối soát hoa hồng tháng (hoặc tất cả các kỳ) gửi Zalo cho Người giới thiệu.
+ * Khớp 100% số liệu với Chặng 4B (`summarizeReferrers`).
+ */
+export function buildReferrerCommissionStatement(params: {
+  referrer: Referrer;
+  jobs: Job[];
+  apartments: Apartment[];
+  contacts: Contact[];
+  /** Dạng YYYY-MM (đối soát theo tháng) hoặc 'all' (tất cả thời gian) */
+  monthKey: string | 'all';
+  businessProfile?: BusinessProfile;
+}): CommissionStatementResult {
+  const { referrer, monthKey } = params;
+  const aptMap = new Map(params.apartments.filter((a) => !a.deleted).map((a) => [a.id, a]));
+  const ctMap = new Map(params.contacts.filter((c) => !c.deleted).map((c) => [c.id, c]));
+
+  const refJobs = params.jobs
+    .filter((j) => {
+      if (j.deleted || j.status === 'huy' || j.referrerId !== referrer.id) return false;
+      if (monthKey === 'all') return true;
+      const d = getJobStatsDate(j);
+      return Boolean(d && d.slice(0, 7) === monthKey);
+    })
+    .sort((a, b) => getJobStatsDate(a).localeCompare(getJobStatsDate(b)));
+
+  let totalRevenue = 0;
+  let totalCommission = 0;
+  let paidCommission = 0;
+  let unpaidCommission = 0;
+
+  const lines: string[] = [];
+  refJobs.forEach((j, idx) => {
+    const apt = aptMap.get(j.apartmentId);
+    const ct = ctMap.get(j.contactId);
+    const unit = apt?.normalizedUnitCode || apt?.unitCode || apt?.project || 'Căn hộ';
+    const dStr = formatDateVN(getJobStatsDate(j));
+    const rev = j.status === 'da_xong' ? j.collectedAmount || 0 : 0;
+    const comm = j.commissionAmount || 0;
+    const isPaid = j.commissionStatus === 'da_tra';
+
+    totalRevenue += rev;
+    totalCommission += comm;
+    if (comm > 0) {
+      if (isPaid) paidCommission += comm;
+      else unpaidCommission += comm;
+    }
+
+    lines.push(
+      `${idx + 1}. ${dStr} — ${unit}${ct?.name ? ` (${ct.name})` : ''}: Thu ${formatMoney(rev)} | HH ${formatMoney(comm)} [${isPaid ? 'Đã trả' : 'Chưa trả'}]`
+    );
+  });
+
+  const periodLabel =
+    monthKey === 'all'
+      ? 'tổng hợp'
+      : `tháng ${Number(monthKey.slice(5, 7))}/${monthKey.slice(0, 4)}`;
+
+  const header = `Chào ${referrer.name}, em gửi bảng đối soát hoa hồng ${periodLabel} ạ:`;
+  const body =
+    lines.length > 0
+      ? lines.join('\n')
+      : `(Chưa có phát sinh giới thiệu trong ${periodLabel})`;
+
+  const totals = [
+    `--- TỔNG KẾT ---`,
+    `- Tổng số việc: ${refJobs.length}`,
+    `- Doanh thu mang lại: ${formatMoney(totalRevenue)}`,
+    `- Tổng hoa hồng: ${formatMoney(totalCommission)}`,
+    `- Đã thanh toán: ${formatMoney(paidCommission)}`,
+    `- Còn lại cần chuyển: ${formatMoney(unpaidCommission)}`,
+  ].join('\n');
+
+  const footer = params.businessProfile?.displayName
+    ? `${referrer.name} kiểm tra giúp em nhé, có gì nhắn lại em (${params.businessProfile.displayName}) chuyển khoản ngay ạ. Cảm ơn nhiều ạ!`
+    : `Anh/chị kiểm tra giúp em nhé, có gì nhắn lại em chuyển khoản ngay ạ. Em cảm ơn nhiều ạ!`;
+
+  const messageText = cleanMessageText([header, body, totals, footer].join('\n\n'));
+
+  return {
+    referrerName: referrer.name,
+    periodLabel,
+    jobCount: refJobs.length,
+    totalRevenue,
+    totalCommission,
+    paidCommission,
+    unpaidCommission,
+    messageText,
+  };
+}

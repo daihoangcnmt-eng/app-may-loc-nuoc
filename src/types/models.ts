@@ -63,6 +63,17 @@ export interface SyncMeta {
   deleted?: boolean;
 }
 
+export type CustomerTag =
+  | 'khach_quen'
+  | 'khach_moi'
+  | 'khach_so_gia'
+  | 'chu_nhieu_can'
+  | 'khach_thue_hay_doi'
+  | 'hay_gioi_thieu'
+  | 'cham_thanh_toan'
+  | 'tiem_nang_mua_may'
+  | 'may_can_thay_mang';
+
 export interface Apartment extends SyncMeta {
   id: string;
   project: string;
@@ -75,6 +86,12 @@ export interface Apartment extends SyncMeta {
   occupancyHistory: OccupancyRecord[];
   defaultReferrerId?: string;
   notes?: string;
+  /** Nhãn phân loại do chủ app tự gắn tay (KHÔNG BAO GIỜ bị quy tắc hay AI ghi đè) */
+  manualTags?: CustomerTag[];
+  /** Nhãn tự động đã bị chủ app gỡ bỏ bằng tay (KHÔNG tự gắn lại) */
+  removedAutoTags?: CustomerTag[];
+  /** Nhãn do AI phân loại theo lô từ nội dung tin nhắn (so giá, tiềm năng mua máy) */
+  aiTags?: CustomerTag[];
   createdAt: string;
   updatedAt: string;
 }
@@ -259,6 +276,8 @@ export interface Job extends SyncMeta {
   suggestedMaterialIds?: string[];
   /** Thời hạn/ghi chú bảo hành hiển thị trên Phiếu dịch vụ */
   warrantyText?: string;
+  /** Thời điểm đã gửi tin cảm ơn sau khi làm xong 1–2 ngày (Chặng 6C) */
+  thankYouSentAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -432,7 +451,13 @@ export type AiFeatureKey =
   | 'bank_transfer_reader'
   | 'receipt_comment'
   | 'tds_reader'
-  | 'troubleshooter';
+  | 'troubleshooter'
+  | 'morning_briefing'
+  | 'care_message_composer'
+  | 'customer_tagger'
+  | 'stats_voice_qa'
+  | 'knowledge_qa'
+  | 'report_commentary';
 
 export type AiFeatureToggles = Record<AiFeatureKey, boolean>;
 
@@ -469,6 +494,8 @@ export interface AiPeriodicRun extends SyncMeta {
   feature: string;
   periodKey: string;
   createdByDeviceId: string;
+  /** Nội dung AI đã tạo cho kỳ này (ví dụ 1–2 câu ưu tiên buổi sáng) để máy kia hiển thị luôn không gọi lại API */
+  resultText?: string;
   createdAt: string;
 }
 
@@ -641,6 +668,8 @@ export interface AppSettings {
   tdsMaxThreshold?: number;
   /** Ngưỡng tăng đột biến TDS nước ra so với lần đo trước (ppm, mặc định 20) */
   tdsJumpThreshold?: number;
+  /** Bật/tắt gợi ý tin cảm ơn sau khi làm xong 1–2 ngày (Chặng 6C, mặc định true) */
+  thankYouFollowUpEnabled?: boolean;
 }
 
 export interface SyncDeviceInfo {

@@ -5,15 +5,25 @@ import {
   ChevronRight,
   Clock,
   Droplets,
+  Loader2,
   Plus,
   Search,
+  Sparkles,
+  Tag,
   UserCheck,
   Users,
   X,
 } from 'lucide-react';
 import { db } from '../db/database';
 import { DEFAULT_SETTINGS } from '../data/defaultCatalog';
-import type { ContactRole, Job, Machine } from '../types/models';
+import type { ContactRole, CustomerTag, Job, Machine } from '../types/models';
+import { getAiAvailability, runCustomerTagBatchAI } from '../ai/aiActions';
+import {
+  ALL_CUSTOMER_TAGS,
+  CUSTOMER_TAG_COLORS,
+  CUSTOMER_TAG_LABELS,
+  evaluateApartmentTags,
+} from '../utils/customerTagEngine';
 import {
   apartmentHasReferrer,
   evaluateApartmentCores,
@@ -70,10 +80,13 @@ export function ApartmentsView({
   const contacts = useLiveQuery(() => db.contacts.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
   const jobs = useLiveQuery(() => db.jobs.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
   const reminderCycles = useLiveQuery(() => db.reminderCycles.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
+  const referrers = useLiveQuery(() => db.referrers.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
   const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
 
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | ContactRole>(initialRoleFilter);
+  const [tagFilter, setTagFilter] = useState<'all' | CustomerTag>('all');
+  const [taggingBusy, setTaggingBusy] = useState(false);
   const [onlyDue, setOnlyDue] = useState(false);
   const [onlyReferrer, setOnlyReferrer] = useState(false);
   const [visibleLimit, setVisibleLimit] = useState(30);
@@ -117,6 +130,16 @@ export function ApartmentsView({
           today,
         });
         const hasRef = apartmentHasReferrer(apt, contactBundle.allRelatedContacts, aptJobs);
+        const tagEval = evaluateApartmentTags({
+          apartment: apt,
+          allApartments: apartments,
+          machines,
+          contacts,
+          jobs,
+          referrers,
+          settings,
+          todayISO: today,
+        });
 
         return {
           apartment: apt,
@@ -125,6 +148,7 @@ export function ApartmentsView({
           ...contactBundle,
           coreSummary,
           hasReferrer: hasRef,
+          tags: tagEval.effectiveTags,
         };
       })
       .sort((a, b) => {
@@ -139,7 +163,7 @@ export function ApartmentsView({
           b.apartment.normalizedUnitCode || b.apartment.detailAddress || ''
         );
       });
-  }, [apartments, machines, contacts, jobs, reminderCycles, settings, today]);
+  }, [apartments, machines, contacts, jobs, reminderCycles, referrers, settings, today]);
 
   const counts = useMemo(() => {
     let due = 0;
@@ -160,6 +184,7 @@ export function ApartmentsView({
   const filtered = useMemo(() => {
     return enrichedList.filter((row) => {
       if (roleFilter !== 'all' && row.effectiveRole !== roleFilter) return false;
+      if (tagFilter !== 'all' && !row.tags.includes(tagFilter)) return false;
       if (onlyDue && !row.coreSummary.isDue) return false;
       if (onlyReferrer && !row.hasReferrer) return false;
       if (
@@ -174,10 +199,27 @@ export function ApartmentsView({
       }
       return true;
     });
-  }, [enrichedList, roleFilter, onlyDue, onlyReferrer, search]);
+  }, [enrichedList, roleFilter, tagFilter, onlyDue, onlyReferrer, search]);
 
   const displayed = filtered.slice(0, visibleLimit);
-  const hasActiveFilter = roleFilter !== 'all' || onlyDue || onlyReferrer || search.trim() !== '';
+  const hasActiveFilter =
+    roleFilter !== 'all' || tagFilter !== 'all' || onlyDue || onlyReferrer || search.trim() !== '';
+  const tagAiAvail = getAiAvailability(settings, 'customer_tagger');
+
+  async function handleRunAiBatchTagging() {
+    if (!tagAiAvail.available || taggingBusy) return;
+    setTaggingBusy(true);
+    try {
+      const res = await runCustomerTagBatchAI({ maxApartments: 25 });
+      onNotify(
+        `AI đã quét lô ${res.processed} căn (${res.taggedCount} căn gắn nhãn so giá / tiềm năng mua máy). Nhãn bạn sửa tay luôn được giữ nguyên!`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Lỗi chạy AI phân loại lô.');
+    } finally {
+      setTaggingBusy(false);
+    }
+  }
 
   return (
     <div className="space-y-3.5 pb-6">
@@ -244,6 +286,57 @@ export function ApartmentsView({
               {item.label}
             </button>
           ))}
+        </div>
+
+        {/* Bộ lọc theo Nhãn phân loại khách + nút AI gắn nhãn theo lô (Chặng 6C) */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          <button
+            type="button"
+            disabled={!tagAiAvail.available || taggingBusy}
+            onClick={() => void handleRunAiBatchTagging()}
+            title={tagAiAvail.reason}
+            className="flex shrink-0 items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2.5 py-1 text-[11px] font-extrabold text-violet-800 active:bg-violet-100 disabled:opacity-45"
+          >
+            {taggingBusy ? (
+              <Loader2 className="h-3 w-3 animate-spin" />
+            ) : (
+              <Sparkles className="h-3 w-3" />
+            )}
+            AI gắn nhãn
+          </button>
+          <button
+            type="button"
+            onClick={() => setTagFilter('all')}
+            className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${
+              tagFilter === 'all'
+                ? 'bg-slate-800 text-white'
+                : 'border border-slate-200 bg-white text-slate-600'
+            }`}
+          >
+            <Tag className="h-3 w-3" />
+            Mọi nhãn
+          </button>
+          {ALL_CUSTOMER_TAGS.map((tag) => {
+            const cnt = enrichedList.filter((r) => r.tags.includes(tag)).length;
+            if (cnt === 0) return null;
+            return (
+              <button
+                key={tag}
+                type="button"
+                onClick={() => {
+                  setTagFilter((prev) => (prev === tag ? 'all' : tag));
+                  setVisibleLimit(30);
+                }}
+                className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold ${
+                  tagFilter === tag
+                    ? 'border-sky-600 bg-sky-600 text-white'
+                    : CUSTOMER_TAG_COLORS[tag]
+                }`}
+              >
+                {CUSTOMER_TAG_LABELS[tag]} ({cnt})
+              </button>
+            );
+          })}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -376,6 +469,20 @@ export function ApartmentsView({
                       <div className="mt-0.5 flex items-center gap-1 text-[11px] text-slate-500">
                         <Users className="h-3 w-3 shrink-0" />
                         Chủ nhà: {ownerContact.name}
+                      </div>
+                    )}
+
+                    {/* Nhãn phân loại khách hàng (Chặng 6C) */}
+                    {row.tags.length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {row.tags.slice(0, 4).map((t) => (
+                          <span
+                            key={t}
+                            className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${CUSTOMER_TAG_COLORS[t]}`}
+                          >
+                            {CUSTOMER_TAG_LABELS[t]}
+                          </span>
+                        ))}
                       </div>
                     )}
                   </div>

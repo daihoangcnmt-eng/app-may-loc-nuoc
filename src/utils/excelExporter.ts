@@ -15,6 +15,11 @@ import type {
   StockMovement,
   TroubleshootingLog,
 } from '../types/models.ts';
+import { DEFAULT_SETTINGS } from '../data/defaultCatalog.ts';
+import {
+  CUSTOMER_TAG_LABELS,
+  evaluateApartmentTags,
+} from './customerTagEngine.ts';
 import { getVNDateParts } from './driveBackupLogic.ts';
 import {
   CORE_GROUP_LABELS,
@@ -175,6 +180,17 @@ export function buildFullExportWorkbook(dataset: FullExcelExportDataset): XLSX.W
   const wb = XLSX.utils.book_new();
 
   // 1. Căn hộ
+  const exportTodayISO =
+    dataset.todayISO ||
+    (() => {
+      const p = getVNDateParts(new Date());
+      return `${p.year}-${p.month}-${p.day}`;
+    })();
+  const exportSettings: AppSettings = {
+    ...DEFAULT_SETTINGS,
+    ...(dataset.settings ?? {}),
+    id: 'main',
+  };
   const aptHeaders = [
     'Mã căn chuẩn hóa',
     'Mã căn gốc',
@@ -186,11 +202,22 @@ export function buildFullExportWorkbook(dataset: FullExcelExportDataset): XLSX.W
     'SĐT Khách thuê',
     'Người giới thiệu',
     'Ghi chú',
+    'Nhãn',
   ];
   const aptRows = apartments.map((a) => {
     const owner = a.ownerContactId ? contactById.get(a.ownerContactId) : undefined;
     const tenant = a.currentTenantContactId ? contactById.get(a.currentTenantContactId) : undefined;
     const ref = a.defaultReferrerId ? refById.get(a.defaultReferrerId) : undefined;
+    const tags = evaluateApartmentTags({
+      apartment: a,
+      allApartments: apartments,
+      machines,
+      contacts,
+      jobs,
+      referrers,
+      settings: exportSettings,
+      todayISO: exportTodayISO,
+    }).effectiveTags;
     return [
       a.normalizedUnitCode || '',
       a.unitCode || '',
@@ -202,6 +229,7 @@ export function buildFullExportWorkbook(dataset: FullExcelExportDataset): XLSX.W
       tenant?.phone || '',
       ref?.name || '',
       a.notes || '',
+      tags.map((t) => CUSTOMER_TAG_LABELS[t]).join(', '),
     ];
   });
   XLSX.utils.book_append_sheet(wb, createSheetFromAoA(aptHeaders, aptRows), 'Căn hộ');

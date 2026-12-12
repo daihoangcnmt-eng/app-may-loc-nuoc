@@ -40,6 +40,8 @@ import { AiQuickHubModal, type AiHubTab } from './components/AiQuickHubModal';
 import { ReceivablesView } from './components/ReceivablesView';
 import { DailyPackingModal } from './components/DailyPackingModal';
 import { TroubleshooterModal } from './components/TroubleshooterModal';
+import { CareCenterModal } from './components/CareCenterModal';
+import { KnowledgeQaModal } from './components/KnowledgeQaModal';
 import { StatsView } from './components/StatsView';
 import { InitialMergeModal } from './components/InitialMergeModal';
 import { computeReviewSummary } from './utils/reviewEngine';
@@ -85,6 +87,8 @@ export default function App() {
   }>({ tab: 'catalog', nonce: 0 });
   const [aiHubTab, setAiHubTab] = useState<AiHubTab | null>(null);
   const [showPackingModal, setShowPackingModal] = useState(false);
+  const [showCareCenter, setShowCareCenter] = useState(false);
+  const [showKnowledgeQa, setShowKnowledgeQa] = useState(false);
   const [troubleshooterSeed, setTroubleshooterSeed] = useState<{
     apartmentId?: string;
     machineId?: string;
@@ -529,6 +533,7 @@ export default function App() {
         ) : activeTab === 'more' && moreSubView === 'notebook' ? (
           <NotebookView
             onBack={() => setMoreSubView(null)}
+            onOpenKnowledgeQa={() => setShowKnowledgeQa(true)}
             onNotify={notify}
           />
         ) : activeTab === 'more' && (moreSubView === 'materials' || moreSubView === 'packages') ? (
@@ -580,6 +585,11 @@ export default function App() {
               onOpenAiHub={(tab) => setAiHubTab(tab ?? 'voice')}
               onOpenPackingList={() => setShowPackingModal(true)}
               onOpenTroubleshooter={(seed) => setTroubleshooterSeed(seed ?? {})}
+              onOpenCareList={() => setShowCareCenter(true)}
+              onOpenKnowledgeQa={() => setShowKnowledgeQa(true)}
+              onOpenReceivables={() => openMoreSubView('receivables')}
+              onOpenReferrers={() => openMoreSubView('referrers')}
+              onOpenStats={() => handleTabChange('stats')}
               onNotify={notify}
             />
           )
@@ -650,6 +660,26 @@ export default function App() {
           initialDescription={troubleshooterSeed.description}
           onCreateRepairJob={(prefill) => openQuickJob(prefill, { tab: 'today' })}
           onClose={() => setTroubleshooterSeed(null)}
+          onNotify={notify}
+        />
+      )}
+
+      {/* Modal Nhắc chăm sóc lại (Chặng 6C) */}
+      {showCareCenter && (
+        <CareCenterModal
+          onClose={() => setShowCareCenter(false)}
+          onNotify={notify}
+        />
+      )}
+
+      {/* Modal Hỏi đáp Sổ tay & Kỹ thuật AI (Chặng 6C) */}
+      {showKnowledgeQa && (
+        <KnowledgeQaModal
+          onOpenApartment={(aptId) => openApartmentDetail(aptId)}
+          onOpenNotebook={() => openMoreSubView('notebook')}
+          onOpenMaterials={() => openMoreSubView('materials')}
+          onOpenMachineCatalog={() => openMachineCatalogSubView('catalog')}
+          onClose={() => setShowKnowledgeQa(false)}
           onNotify={notify}
         />
       )}
