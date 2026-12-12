@@ -4,11 +4,13 @@ import {
   AlertCircle,
   BellOff,
   BellRing,
+  Boxes,
   CalendarClock,
   CalendarDays,
   CalendarPlus,
   Check,
   ChevronDown,
+  ClipboardCheck,
   Clock,
   CloudUpload,
   Copy,
@@ -66,6 +68,7 @@ import { MessageSheet } from './MessageSheet';
 import { BatchReminderModal } from './BatchReminderModal';
 import { performBackupNow, type BackupNowResult } from '../utils/driveBackup';
 import { isBackupReminderDue } from '../utils/driveBackupLogic';
+import { buildPurchaseListText, computeInventorySnapshot } from '../utils/inventoryEngine';
 import { signInAndEnableSync } from '../utils/syncEngine';
 
 export interface QuickJobPrefill {
@@ -83,6 +86,7 @@ interface TodayViewProps {
   onOpenQuickJob: (prefill?: QuickJobPrefill) => void;
   onOpenSchedule: () => void;
   onOpenExcelImport: () => void;
+  onOpenInventory: (tab?: 'stock' | 'audit') => void;
   onNotify: (msg: string) => void;
 }
 
@@ -92,6 +96,7 @@ export function TodayView({
   onOpenQuickJob,
   onOpenSchedule,
   onOpenExcelImport,
+  onOpenInventory,
   onNotify,
 }: TodayViewProps) {
   const apartments = useLiveQuery(() => db.apartments.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
@@ -102,6 +107,8 @@ export function TodayView({
   const templates = useLiveQuery(() => db.templates.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
   const packages = useLiveQuery(() => db.packages.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
   const materials = useLiveQuery(() => db.materials.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
+  const stockMovements = useLiveQuery(() => db.stockMovements.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
+  const inventory = useLiveQuery(() => db.inventory.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
   const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
 
   const today = todayISO();
@@ -184,6 +191,24 @@ export function TodayView({
   );
 
   const isEmptyDB = apartments.length === 0 && jobs.length === 0;
+  const invSnapshot = useMemo(
+    () =>
+      computeInventorySnapshot({
+        materials,
+        stockMovements,
+        inventory,
+        jobs,
+        packages,
+        settings,
+        todayISO: today,
+      }),
+    [materials, stockMovements, inventory, jobs, packages, settings, today]
+  );
+  const currentMonthKey = today.slice(0, 7);
+  const showMonthlyAuditReminder =
+    !isEmptyDB &&
+    today.endsWith('-01') &&
+    settings.inventoryAuditDismissedMonth !== currentMonthKey;
   const backupDue =
     !isEmptyDB &&
     isBackupReminderDue({
@@ -812,6 +837,122 @@ export function TodayView({
               </button>
             </>
           )}
+        </section>
+      )}
+
+      {/* Thẻ cảnh báo Kho vật tư sắp hết / hết hàng / tồn âm */}
+      {!isEmptyDB && invSnapshot.lowOrOutItems.length > 0 && (
+        <section className="rounded-3xl border border-amber-300 bg-amber-50 p-4 shadow-xs space-y-2.5">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white">
+                <Boxes className="h-5 w-5" />
+              </span>
+              <div>
+                <h2 className="text-sm font-extrabold text-amber-950">
+                  Kho sắp hết / hết hàng ({invSnapshot.lowOrOutItems.length} loại)
+                </h2>
+                <p className="text-[11px] text-amber-900">
+                  {invSnapshot.negativeItems.length > 0
+                    ? `Có ${invSnapshot.negativeItems.length} loại tồn âm • Cần nhập bổ sung`
+                    : 'Nên nhập thêm để không thiếu lõi khi đi làm'}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-1 rounded-2xl bg-white/80 p-2.5 text-xs">
+            {invSnapshot.lowOrOutItems.slice(0, 4).map((it) => (
+              <div key={it.material.id} className="flex items-center justify-between gap-2">
+                <span className="truncate font-semibold text-slate-800">{it.material.name}</span>
+                <span
+                  className={`shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-extrabold ${
+                    it.stockQty <= 0
+                      ? 'bg-rose-100 text-rose-800'
+                      : 'bg-amber-100 text-amber-900'
+                  }`}
+                >
+                  {it.stockQty < 0
+                    ? `Âm ${it.stockQty}`
+                    : it.stockQty === 0
+                      ? 'Hết hàng'
+                      : `Còn ${it.stockQty} ${it.unit}`}
+                </span>
+              </div>
+            ))}
+            {invSnapshot.lowOrOutItems.length > 4 && (
+              <div className="pt-0.5 text-[11px] font-bold text-amber-800">
+                + {invSnapshot.lowOrOutItems.length - 4} vật tư khác...
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => onOpenInventory('stock')}
+              className="flex h-10 items-center justify-center gap-1.5 rounded-xl bg-amber-600 text-xs font-extrabold text-white active:bg-amber-700"
+            >
+              <Boxes className="h-4 w-4" />
+              Mở Kho vật tư
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                const ok = await copyToClipboard(buildPurchaseListText(invSnapshot.lowOrOutItems));
+                onNotify(
+                  ok
+                    ? 'Đã chép Danh sách đi mua — dán gửi Zalo nhà cung cấp nhé!'
+                    : 'Không thể sao chép.'
+                );
+              }}
+              className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-white text-xs font-extrabold text-amber-900 active:bg-amber-100"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              Chép DS đi mua
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* Nhắc kiểm kho đầu tháng (ngày 1 hàng tháng) */}
+      {showMonthlyAuditReminder && (
+        <section className="rounded-3xl border border-violet-200 bg-violet-50 p-4 shadow-xs space-y-2.5">
+          <div className="flex items-start gap-2.5">
+            <ClipboardCheck className="mt-0.5 h-5 w-5 shrink-0 text-violet-600" />
+            <div>
+              <div className="text-sm font-extrabold text-violet-950">
+                Đầu tháng — Nhắc kiểm kho vật tư
+              </div>
+              <p className="mt-0.5 text-xs text-violet-900">
+                Đối chiếu nhanh số lượng lõi thực tế để sổ kho luôn chính xác.
+              </p>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => onOpenInventory('audit')}
+              className="h-10 rounded-xl bg-violet-600 text-xs font-extrabold text-white active:bg-violet-700"
+            >
+              Kiểm kho ngay
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                await db.settings.put({
+                  ...DEFAULT_SETTINGS,
+                  ...settings,
+                  id: 'main',
+                  inventoryAuditDismissedMonth: currentMonthKey,
+                });
+                onNotify('Đã ẩn nhắc kiểm kho tháng này.');
+              }}
+              className="h-10 rounded-xl border border-violet-200 bg-white text-xs font-bold text-violet-800"
+            >
+              Để sau
+            </button>
+          </div>
         </section>
       )}
 

@@ -214,6 +214,8 @@ export interface Job extends SyncMeta {
   dismissedReviewFlags?: ReviewFlag[];
   sourceRowNumber?: number;
   importedFromExcel?: boolean;
+  /** Đánh dấu việc đã tham gia tự trừ/hoàn kho từ Chặng 5 (việc cũ từ Excel chưa bật thì không trừ ngược) */
+  inventoryTracked?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -222,11 +224,20 @@ export interface Material extends SyncMeta {
   id: string;
   name: string;
   group: MaterialGroup;
+  /** Đơn vị tính (bộ, cái, lõi, mét...) */
+  unit?: string;
+  /** Mức tồn tối thiểu riêng của vật tư (để trống dùng mặc định trong Cài đặt) */
+  minStock?: number;
   importPrice: number;
   refPrice: number;
   missingImportPrice?: boolean;
   notes?: string;
   active: boolean;
+}
+
+export interface PackageComponent {
+  materialId: string;
+  quantity: number;
 }
 
 export interface ServicePackage extends SyncMeta {
@@ -236,6 +247,8 @@ export interface ServicePackage extends SyncMeta {
   targetRole: 'chu_nha' | 'khach_thue' | 'tat_ca';
   isFullSet: boolean;
   defaultMaterialIds: string[];
+  /** Thành phần vật tư kèm số lượng cụ thể (Chặng 5) */
+  components?: PackageComponent[];
   description?: string;
   active: boolean;
 }
@@ -321,18 +334,48 @@ export interface InventoryItem extends SyncMeta {
   recordedDate?: string;
 }
 
-export type StockMovementType = 'dau-ky' | 'nhap' | 'xuat' | 'dieu-chinh';
+export type StockMovementType = 'dau-ky' | 'nhap' | 'xuat' | 'hoan' | 'dieu-chinh';
 
 export interface StockMovement extends SyncMeta {
   id: string;
   materialId: string;
   type: StockMovementType;
+  /** Số lượng dương cho dau-ky/nhap/xuat/hoan; với dieu-chinh có thể dương (+) hoặc âm (-) theo chênh lệch thực tế */
   quantity: number;
   unitCost: number;
   date: string; // ISO YYYY-MM-DD
   jobId?: string;
   receiptId?: string;
+  supplier?: string;
   note?: string;
+  createdAt?: string;
+}
+
+export interface PurchaseReceiptItem {
+  materialId: string;
+  materialName: string;
+  quantity: number;
+  unitCost: number;
+}
+
+export interface PurchaseReceipt extends SyncMeta {
+  id: string;
+  date: string; // ISO YYYY-MM-DD
+  supplier?: string;
+  items: PurchaseReceiptItem[];
+  totalAmount: number;
+  note?: string;
+  /** Ảnh bill nén (nếu có — dùng cho Chặng 6 AI bill) */
+  billPhotoBase64?: string;
+  createdAt: string;
+}
+
+export interface MaterialAlias extends SyncMeta {
+  id: string;
+  aliasText: string;
+  aliasKey: string;
+  materialId: string;
+  createdAt: string;
 }
 
 export interface MergeCandidate extends SyncMeta {
@@ -385,6 +428,12 @@ export interface AppSettings {
   calendarOpenMethod?: CalendarOpenMethod;
   /** Đã đóng hướng dẫn 1 lần về Thông báo mặc định Google Calendar */
   calendarHintDismissed?: boolean;
+  /** Ngưỡng cảnh báo tồn kho tối thiểu mặc định (Chặng 5), mặc định 2 */
+  defaultMinStock?: number;
+  /** Tháng gần nhất đã nhắc/đóng nhắc kiểm kho ngày 1 hàng tháng (YYYY-MM) */
+  inventoryAuditDismissedMonth?: string;
+  /** Đánh dấu đã tự sao lưu an toàn trước khi nâng cấp Chặng 5 (Dexie v7) */
+  stage5BackedUpAt?: string;
   /** Thời điểm sửa phần cài đặt dùng chung (phục vụ đồng bộ) */
   sharedSettingsUpdatedAt?: string;
   sharedSettingsDeviceId?: string;

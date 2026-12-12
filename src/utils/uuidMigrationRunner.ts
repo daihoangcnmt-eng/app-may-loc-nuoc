@@ -24,6 +24,8 @@ export async function readAllSyncTables(): Promise<SyncTablesDataset> {
     notebook,
     inventory,
     stockMovements,
+    purchaseReceipts,
+    materialAliases,
     reminderCycles,
     mergeCandidates,
   ] = await Promise.all([
@@ -39,6 +41,8 @@ export async function readAllSyncTables(): Promise<SyncTablesDataset> {
     db.notebook.toArray(),
     db.inventory.toArray(),
     db.stockMovements.toArray(),
+    db.purchaseReceipts.toArray(),
+    db.materialAliases.toArray(),
     db.reminderCycles.toArray(),
     db.mergeCandidates.toArray(),
   ]);
@@ -56,6 +60,8 @@ export async function readAllSyncTables(): Promise<SyncTablesDataset> {
     notebook,
     inventory,
     stockMovements,
+    purchaseReceipts,
+    materialAliases,
     reminderCycles,
     mergeCandidates,
   };
@@ -71,10 +77,31 @@ export async function ensureUuidMigrationOnDevice(options?: {
   const dataset = await readAllSyncTables();
   if (!needsUuidMigration(dataset)) {
     const existingSettings = await db.settings.get('main');
-    if (existingSettings && !existingSettings.uuidMigratedAt) {
-      await db.settings.update('main', { uuidMigratedAt: new Date().toISOString() });
+    const nowISO = new Date().toISOString();
+    let backedUpV7 = false;
+    // Tự động sao lưu 1 lần khi nâng lên Dexie v7 (Chặng 5) nếu máy đã có dữ liệu khách
+    const hasData =
+      dataset.jobs.length > 0 || dataset.apartments.length > 0 || dataset.contacts.length > 0;
+    if (
+      existingSettings &&
+      !existingSettings.stage5BackedUpAt &&
+      hasData &&
+      options?.autoDownloadBackup !== false
+    ) {
+      try {
+        await downloadFullBackup();
+        backedUpV7 = true;
+      } catch {
+        // Không chặn khởi động nếu trình duyệt chặn auto-download
+      }
+      await db.settings.update('main', {
+        stage5BackedUpAt: nowISO,
+        ...(!existingSettings.uuidMigratedAt ? { uuidMigratedAt: nowISO } : {}),
+      });
+    } else if (existingSettings && !existingSettings.uuidMigratedAt) {
+      await db.settings.update('main', { uuidMigratedAt: nowISO, stage5BackedUpAt: nowISO });
     }
-    return { migrated: false, remappedCount: 0, backupTriggered: false };
+    return { migrated: false, remappedCount: 0, backupTriggered: backedUpV7 };
   }
 
   const hasCustomerData =

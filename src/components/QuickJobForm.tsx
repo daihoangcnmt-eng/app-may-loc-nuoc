@@ -49,6 +49,14 @@ import {
   todayISO,
 } from '../utils/format';
 import { finishReminderCyclesForJob } from '../utils/reminderActions';
+import {
+  reconcileJobStock,
+  softDeleteJobWithStockRefund,
+} from '../utils/inventoryActions';
+import {
+  computeInventorySnapshot,
+  getPackageComponents,
+} from '../utils/inventoryEngine';
 import { cleanResolvedReviewFlags } from '../utils/reviewEngine';
 import {
   checkScheduleConflicts,
@@ -129,7 +137,20 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
     useLiveQuery(() => db.packages.filter((x) => !x.deleted).toArray(), []) ?? [];
   const referrers =
     useLiveQuery(() => db.referrers.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const stockMovements =
+    useLiveQuery(() => db.stockMovements.filter((x) => !x.deleted).toArray(), []) ?? [];
   const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
+
+  const avgCostByMaterial = useMemo(
+    () =>
+      computeInventorySnapshot({
+        materials,
+        stockMovements,
+        settings,
+        todayISO: todayISO(),
+      }).avgCostByMaterial,
+    [materials, stockMovements, settings]
+  );
 
   const isEditing = Boolean(prefill?.jobId);
   const [loadedJobId, setLoadedJobId] = useState<string | null>(null);
@@ -513,17 +534,18 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
     const pkgItems: JobItem[] = [];
     const nextCores = new Set<CoreGroup>(coreGroups);
 
-    for (const mid of pkg.defaultMaterialIds ?? []) {
-      const m = matMap.get(mid);
+    for (const comp of getPackageComponents(pkg)) {
+      const m = matMap.get(comp.materialId);
       if (!m) continue;
+      const effectiveImport = avgCostByMaterial.get(m.id) || m.importPrice;
       pkgItems.push({
         materialId: m.id,
         name: m.name,
         group: m.group,
-        quantity: 1,
-        importPrice: m.importPrice,
+        quantity: comp.quantity,
+        importPrice: effectiveImport,
         refPrice: m.refPrice,
-        missingImportPrice: m.missingImportPrice,
+        missingImportPrice: effectiveImport <= 0 && m.missingImportPrice,
       });
       if (m.group === 'loi_tho' || m.group === 'loi_ro' || m.group === 'cum_chuc_nang') {
         nextCores.add(m.group);
@@ -543,6 +565,7 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
   }
 
   function addMaterialItem(m: Material) {
+    const effectiveImport = avgCostByMaterial.get(m.id) || m.importPrice;
     setItems((prev) => {
       const idx = prev.findIndex((x) => x.materialId === m.id);
       if (idx >= 0) {
@@ -557,9 +580,9 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
           name: m.name,
           group: m.group,
           quantity: 1,
-          importPrice: m.importPrice,
+          importPrice: effectiveImport,
           refPrice: m.refPrice,
-          missingImportPrice: m.missingImportPrice,
+          missingImportPrice: effectiveImport <= 0 && m.missingImportPrice,
         },
       ];
     });
@@ -747,6 +770,17 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
       jobRecord.reviewFlags = cleanResolvedReviewFlags(jobRecord);
 
       await db.jobs.put(jobRecord);
+
+      // Tự động trừ kho khi "Đã xong" / hoàn kho khi hủy hoặc chuyển ngược hoặc sửa số lượng (không trừ 2 lần!)
+      const aptLabelForStock =
+        (aptMode === 'existing'
+          ? selectedApt?.normalizedUnitCode || selectedApt?.unitCode || selectedApt?.project
+          : newUnitCode.trim() || newProject.trim()) || '';
+      await reconcileJobStock({
+        job: jobRecord,
+        prevJob: existingJob,
+        jobLabel: aptLabelForStock,
+      });
 
       // Cập nhật đợt nhắc nếu Hẹn hoặc Đã xong
       await finishReminderCyclesForJob({
@@ -1816,6 +1850,26 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
               ? 'Lưu & Hoàn thành việc'
               : 'Lưu công việc'}
       </button>
+
+      {isEditing && prefill?.jobId && (
+        <button
+          type="button"
+          disabled={saving}
+          onClick={async () => {
+            const ok = window.confirm(
+              'Xóa công việc này? Nếu việc này đã trừ kho vật tư, app sẽ tự động HOÀN KHO lại.'
+            );
+            if (!ok) return;
+            await softDeleteJobWithStockRefund(prefill.jobId!);
+            onNotify('Đã xóa công việc (và tự hoàn kho nếu có).');
+            onDone();
+          }}
+          className="flex h-11 w-full items-center justify-center gap-1.5 rounded-2xl border border-rose-200 bg-rose-50 text-xs font-extrabold text-rose-700 active:bg-rose-100"
+        >
+          <Trash2 className="h-4 w-4" />
+          Xóa công việc này (tự hoàn kho nếu đã trừ)
+        </button>
+      )}
 
       {/* Modal bổ sung / sửa máy hiện tại hoặc thêm máy mới */}
       {machineModal && selectedApt && (

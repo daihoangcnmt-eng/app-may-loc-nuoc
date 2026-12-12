@@ -58,6 +58,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   calendarRemindHoursPrimary: 6,
   calendarRemindHoursSecondary: 1,
   calendarOpenMethod: 'K3',
+  defaultMinStock: 2,
 };
 
 /**
@@ -114,6 +115,7 @@ export const DEFAULT_PACKAGES: ServicePackage[] = [
     targetRole: 'khach_thue',
     isFullSet: false,
     defaultMaterialIds: ['mat_tho_kangaroo_thuong'],
+    components: [{ materialId: 'mat_tho_kangaroo_thuong', quantity: 1 }],
     description: 'Trọn gói 3 lõi thô 1-2-3 máy thường + công vệ sinh cốc lọc',
     active: true,
   },
@@ -124,6 +126,7 @@ export const DEFAULT_PACKAGES: ServicePackage[] = [
     targetRole: 'khach_thue',
     isFullSet: false,
     defaultMaterialIds: ['mat_tho_mutoshi_duc'],
+    components: [{ materialId: 'mat_tho_mutoshi_duc', quantity: 1 }],
     description: 'Trọn gói 3 lõi thô Mutoshi đúc nguyên khối + công thay',
     active: true,
   },
@@ -134,6 +137,7 @@ export const DEFAULT_PACKAGES: ServicePackage[] = [
     targetRole: 'tat_ca',
     isFullSet: false,
     defaultMaterialIds: [],
+    components: [],
     description: 'Công lắp đặt hoàn chỉnh máy lọc nước tại nhà',
     active: true,
   },
@@ -144,6 +148,11 @@ export const DEFAULT_PACKAGES: ServicePackage[] = [
     targetRole: 'chu_nha',
     isFullSet: true,
     defaultMaterialIds: ['mat_tho_karofi_duo', 'mat_ro_filmtec', 'mat_cn_karofi_56789'],
+    components: [
+      { materialId: 'mat_tho_karofi_duo', quantity: 1 },
+      { materialId: 'mat_ro_filmtec', quantity: 1 },
+      { materialId: 'mat_cn_karofi_56789', quantity: 1 },
+    ],
     description: 'Gói đồng bộ toàn bộ lõi máy Karofi (ưu tiên gợi ý Chủ nhà)',
     active: true,
   },
@@ -154,6 +163,11 @@ export const DEFAULT_PACKAGES: ServicePackage[] = [
     targetRole: 'chu_nha',
     isFullSet: true,
     defaultMaterialIds: ['mat_tho_kangaroo_thuong', 'mat_ro_filmtec', 'mat_cn_kangaroo_59'],
+    components: [
+      { materialId: 'mat_tho_kangaroo_thuong', quantity: 1 },
+      { materialId: 'mat_ro_filmtec', quantity: 1 },
+      { materialId: 'mat_cn_kangaroo_59', quantity: 1 },
+    ],
     description: 'Gói đồng bộ toàn bộ lõi máy Kangaroo (ưu tiên gợi ý Chủ nhà)',
     active: true,
   },
@@ -164,6 +178,11 @@ export const DEFAULT_PACKAGES: ServicePackage[] = [
     targetRole: 'chu_nha',
     isFullSet: true,
     defaultMaterialIds: ['mat_tho_sunhouse_thuong', 'mat_ro_filmtec', 'mat_cn_sunhouse_59'],
+    components: [
+      { materialId: 'mat_tho_sunhouse_thuong', quantity: 1 },
+      { materialId: 'mat_ro_filmtec', quantity: 1 },
+      { materialId: 'mat_cn_sunhouse_59', quantity: 1 },
+    ],
     description: 'Gói đồng bộ toàn bộ lõi máy Sunhouse (ưu tiên gợi ý Chủ nhà)',
     active: true,
   },

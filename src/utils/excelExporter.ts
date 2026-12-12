@@ -1,7 +1,9 @@
 import * as XLSX from 'xlsx';
 import type {
   Apartment,
+  AppSettings,
   Contact,
+  InventoryItem,
   Job,
   Machine,
   Material,
@@ -9,6 +11,7 @@ import type {
   NotebookEntry,
   Referrer,
   ServicePackage,
+  StockMovement,
 } from '../types/models.ts';
 import { getVNDateParts } from './driveBackupLogic.ts';
 import {
@@ -20,6 +23,12 @@ import {
   SOURCE_LABELS,
   STATUS_LABELS,
 } from './format.ts';
+import {
+  computeInventorySnapshot,
+  computeMonthlyInventoryReport,
+  getMovementSignedDelta,
+  STOCK_MOVEMENT_LABELS,
+} from './inventoryEngine.ts';
 import {
   computePeriodStats,
   getJobStatsDate,
@@ -40,6 +49,10 @@ export interface FullExcelExportDataset {
   packages: ServicePackage[];
   templates: MessageTemplate[];
   notebook: NotebookEntry[];
+  stockMovements?: StockMovement[];
+  inventory?: InventoryItem[];
+  settings?: Pick<AppSettings, 'defaultMinStock'>;
+  todayISO?: string;
 }
 
 /**
@@ -423,6 +436,154 @@ export function buildFullExportWorkbook(dataset: FullExcelExportDataset): XLSX.W
   ]);
   XLSX.utils.book_append_sheet(wb, createSheetFromAoA(noteHeaders, noteRows), 'Sổ tay');
 
+  // 9. Kho (Tồn kho & Giá vốn bình quân tính từ sổ stockMovements)
+  const stockMovements = (dataset.stockMovements ?? []).filter((x) => !x.deleted);
+  const todayStr =
+    dataset.todayISO ??
+    (() => {
+      const p = getVNDateParts(new Date());
+      return `${p.year}-${p.month}-${p.day}`;
+    })();
+  const invSnapshot = computeInventorySnapshot({
+    materials,
+    stockMovements,
+    inventory: dataset.inventory,
+    jobs,
+    packages,
+    settings: dataset.settings,
+    todayISO: todayStr,
+  });
+  const matById = new Map(materials.map((m) => [m.id, m]));
+
+  const khoHeaders = [
+    'Tên vật tư',
+    'Nhóm',
+    'Đơn vị',
+    'Số tồn',
+    'Mức tối thiểu',
+    'Giá vốn bình quân (đ)',
+    'Giá trị tồn (đ)',
+    'Dùng 90 ngày',
+    'Nhu cầu việc hẹn',
+    'Trạng thái',
+  ];
+  const statusLabelMap: Record<string, string> = {
+    am: 'Tồn âm (cần kiểm tra)',
+    het: 'Hết hàng',
+    sap_het: 'Sắp hết',
+    du: 'Đủ hàng',
+    chua_theo_doi: 'Chưa nhập kho',
+  };
+  const khoRows = invSnapshot.items.map((it) => [
+    it.material.name,
+    MATERIAL_GROUP_LABELS[it.material.group] || it.material.group,
+    it.unit,
+    it.stockQty,
+    it.minStock,
+    it.avgCost,
+    it.stockValue,
+    it.usedLast90Days,
+    it.scheduledDemand,
+    statusLabelMap[it.status] || it.status,
+  ]);
+  XLSX.utils.book_append_sheet(
+    wb,
+    createSheetFromAoA(khoHeaders, khoRows, [5, 6]),
+    'Kho'
+  );
+
+  // 10. Sổ nhập xuất (toàn bộ phát sinh stockMovements)
+  const sortedMovs = [...stockMovements].sort((a, b) =>
+    (b.date || '').localeCompare(a.date || '') ||
+    (b.updatedAt || '').localeCompare(a.updatedAt || '')
+  );
+  const movHeaders = [
+    'Ngày',
+    'Loại phát sinh',
+    'Vật tư',
+    'Số lượng (+ / -)',
+    'Đơn giá (đ)',
+    'Thành tiền (đ)',
+    'Nơi mua / NCC',
+    'Mã việc / Phiếu',
+    'Ghi chú',
+  ];
+  const movRows = sortedMovs.map((m) => {
+    const delta = getMovementSignedDelta(m);
+    const unitCost = Number(m.unitCost) || 0;
+    return [
+      formatDateForExcel(m.date),
+      STOCK_MOVEMENT_LABELS[m.type] || m.type,
+      matById.get(m.materialId)?.name || m.materialId,
+      delta,
+      unitCost,
+      Math.round(Math.abs(delta) * unitCost),
+      m.supplier || '',
+      m.jobId ? `Việc ${m.jobId.slice(0, 8)}` : m.receiptId ? `Phiếu ${m.receiptId.slice(0, 8)}` : '',
+      m.note || '',
+    ];
+  });
+  XLSX.utils.book_append_sheet(
+    wb,
+    createSheetFromAoA(movHeaders, movRows, [4, 5]),
+    'Sổ nhập xuất'
+  );
+
+  return wb;
+}
+
+/**
+ * Xuất Excel Báo cáo Kho Tháng (Nhập – Xuất – Tồn: đầu kỳ + nhập - xuất = cuối kỳ).
+ */
+export function buildMonthlyInventoryWorkbook(params: {
+  monthKey: string;
+  materials: Material[];
+  stockMovements: StockMovement[];
+  inventory?: InventoryItem[];
+}): XLSX.WorkBook {
+  const report = computeMonthlyInventoryReport(params);
+  const wb = XLSX.utils.book_new();
+
+  const headers = [
+    'Vật tư',
+    'Nhóm',
+    'Đơn vị',
+    'Tồn đầu kỳ',
+    'Nhập / Hoàn',
+    'Xuất / Giảm',
+    'Tồn cuối kỳ',
+    'Giá vốn BQ (đ)',
+    'Giá trị tồn cuối (đ)',
+  ];
+  const rows: Array<Array<string | number>> = report.rows.map((r) => [
+    r.material.name,
+    MATERIAL_GROUP_LABELS[r.material.group] || r.material.group,
+    r.unit,
+    r.openingQty,
+    r.inQty,
+    r.outQty,
+    r.closingQty,
+    r.closingAvgCost,
+    r.closingValue,
+  ]);
+
+  rows.push([
+    `TỔNG THÁNG ${params.monthKey}`,
+    '',
+    '',
+    report.totalOpeningQty,
+    report.totalInQty,
+    report.totalOutQty,
+    report.totalClosingQty,
+    0,
+    report.totalClosingValue,
+  ]);
+
+  XLSX.utils.book_append_sheet(
+    wb,
+    createSheetFromAoA(headers, rows, [7, 8]),
+    `Kho ${params.monthKey}`
+  );
   return wb;
 }
 

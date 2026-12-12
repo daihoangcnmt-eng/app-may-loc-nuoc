@@ -6,9 +6,11 @@ import type {
   JobPhoto,
   Machine,
   Material,
+  MaterialAlias,
   MergeCandidate,
   MessageTemplate,
   NotebookEntry,
+  PurchaseReceipt,
   Referrer,
   ReminderCycle,
   ServicePackage,
@@ -34,6 +36,8 @@ export interface SyncTablesDataset {
   notebook: NotebookEntry[];
   inventory: InventoryItem[];
   stockMovements: StockMovement[];
+  purchaseReceipts?: PurchaseReceipt[];
+  materialAliases?: MaterialAlias[];
   reminderCycles: ReminderCycle[];
   mergeCandidates: MergeCandidate[];
 }
@@ -303,6 +307,8 @@ export function migrateDatasetToUUIDs(
     notebook,
     inventory,
     stockMovements,
+    purchaseReceipts: (input.purchaseReceipts ?? []).map((r) => stamp({ ...r }, false)),
+    materialAliases: (input.materialAliases ?? []).map((a) => stamp({ ...a }, false)),
     reminderCycles,
     mergeCandidates,
   };
@@ -408,6 +414,8 @@ export function findRecordsMissingSyncMeta(ds: SyncTablesDataset): string[] {
   check('notebook', ds.notebook);
   check('inventory', ds.inventory);
   check('stockMovements', ds.stockMovements);
+  if (ds.purchaseReceipts?.length) check('purchaseReceipts', ds.purchaseReceipts);
+  if (ds.materialAliases?.length) check('materialAliases', ds.materialAliases);
   check('reminderCycles', ds.reminderCycles);
   check('mergeCandidates', ds.mergeCandidates);
   return missing;

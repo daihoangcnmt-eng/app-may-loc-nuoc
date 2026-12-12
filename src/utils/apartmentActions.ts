@@ -11,6 +11,7 @@ import type {
 import { buildMergedApartmentPlan } from './apartmentLogic';
 import { downloadFullBackup } from './backup';
 import { todayISO } from './format';
+import { reconcileJobStock } from './inventoryActions';
 import { getLocalDeviceId, newUUID } from './uuid';
 import { normalizePhoneVN } from './zalo';
 
@@ -119,6 +120,7 @@ export async function deleteApartmentCascade(apartmentId: string): Promise<void>
   const nowISO = new Date().toISOString();
   const deviceId = getLocalDeviceId();
   const tombstone = { deleted: true as const, updatedAt: nowISO, deviceId };
+  let deletedJobs: Array<{ prev: import('../types/models').Job; next: import('../types/models').Job }> = [];
 
   await db.transaction(
     'rw',
@@ -128,6 +130,10 @@ export async function deleteApartmentCascade(apartmentId: string): Promise<void>
       const aptJobs = await db.jobs.where('apartmentId').equals(apartmentId).toArray();
       const aptPhotos = await db.jobPhotos.where('apartmentId').equals(apartmentId).toArray();
       const aptCycles = await db.reminderCycles.where('apartmentId').equals(apartmentId).toArray();
+
+      deletedJobs = aptJobs
+        .filter((j) => !j.deleted)
+        .map((j) => ({ prev: j, next: { ...j, ...tombstone } }));
 
       await db.apartments.update(apartmentId, tombstone);
       for (const m of aptMachines) await db.machines.update(m.id, tombstone);
@@ -147,6 +153,11 @@ export async function deleteApartmentCascade(apartmentId: string): Promise<void>
       }
     }
   );
+
+  // Tự hoàn kho cho các việc đã trừ kho thuộc căn vừa xóa
+  for (const pair of deletedJobs) {
+    await reconcileJobStock({ job: pair.next, prevJob: pair.prev });
+  }
 }
 
 /**

@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertTriangle,
   BookOpen,
+  Boxes,
   CalendarClock,
   CheckCircle2,
   ChevronDown,
@@ -53,7 +54,9 @@ import {
   formatDateTimeVN,
   formatMoney,
   SERVICE_LABELS,
+  todayISO,
 } from '../utils/format';
+import { computeInventorySnapshot } from '../utils/inventoryEngine';
 import { canNativeShare, shareMessageNative } from '../utils/messaging';
 import {
   buildAndroidCalendarIntentUrl,
@@ -96,6 +99,7 @@ interface SettingsViewProps {
   urgentReviewCount: number;
   onStorageStatusChange: (status: StorageProtectionStatus) => void;
   onOpenReview: () => void;
+  onOpenInventory: () => void;
   onOpenReferrers: () => void;
   onOpenTemplates: () => void;
   onOpenNotebook: () => void;
@@ -109,6 +113,7 @@ export function SettingsView({
   urgentReviewCount,
   onStorageStatusChange,
   onOpenReview,
+  onOpenInventory,
   onOpenReferrers,
   onOpenTemplates,
   onOpenNotebook,
@@ -149,6 +154,32 @@ export function SettingsView({
     const totalBytes = all.reduce((s, p) => s + (p.sizeBytes || p.blob?.size || 0), 0);
     return { count: all.length, totalBytes };
   }, []) ?? { count: 0, totalBytes: 0 };
+
+  const inventorySummaryMini = useLiveQuery(async () => {
+    const [mats, movs, inv, allJobs, pkgs, cfg] = await Promise.all([
+      db.materials.filter((x) => !x.deleted).toArray(),
+      db.stockMovements.filter((x) => !x.deleted).toArray(),
+      db.inventory.filter((x) => !x.deleted).toArray(),
+      db.jobs.filter((x) => !x.deleted && x.status === 'hen').toArray(),
+      db.packages.filter((x) => !x.deleted).toArray(),
+      db.settings.get('main'),
+    ]);
+    const snap = computeInventorySnapshot({
+      materials: mats,
+      stockMovements: movs,
+      inventory: inv,
+      jobs: allJobs,
+      packages: pkgs,
+      settings: cfg ?? DEFAULT_SETTINGS,
+      todayISO: todayISO(),
+    });
+    return {
+      lowOrOutCount: snap.lowOrOutItems.length,
+      negativeCount: snap.negativeItems.length,
+      totalStockValue: snap.totalStockValue,
+      totalStockQty: snap.totalStockQty,
+    };
+  }, []) ?? { lowOrOutCount: 0, negativeCount: 0, totalStockValue: 0, totalStockQty: 0 };
 
   // Lấy 1 khách thật có mã căn từ IndexedDB để xem trước Mẫu tên gợi nhớ Zalo
   const previewSample = useLiveQuery(async () => {
@@ -369,6 +400,7 @@ export function SettingsView({
   const [commMode, setCommMode] = useState<'fixed' | 'percent'>(settings.commissionMode);
   const [commFixed, setCommFixed] = useState(String(settings.commissionFixedDefault));
   const [commPercent, setCommPercent] = useState(String(settings.commissionPercentDefault));
+  const [defaultMinStock, setDefaultMinStock] = useState(String(settings.defaultMinStock ?? 2));
 
   function openRules() {
     setThoMonths(String(settings.coreMonths.loi_tho));
@@ -379,6 +411,7 @@ export function SettingsView({
     setCommMode(settings.commissionMode);
     setCommFixed(String(settings.commissionFixedDefault));
     setCommPercent(String(settings.commissionPercentDefault));
+    setDefaultMinStock(String(settings.defaultMinStock ?? 2));
     setShowRulesEditor((v) => !v);
   }
 
@@ -396,6 +429,7 @@ export function SettingsView({
       commissionMode: commMode,
       commissionFixedDefault: Math.max(0, Number(commFixed) || 45000),
       commissionPercentDefault: Math.max(0, Math.min(100, Number(commPercent) || 15)),
+      defaultMinStock: Math.max(0, Math.round(Number(defaultMinStock) || 0)),
       sharedSettingsUpdatedAt: new Date().toISOString(),
       sharedSettingsDeviceId: getLocalDeviceId(),
     });
@@ -849,6 +883,45 @@ export function SettingsView({
 
         <button
           type="button"
+          onClick={onOpenInventory}
+          className="flex min-h-[68px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
+                inventorySummaryMini.negativeCount > 0
+                  ? 'bg-rose-100 text-rose-700'
+                  : inventorySummaryMini.lowOrOutCount > 0
+                    ? 'bg-amber-100 text-amber-700'
+                    : 'bg-sky-100 text-sky-700'
+              }`}
+            >
+              <Boxes className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-slate-900">Kho vật tư</span>
+                {inventorySummaryMini.lowOrOutCount > 0 && (
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold text-white ${
+                      inventorySummaryMini.negativeCount > 0 ? 'bg-rose-600' : 'bg-amber-500'
+                    }`}
+                  >
+                    {inventorySummaryMini.lowOrOutCount} sắp hết
+                  </span>
+                )}
+              </div>
+              <div className="text-xs text-slate-500 truncate">
+                Tồn {inventorySummaryMini.totalStockQty} • Giá trị{' '}
+                {formatMoney(inventorySummaryMini.totalStockValue)} • Nhập, kiểm kho & báo cáo
+              </div>
+            </div>
+          </div>
+          <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+        </button>
+
+        <button
+          type="button"
           onClick={onOpenReferrers}
           className="flex min-h-[68px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
         >
@@ -1095,6 +1168,24 @@ export function SettingsView({
                   />
                 )}
               </div>
+            </div>
+
+            <div>
+              <div className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">
+                Mức tồn kho tối thiểu mặc định (nhắc sắp hết)
+              </div>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                value={defaultMinStock}
+                onChange={(e) => setDefaultMinStock(e.target.value)}
+                placeholder="2"
+                className="h-11 w-full rounded-xl border border-slate-300 px-3.5 font-bold"
+              />
+              <p className="mt-1 text-[11px] text-slate-500">
+                Áp dụng cho vật tư chưa đặt mức riêng (mỗi vật tư vẫn chỉnh riêng trong Kho vật tư).
+              </p>
             </div>
 
             <button

@@ -4,6 +4,7 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowLeft,
+  Boxes,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -32,7 +33,9 @@ import {
   formatDateVN,
   formatMoney,
   STATUS_LABELS,
+  todayISO,
 } from '../utils/format';
+import { computeInventorySnapshot } from '../utils/inventoryEngine';
 import {
   cleanResolvedReviewFlags,
   computeReviewSummary,
@@ -49,6 +52,7 @@ interface ReviewCenterViewProps {
   onOpenQuickJob: (prefill?: QuickJobPrefill) => void;
   onOpenApartment: (apartmentId: string) => void;
   onOpenApartmentsUnknownRole: () => void;
+  onOpenInventory: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -74,6 +78,7 @@ export function ReviewCenterView({
   onOpenQuickJob,
   onOpenApartment,
   onOpenApartmentsUnknownRole,
+  onOpenInventory,
   onNotify,
 }: ReviewCenterViewProps) {
   const apartments =
@@ -87,6 +92,12 @@ export function ReviewCenterView({
     useLiveQuery(() => db.referrers.filter((x) => !x.deleted).toArray(), []) ?? [];
   const mergeCandidates =
     useLiveQuery(() => db.mergeCandidates.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const materials =
+    useLiveQuery(() => db.materials.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const stockMovements =
+    useLiveQuery(() => db.stockMovements.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const inventory =
+    useLiveQuery(() => db.inventory.filter((x) => !x.deleted).toArray(), []) ?? [];
   const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
 
   const summary = useMemo(
@@ -101,6 +112,20 @@ export function ReviewCenterView({
     [apartments, machines, contacts, jobs, mergeCandidates]
   );
 
+  const negativeStockItems = useMemo(
+    () =>
+      computeInventorySnapshot({
+        materials,
+        stockMovements,
+        inventory,
+        settings,
+        todayISO: todayISO(),
+      }).negativeItems,
+    [materials, stockMovements, inventory, settings]
+  );
+
+  const totalUrgentWithStock = summary.urgentTotalCount + negativeStockItems.length;
+
   const aptById = useMemo(() => new Map(apartments.map((a) => [a.id, a])), [apartments]);
   const contactById = useMemo(() => new Map(contacts.map((c) => [c.id, c])), [contacts]);
   const referrerById = useMemo(() => new Map(referrers.map((r) => [r.id, r])), [referrers]);
@@ -108,6 +133,7 @@ export function ReviewCenterView({
   // Mở sẵn nhóm Nghi trùng mã căn nếu có
   const [openCategories, setOpenCategories] = useState<Record<string, boolean>>({
     nghi_trung_can: true,
+    ton_kho_am: true,
   });
   const [activeMergeGroup, setActiveMergeGroup] = useState<ActiveMergeGroup | null>(null);
   const [inlineFix, setInlineFix] = useState<InlineFixState | null>(null);
@@ -319,13 +345,13 @@ export function ReviewCenterView({
 
         <span
           className={`rounded-full px-3 py-1 text-xs font-extrabold ${
-            summary.urgentTotalCount > 0
+            totalUrgentWithStock > 0
               ? 'bg-amber-100 text-amber-900'
               : 'bg-emerald-100 text-emerald-800'
           }`}
         >
-          {summary.urgentTotalCount > 0
-            ? `Cần sửa ngay: ${summary.urgentTotalCount} mục`
+          {totalUrgentWithStock > 0
+            ? `Cần sửa ngay: ${totalUrgentWithStock} mục`
             : 'Đã sạch lỗi ✓'}
         </span>
       </div>
@@ -336,13 +362,13 @@ export function ReviewCenterView({
           <div className="flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 text-amber-600" />
             <h2 className="text-sm font-extrabold uppercase tracking-wide text-slate-800">
-              Cần sửa ngay ({summary.urgentTotalCount})
+              Cần sửa ngay ({totalUrgentWithStock})
             </h2>
           </div>
           <span className="text-[11px] text-slate-500">Bấm từng loại để mở</span>
         </div>
 
-        {summary.urgentTotalCount === 0 && (
+        {totalUrgentWithStock === 0 && (
           <div className="rounded-3xl border border-emerald-200 bg-emerald-50 p-5 text-center space-y-1.5">
             <CheckCircle2 className="mx-auto h-9 w-9 text-emerald-600" />
             <div className="text-base font-extrabold text-emerald-950">
@@ -789,6 +815,76 @@ export function ReviewCenterView({
               </div>
             );
           })}
+
+          {/* Mục gập: Kho vật tư tồn âm (Chặng 5) */}
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+            <button
+              type="button"
+              onClick={() =>
+                setOpenCategories((prev) => ({ ...prev, ton_kho_am: !prev.ton_kho_am }))
+              }
+              className="flex w-full items-center justify-between gap-2 px-3.5 py-3 text-left active:bg-slate-50"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-extrabold text-slate-900">Kho vật tư tồn âm</span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold ${
+                      negativeStockItems.length === 0
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-rose-100 text-rose-800'
+                    }`}
+                  >
+                    {negativeStockItems.length}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-500 line-clamp-1">
+                  Vật tư xuất dùng nhiều hơn số đã nhập — cần nhập bổ sung hoặc kiểm kho
+                </p>
+              </div>
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${
+                  openCategories.ton_kho_am ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {openCategories.ton_kho_am && (
+              <div className="border-t border-slate-100 bg-slate-50/70 p-3 space-y-2">
+                {negativeStockItems.length === 0 ? (
+                  <div className="py-2 text-center text-xs font-semibold text-emerald-700">
+                    Không có vật tư nào bị tồn âm ✓
+                  </div>
+                ) : (
+                  <>
+                    {negativeStockItems.map((it) => (
+                      <div
+                        key={it.material.id}
+                        className="flex items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-white p-3"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm font-extrabold text-slate-900">
+                            {it.material.name}
+                          </div>
+                          <div className="text-xs font-bold text-rose-700">
+                            Tồn hiện tại: {it.stockQty} {it.unit}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={onOpenInventory}
+                          className="flex h-9 shrink-0 items-center gap-1 rounded-xl bg-rose-600 px-3 text-xs font-extrabold text-white active:bg-rose-700"
+                        >
+                          <Boxes className="h-3.5 w-3.5" />
+                          Mở Kho
+                        </button>
+                      </div>
+                    ))}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </section>
 
@@ -879,10 +975,10 @@ export function ReviewCenterView({
       </section>
 
       {/* Ghi chú nhỏ nếu có lỗi nặng */}
-      {summary.urgentTotalCount > 0 && (
+      {totalUrgentWithStock > 0 && (
         <div className="flex items-center gap-2 px-1 text-[11px] text-slate-500">
           <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-          Huy hiệu số trên tab Thêm chỉ đếm nhóm "Cần sửa ngay" ({summary.urgentTotalCount}).
+          Huy hiệu số trên tab Thêm chỉ đếm nhóm "Cần sửa ngay" ({totalUrgentWithStock}).
         </div>
       )}
 

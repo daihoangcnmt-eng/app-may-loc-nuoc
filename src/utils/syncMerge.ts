@@ -27,6 +27,7 @@ export interface SharedAppSettings {
   travelMinutesSameBuilding?: number;
   calendarRemindHoursPrimary?: number;
   calendarRemindHoursSecondary?: number;
+  defaultMinStock?: number;
   driveBackupFolderId?: string;
   driveBackupFolderName?: string;
   lastDriveBackupAt?: string;
@@ -117,6 +118,7 @@ export function extractSharedSettings(
     travelMinutesSameBuilding: settings.travelMinutesSameBuilding,
     calendarRemindHoursPrimary: settings.calendarRemindHoursPrimary,
     calendarRemindHoursSecondary: settings.calendarRemindHoursSecondary,
+    defaultMinStock: settings.defaultMinStock,
     driveBackupFolderId: settings.driveBackupFolderId,
     driveBackupFolderName: settings.driveBackupFolderName,
     lastDriveBackupAt: settings.lastDriveBackupAt,
@@ -166,6 +168,7 @@ export function mergeSharedSettings(
         remote.calendarRemindHoursPrimary ?? local.calendarRemindHoursPrimary,
       calendarRemindHoursSecondary:
         remote.calendarRemindHoursSecondary ?? local.calendarRemindHoursSecondary,
+      defaultMinStock: remote.defaultMinStock ?? local.defaultMinStock,
       driveBackupFolderId: remote.driveBackupFolderId ?? local.driveBackupFolderId,
       driveBackupFolderName: remote.driveBackupFolderName ?? local.driveBackupFolderName,
       lastDriveBackupAt: remote.lastDriveBackupAt ?? local.lastDriveBackupAt,
@@ -390,6 +393,8 @@ export function mergeAllRemoteSnapshots(params: {
     notebook: [...params.localDataset.notebook],
     inventory: [...params.localDataset.inventory],
     stockMovements: [...params.localDataset.stockMovements],
+    purchaseReceipts: [...(params.localDataset.purchaseReceipts ?? [])],
+    materialAliases: [...(params.localDataset.materialAliases ?? [])],
     reminderCycles: [...params.localDataset.reminderCycles],
     mergeCandidates: [...params.localDataset.mergeCandidates],
   };
@@ -411,6 +416,8 @@ export function mergeAllRemoteSnapshots(params: {
     notebook: new Map(),
     inventory: new Map(),
     stockMovements: new Map(),
+    purchaseReceipts: new Map(),
+    materialAliases: new Map(),
     reminderCycles: new Map(),
     mergeCandidates: new Map(),
   };
@@ -427,7 +434,7 @@ export function mergeAllRemoteSnapshots(params: {
 
     for (const key of tableKeys) {
       const remoteList = (snap.tables[key] ?? []) as Array<{ id: string } & SyncMeta>;
-      const localList = currentDataset[key] as Array<{ id: string } & SyncMeta>;
+      const localList = (currentDataset[key] ?? []) as Array<{ id: string } & SyncMeta>;
 
       const res = mergeTableLWW({
         tableName: key,

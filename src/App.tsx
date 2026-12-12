@@ -33,9 +33,12 @@ import { ReviewCenterView } from './components/ReviewCenterView';
 import { ReferrersView } from './components/ReferrersView';
 import { TemplatesManagerView } from './components/TemplatesManagerView';
 import { NotebookView } from './components/NotebookView';
+import { InventoryView, type InventorySubTab } from './components/InventoryView';
 import { StatsView } from './components/StatsView';
 import { InitialMergeModal } from './components/InitialMergeModal';
 import { computeReviewSummary } from './utils/reviewEngine';
+import { computeInventorySnapshot } from './utils/inventoryEngine';
+import { todayISO } from './utils/format';
 import {
   requestPersistentStorage,
   type StorageProtectionStatus,
@@ -47,6 +50,7 @@ type MoreSubView =
   | 'packages'
   | 'excel_import'
   | 'review'
+  | 'inventory'
   | 'referrers'
   | 'templates'
   | 'notebook';
@@ -63,6 +67,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('today');
   const [showScheduleView, setShowScheduleView] = useState(false);
   const [moreSubView, setMoreSubView] = useState<MoreSubView>(null);
+  const [inventoryInitialTab, setInventoryInitialTab] = useState<InventorySubTab>('stock');
   const [selectedApartmentId, setSelectedApartmentId] = useState<string | null>(null);
   const [apartmentsFilterSeed, setApartmentsFilterSeed] = useState<{
     role: 'all' | ContactRole;
@@ -95,19 +100,31 @@ export default function App() {
   const jobs = useLiveQuery(() => db.jobs.filter((x) => !x.deleted).toArray(), []) ?? [];
   const mergeCandidates =
     useLiveQuery(() => db.mergeCandidates.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const materials =
+    useLiveQuery(() => db.materials.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const stockMovements =
+    useLiveQuery(() => db.stockMovements.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const inventory =
+    useLiveQuery(() => db.inventory.filter((x) => !x.deleted).toArray(), []) ?? [];
   const appSettings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
 
-  const urgentReviewCount = useMemo(
-    () =>
-      computeReviewSummary({
-        apartments,
-        machines,
-        contacts,
-        jobs,
-        mergeCandidates,
-      }).urgentTotalCount,
-    [apartments, machines, contacts, jobs, mergeCandidates]
-  );
+  const urgentReviewCount = useMemo(() => {
+    const base = computeReviewSummary({
+      apartments,
+      machines,
+      contacts,
+      jobs,
+      mergeCandidates,
+    }).urgentTotalCount;
+    const negStock = computeInventorySnapshot({
+      materials,
+      stockMovements,
+      inventory,
+      settings: appSettings,
+      todayISO: todayISO(),
+    }).negativeItems.length;
+    return base + negStock;
+  }, [apartments, machines, contacts, jobs, mergeCandidates, materials, stockMovements, inventory, appSettings]);
 
   useEffect(() => {
     let mounted = true;
@@ -183,6 +200,13 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
+  function openInventorySubView(tab: InventorySubTab = 'stock') {
+    setInventoryInitialTab(tab);
+    setActiveTab('more');
+    setMoreSubView('inventory');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
   function openApartmentDetail(aptId: string) {
     setMoreSubView(null);
     setSelectedApartmentId(aptId);
@@ -237,17 +261,19 @@ export default function App() {
   const headerTitle =
     activeTab === 'more' && moreSubView === 'review'
       ? 'Cần kiểm tra'
-      : activeTab === 'more' && moreSubView === 'referrers'
-        ? 'Người giới thiệu & Hoa hồng'
-        : activeTab === 'more' && moreSubView === 'templates'
-          ? 'Tin nhắn mẫu'
-          : activeTab === 'more' && moreSubView === 'notebook'
-            ? 'Sổ tay'
-            : activeTab === 'more' && moreSubView === 'excel_import'
-              ? 'Nhập file Excel'
-              : activeTab === 'more' && (moreSubView === 'materials' || moreSubView === 'packages')
-                ? 'Bảng giá & Gói mẫu'
-                : pageTitle[activeTab];
+      : activeTab === 'more' && moreSubView === 'inventory'
+        ? 'Kho vật tư'
+        : activeTab === 'more' && moreSubView === 'referrers'
+          ? 'Người giới thiệu & Hoa hồng'
+          : activeTab === 'more' && moreSubView === 'templates'
+            ? 'Tin nhắn mẫu'
+            : activeTab === 'more' && moreSubView === 'notebook'
+              ? 'Sổ tay'
+              : activeTab === 'more' && moreSubView === 'excel_import'
+                ? 'Nhập file Excel'
+                : activeTab === 'more' && (moreSubView === 'materials' || moreSubView === 'packages')
+                  ? 'Bảng giá & Gói mẫu'
+                  : pageTitle[activeTab];
 
   return (
     <div className="min-h-screen bg-slate-50 pb-24">
@@ -387,6 +413,18 @@ export default function App() {
               setApartmentsFilterSeed((s) => ({ role: 'chua_ro', nonce: s.nonce + 1 }));
               setActiveTab('apartments');
             }}
+            onOpenInventory={() => openInventorySubView('stock')}
+            onNotify={notify}
+          />
+        ) : activeTab === 'more' && moreSubView === 'inventory' ? (
+          <InventoryView
+            key={inventoryInitialTab}
+            initialTab={inventoryInitialTab}
+            onBack={() => setMoreSubView(null)}
+            onOpenQuickJob={(prefill) =>
+              openQuickJob(prefill, { tab: 'more', moreSubView: 'inventory' })
+            }
+            onOpenCatalog={(sec) => setMoreSubView(sec)}
             onNotify={notify}
           />
         ) : activeTab === 'more' && moreSubView === 'referrers' ? (
@@ -423,6 +461,7 @@ export default function App() {
             urgentReviewCount={urgentReviewCount}
             onStorageStatusChange={setStorageStatus}
             onOpenReview={() => setMoreSubView('review')}
+            onOpenInventory={() => openInventorySubView('stock')}
             onOpenReferrers={() => setMoreSubView('referrers')}
             onOpenTemplates={() => setMoreSubView('templates')}
             onOpenNotebook={() => setMoreSubView('notebook')}
@@ -447,6 +486,7 @@ export default function App() {
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
               onOpenExcelImport={() => openMoreSubView('excel_import')}
+              onOpenInventory={(tab) => openInventorySubView(tab ?? 'stock')}
               onNotify={notify}
             />
           )

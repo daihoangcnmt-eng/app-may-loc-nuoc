@@ -33,7 +33,7 @@ function getBuildTimeVN(): string {
   }
 }
 
-const APP_STAGE = 'Chặng 4C';
+const APP_STAGE = 'Chặng 5';
 const APP_COMMIT = getShortGitHash();
 const APP_BUILD_TIME = getBuildTimeVN();
 

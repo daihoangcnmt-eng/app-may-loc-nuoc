@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowLeft, Check, Package, Pencil, Plus, Search, Wrench, X } from 'lucide-react';
+import { ArrowLeft, Check, Minus, Package, Pencil, Plus, Search, Trash2, Wrench, X } from 'lucide-react';
 import { db } from '../db/database';
 import { newUUID } from '../utils/uuid';
-import type { Material, MaterialGroup, ServicePackage } from '../types/models';
+import type { Material, MaterialGroup, PackageComponent, ServicePackage } from '../types/models';
 import { formatMoney, MATERIAL_GROUP_LABELS } from '../utils/format';
+import { getDefaultUnitForGroup, getPackageComponents } from '../utils/inventoryEngine';
 
 interface CatalogManagerProps {
   initialSection: 'materials' | 'packages';
@@ -27,6 +28,8 @@ export function CatalogManager({ initialSection, onBack }: CatalogManagerProps) 
   const [editingMat, setEditingMat] = useState<Material | null>(null);
   const [matName, setMatName] = useState('');
   const [matGroup, setMatGroup] = useState<MaterialGroup>('loi_tho');
+  const [matUnit, setMatUnit] = useState('');
+  const [matMinStock, setMatMinStock] = useState('');
   const [matImport, setMatImport] = useState('');
   const [matRef, setMatRef] = useState('');
   const [matNote, setMatNote] = useState('');
@@ -38,6 +41,10 @@ export function CatalogManager({ initialSection, onBack }: CatalogManagerProps) 
   const [pkgRole, setPkgRole] = useState<'chu_nha' | 'khach_thue' | 'tat_ca'>('tat_ca');
   const [pkgFullSet, setPkgFullSet] = useState(false);
   const [pkgDesc, setPkgDesc] = useState('');
+  const [pkgComponents, setPkgComponents] = useState<PackageComponent[]>([]);
+  const [addCompMatId, setAddCompMatId] = useState('');
+
+  const matById = useMemo(() => new Map(materials.map((m) => [m.id, m])), [materials]);
 
   const filteredMaterials = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -49,16 +56,19 @@ export function CatalogManager({ initialSection, onBack }: CatalogManagerProps) 
   }, [materials, search, selectedGroup]);
 
   function openNewMaterial() {
+    const grp = selectedGroup === 'all' ? 'loi_tho' : selectedGroup;
     setEditingMat({
       id: newUUID(),
       name: '',
-      group: selectedGroup === 'all' ? 'loi_tho' : selectedGroup,
+      group: grp,
       importPrice: 0,
       refPrice: 0,
       active: true,
     });
     setMatName('');
-    setMatGroup(selectedGroup === 'all' ? 'loi_tho' : selectedGroup);
+    setMatGroup(grp);
+    setMatUnit(getDefaultUnitForGroup(grp));
+    setMatMinStock('');
     setMatImport('');
     setMatRef('');
     setMatNote('');
@@ -68,6 +78,8 @@ export function CatalogManager({ initialSection, onBack }: CatalogManagerProps) 
     setEditingMat(m);
     setMatName(m.name);
     setMatGroup(m.group);
+    setMatUnit(m.unit ?? getDefaultUnitForGroup(m.group));
+    setMatMinStock(typeof m.minStock === 'number' ? String(m.minStock) : '');
     setMatImport(m.importPrice ? String(m.importPrice) : '');
     setMatRef(m.refPrice ? String(m.refPrice) : '');
     setMatNote(m.notes ?? '');
@@ -77,10 +89,15 @@ export function CatalogManager({ initialSection, onBack }: CatalogManagerProps) 
     if (!editingMat || !matName.trim()) return;
     const importNum = Number(matImport.replace(/[^\d]/g, '')) || 0;
     const refNum = Number(matRef.replace(/[^\d]/g, '')) || 0;
+    const minStockNum = matMinStock.trim()
+      ? Math.max(0, Number(matMinStock.replace(/[^\d]/g, '')) || 0)
+      : undefined;
     await db.materials.put({
       ...editingMat,
       name: matName.trim(),
       group: matGroup,
+      unit: matUnit.trim() || getDefaultUnitForGroup(matGroup),
+      minStock: minStockNum,
       importPrice: importNum,
       refPrice: refNum,
       missingImportPrice: importNum <= 0,
@@ -98,6 +115,7 @@ export function CatalogManager({ initialSection, onBack }: CatalogManagerProps) 
       targetRole: 'tat_ca',
       isFullSet: false,
       defaultMaterialIds: [],
+      components: [],
       active: true,
     });
     setPkgName('');
@@ -105,6 +123,8 @@ export function CatalogManager({ initialSection, onBack }: CatalogManagerProps) 
     setPkgRole('tat_ca');
     setPkgFullSet(false);
     setPkgDesc('');
+    setPkgComponents([]);
+    setAddCompMatId('');
   }
 
   function openEditPackage(p: ServicePackage) {
@@ -114,17 +134,46 @@ export function CatalogManager({ initialSection, onBack }: CatalogManagerProps) 
     setPkgRole(p.targetRole);
     setPkgFullSet(p.isFullSet);
     setPkgDesc(p.description ?? '');
+    setPkgComponents(getPackageComponents(p));
+    setAddCompMatId('');
+  }
+
+  function addComponentToPkg() {
+    if (!addCompMatId) return;
+    setPkgComponents((prev) => {
+      const idx = prev.findIndex((c) => c.materialId === addCompMatId);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = { ...next[idx], quantity: next[idx].quantity + 1 };
+        return next;
+      }
+      return [...prev, { materialId: addCompMatId, quantity: 1 }];
+    });
+    setAddCompMatId('');
+  }
+
+  function updatePkgCompQty(idx: number, delta: number) {
+    setPkgComponents((prev) => {
+      const next = [...prev];
+      const q = next[idx].quantity + delta;
+      if (q <= 0) next.splice(idx, 1);
+      else next[idx] = { ...next[idx], quantity: q };
+      return next;
+    });
   }
 
   async function savePackage() {
     if (!editingPkg || !pkgName.trim()) return;
     const priceNum = Number(pkgPrice.replace(/[^\d]/g, '')) || 0;
+    const cleanComps = pkgComponents.filter((c) => c.materialId && c.quantity > 0);
     await db.packages.put({
       ...editingPkg,
       name: pkgName.trim(),
       price: priceNum,
       targetRole: pkgRole,
       isFullSet: pkgFullSet,
+      components: cleanComps,
+      defaultMaterialIds: cleanComps.map((c) => c.materialId),
       description: pkgDesc.trim() || undefined,
       active: true,
     });
@@ -268,42 +317,56 @@ export function CatalogManager({ initialSection, onBack }: CatalogManagerProps) 
           </button>
 
           <div className="space-y-2.5">
-            {packages.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => openEditPackage(p)}
-                className="w-full rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-xs active:bg-slate-50"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="font-bold text-slate-900">{p.name}</div>
-                    {p.description && (
-                      <p className="mt-0.5 text-xs text-slate-500">{p.description}</p>
-                    )}
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <div className="text-base font-extrabold text-sky-700">
-                      {formatMoney(p.price)}
+            {packages.map((p) => {
+              const comps = getPackageComponents(p);
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => openEditPackage(p)}
+                  className="w-full rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-xs active:bg-slate-50"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="font-bold text-slate-900">{p.name}</div>
+                      {p.description && (
+                        <p className="mt-0.5 text-xs text-slate-500">{p.description}</p>
+                      )}
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <div className="text-base font-extrabold text-sky-700">
+                        {formatMoney(p.price)}
+                      </div>
                     </div>
                   </div>
-                </div>
-                <div className="mt-2.5 flex flex-wrap gap-1.5">
-                  {p.isFullSet && (
-                    <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
-                      Thay toàn bộ
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {p.isFullSet && (
+                      <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                        Thay toàn bộ
+                      </span>
+                    )}
+                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                      {p.targetRole === 'chu_nha'
+                        ? 'Ưu tiên Chủ nhà'
+                        : p.targetRole === 'khach_thue'
+                          ? 'Ưu tiên Khách thuê'
+                          : 'Dùng chung'}
                     </span>
+                    <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-[11px] font-bold text-sky-800">
+                      {comps.length} vật tư trừ kho
+                    </span>
+                  </div>
+                  {comps.length > 0 && (
+                    <div className="mt-2 rounded-xl bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600">
+                      Thành phần:{' '}
+                      {comps
+                        .map((c) => `${matById.get(c.materialId)?.name || c.materialId} x${c.quantity}`)
+                        .join(', ')}
+                    </div>
                   )}
-                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
-                    {p.targetRole === 'chu_nha'
-                      ? 'Ưu tiên Chủ nhà'
-                      : p.targetRole === 'khach_thue'
-                        ? 'Ưu tiên Khách thuê'
-                        : 'Dùng chung'}
-                  </span>
-                </div>
-              </button>
-            ))}
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
@@ -373,6 +436,29 @@ export function CatalogManager({ initialSection, onBack }: CatalogManagerProps) 
                   />
                 </div>
               </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-600">Đơn vị tính</label>
+                  <input
+                    type="text"
+                    value={matUnit}
+                    onChange={(e) => setMatUnit(e.target.value)}
+                    placeholder="bộ / cái"
+                    className="h-11 w-full rounded-xl border border-slate-300 px-3 focus:border-sky-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-600">Tồn tối thiểu (nhắc)</label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    value={matMinStock}
+                    onChange={(e) => setMatMinStock(e.target.value)}
+                    placeholder="Mặc định Cài đặt"
+                    className="h-11 w-full rounded-xl border border-slate-300 px-3 focus:border-sky-500 focus:outline-none"
+                  />
+                </div>
+              </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-600">Ghi chú (nếu có)</label>
                 <input
@@ -398,7 +484,7 @@ export function CatalogManager({ initialSection, onBack }: CatalogManagerProps) 
       {/* Modal sửa/thêm gói mẫu */}
       {editingPkg && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-3 sm:items-center">
-          <div className="w-full max-w-md rounded-3xl bg-white p-5 shadow-2xl">
+          <div className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold text-slate-900">
                 {packages.some((p) => p.id === editingPkg.id) ? 'Sửa gói dịch vụ' : 'Thêm gói mới'}
@@ -456,6 +542,83 @@ export function CatalogManager({ initialSection, onBack }: CatalogManagerProps) 
                   Đây là gói thay toàn bộ lõi (dùng để thống kê tỷ lệ thay toàn bộ)
                 </span>
               </label>
+              {/* Thành phần vật tư của gói (tự trừ kho khi Đã xong) */}
+              <div className="space-y-2 rounded-2xl border border-sky-200 bg-sky-50/60 p-3">
+                <div className="text-xs font-extrabold text-sky-950">
+                  Thành phần vật tư của gói ({pkgComponents.length} loại)
+                </div>
+
+                {pkgComponents.length === 0 ? (
+                  <p className="text-[11px] text-slate-500">
+                    Chưa khai báo vật tư (vd gói chỉ tính công lắp đặt).
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {pkgComponents.map((comp, idx) => (
+                      <div
+                        key={comp.materialId}
+                        className="flex items-center justify-between gap-2 rounded-xl bg-white px-2.5 py-2 border border-sky-100"
+                      >
+                        <span className="min-w-0 flex-1 truncate text-xs font-bold text-slate-800">
+                          {matById.get(comp.materialId)?.name || comp.materialId}
+                        </span>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => updatePkgCompQty(idx, -1)}
+                            className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700"
+                          >
+                            <Minus className="h-3.5 w-3.5" />
+                          </button>
+                          <span className="w-6 text-center text-xs font-extrabold">
+                            {comp.quantity}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => updatePkgCompQty(idx, 1)}
+                            className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPkgComponents((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="ml-0.5 flex h-7 w-7 items-center justify-center rounded-lg text-rose-600"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex gap-1.5 pt-1">
+                  <select
+                    value={addCompMatId}
+                    onChange={(e) => setAddCompMatId(e.target.value)}
+                    className="h-10 flex-1 rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-semibold"
+                  >
+                    <option value="">-- Chọn vật tư thêm vào gói --</option>
+                    {materials.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} ({MATERIAL_GROUP_LABELS[m.group]})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={!addCompMatId}
+                    onClick={addComponentToPkg}
+                    className="h-10 shrink-0 rounded-xl bg-sky-600 px-3 text-xs font-extrabold text-white disabled:opacity-40"
+                  >
+                    + Thêm
+                  </button>
+                </div>
+              </div>
+
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-600">Mô tả ngắn</label>
                 <input

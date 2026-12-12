@@ -449,6 +449,8 @@ async function applyRemoteWritesToDexie(
         db.notebook,
         db.inventory,
         db.stockMovements,
+        db.purchaseReceipts,
+        db.materialAliases,
         db.reminderCycles,
         db.mergeCandidates,
         db.settings,
@@ -807,6 +809,8 @@ export async function resolveInitialMergeChoice(
       notebook: [],
       inventory: [],
       stockMovements: [],
+      purchaseReceipts: [],
+      materialAliases: [],
       reminderCycles: [],
       mergeCandidates: [],
     };
@@ -833,6 +837,8 @@ export async function resolveInitialMergeChoice(
           db.notebook,
           db.inventory,
           db.stockMovements,
+          db.purchaseReceipts,
+          db.materialAliases,
           db.reminderCycles,
           db.mergeCandidates,
           db.settings,
@@ -840,7 +846,7 @@ export async function resolveInitialMergeChoice(
         async () => {
           await Promise.all(SYNCED_TABLE_NAMES.map((t) => db.table(t).clear()));
           for (const t of SYNCED_TABLE_NAMES) {
-            const rows = mergedFromDrive.mergedDataset[t];
+            const rows = mergedFromDrive.mergedDataset[t] ?? [];
             if (rows.length) await db.table(t).bulkPut(rows as never[]);
           }
           await db.settings.put({
