@@ -9,6 +9,7 @@ import type {
   MaterialAlias,
   ServicePackage,
   StockMovement,
+  TroubleshootingLog,
 } from '../types/models.ts';
 import { MACHINE_MODEL_PRESETS } from '../data/machinePresets.ts';
 import { formatMoney, SOURCE_LABELS } from '../utils/format.ts';
@@ -22,6 +23,7 @@ export interface DomainContextInput {
   apartments?: Apartment[];
   contacts?: Contact[];
   stockMovements?: StockMovement[];
+  troubleshootingLogs?: TroubleshootingLog[];
   businessProfile?: BusinessProfile;
   learningExamples?: AiLearningExample[];
   todayISO: string;
@@ -56,10 +58,12 @@ export function buildDomainDictionarySlice(
 ): string {
   const parts: string[] = [];
 
-  // Hồ sơ chủ app (cho tính năng giao tiếp khách)
+  // Hồ sơ chủ app (cho tính năng giao tiếp khách & phiếu dịch vụ)
   if (
     input.businessProfile &&
-    (feature === 'message_rewrite' || feature === 'customer_chat_reader')
+    (feature === 'message_rewrite' ||
+      feature === 'customer_chat_reader' ||
+      feature === 'receipt_comment')
   ) {
     const bp = input.businessProfile;
     const profLines = [

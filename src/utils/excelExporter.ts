@@ -13,6 +13,7 @@ import type {
   Referrer,
   ServicePackage,
   StockMovement,
+  TroubleshootingLog,
 } from '../types/models.ts';
 import { getVNDateParts } from './driveBackupLogic.ts';
 import {
@@ -38,6 +39,12 @@ import {
   resolveJobEffectiveRole,
   summarizeReferrers,
 } from './statsEngine.ts';
+import {
+  getEffectivePaymentStatus,
+  getJobPaidAmount,
+  getJobRemainingDebt,
+  PAYMENT_STATUS_LABELS,
+} from './paymentEngine.ts';
 import { filterAndSortNotebook, sortMessageTemplates } from './templatesNotebookLogic.ts';
 
 export interface FullExcelExportDataset {
@@ -53,6 +60,7 @@ export interface FullExcelExportDataset {
   stockMovements?: StockMovement[];
   inventory?: InventoryItem[];
   machineProducts?: MachineProduct[];
+  troubleshootingLogs?: TroubleshootingLog[];
   settings?: Pick<AppSettings, 'defaultMinStock'>;
   todayISO?: string;
 }
@@ -294,6 +302,13 @@ export function buildFullExportWorkbook(dataset: FullExcelExportDataset): XLSX.W
     'Lợi nhuận (đ)',
     'Người giới thiệu',
     'Ghi chú',
+    'TT Thanh toán',
+    'Đã thu (đ)',
+    'Còn nợ (đ)',
+    'Ngày thu',
+    'TDS vào (ppm)',
+    'TDS ra (ppm)',
+    'Nguyên nhân sự cố',
   ];
   const jobRows = sortedJobs.map((j) => {
     const apt = aptById.get(j.apartmentId);
@@ -329,11 +344,18 @@ export function buildFullExportWorkbook(dataset: FullExcelExportDataset): XLSX.W
       Number(j.profit) || 0,
       ref?.name || '',
       j.notes || '',
+      PAYMENT_STATUS_LABELS[getEffectivePaymentStatus(j)] || '',
+      getJobPaidAmount(j),
+      getJobRemainingDebt(j),
+      formatDateForExcel(j.paidDate),
+      typeof j.tdsIn === 'number' ? j.tdsIn : '',
+      typeof j.tdsOut === 'number' ? j.tdsOut : '',
+      j.actualCause || '',
     ];
   });
   XLSX.utils.book_append_sheet(
     wb,
-    createSheetFromAoA(jobHeaders, jobRows, [15, 16, 17, 20]),
+    createSheetFromAoA(jobHeaders, jobRows, [15, 16, 17, 20, 24, 25]),
     'Công việc'
   );
 
@@ -580,6 +602,38 @@ export function buildFullExportWorkbook(dataset: FullExcelExportDataset): XLSX.W
     wb,
     createSheetFromAoA(mpHeaders, mpRows, [7, 8, 9, 10, 11]),
     'Máy bán'
+  );
+
+  // 12. Sổ tay sự cố (Chặng 6B)
+  const activeTroubleLogs = (dataset.troubleshootingLogs ?? [])
+    .filter((t) => !t.deleted)
+    .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const troubleHeaders = [
+    'Ngày',
+    'Hãng máy',
+    'Model',
+    'Triệu chứng',
+    'Nguyên nhân thực tế',
+    'Cách xử lý',
+    'Vật tư đã dùng',
+    'TDS vào (ppm)',
+    'TDS ra (ppm)',
+  ];
+  const troubleRows: Array<Array<string | number>> = activeTroubleLogs.map((t) => [
+    formatDateForExcel(t.date),
+    t.brand || '',
+    t.model || '',
+    (t.symptoms ?? []).join(', '),
+    t.actualCause || '',
+    t.resolution || '',
+    (t.materialsUsed ?? []).join('; '),
+    typeof t.tdsIn === 'number' ? t.tdsIn : '',
+    typeof t.tdsOut === 'number' ? t.tdsOut : '',
+  ]);
+  XLSX.utils.book_append_sheet(
+    wb,
+    createSheetFromAoA(troubleHeaders, troubleRows),
+    'Sổ tay sự cố'
   );
 
   return wb;

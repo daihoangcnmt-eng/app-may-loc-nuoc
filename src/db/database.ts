@@ -20,6 +20,7 @@ import type {
   ReminderCycle,
   ServicePackage,
   StockMovement,
+  TroubleshootingLog,
 } from '../types/models';
 import {
   DEFAULT_MATERIALS,
@@ -79,6 +80,7 @@ export const SYNCED_TABLE_NAMES = [
   'machineProducts',
   'aiLearningExamples',
   'aiPeriodicRuns',
+  'troubleshootingLogs',
   'reminderCycles',
   'mergeCandidates',
 ] as const;
@@ -103,6 +105,7 @@ export class WaterPurifierDB extends Dexie {
   machineProducts!: EntityTable<MachineProduct, 'id'>;
   aiLearningExamples!: EntityTable<AiLearningExample, 'id'>;
   aiPeriodicRuns!: EntityTable<AiPeriodicRun, 'id'>;
+  troubleshootingLogs!: EntityTable<TroubleshootingLog, 'id'>;
   reminderCycles!: EntityTable<ReminderCycle, 'id'>;
   mergeCandidates!: EntityTable<MergeCandidate, 'id'>;
   settings!: EntityTable<AppSettings, 'id'>;
@@ -278,6 +281,31 @@ export class WaterPurifierDB extends Dexie {
       machineProducts: 'id, brand, model, machineType, status, updatedAt',
       aiLearningExamples: 'id, feature, createdAt, updatedAt',
       aiPeriodicRuns: 'id, feature, periodKey, updatedAt',
+      reminderCycles: 'id, machineId, apartmentId, coreGroup, forDueDate, updatedAt',
+      mergeCandidates: 'id, normalizedKey, resolved, updatedAt',
+      settings: 'id',
+    });
+
+    // Version 10: giữ nguyên toàn bộ dữ liệu cũ, thêm bảng troubleshootingLogs (Sổ tay sự cố - Chặng 6B)
+    this.version(10).stores({
+      apartments: 'id, project, normalizedUnitCode, ownerContactId, currentTenantContactId, updatedAt',
+      machines: 'id, apartmentId, brand, machineType, updatedAt',
+      contacts: 'id, name, phone, zaloName, role, source, referrerId, updatedAt',
+      jobs: 'id, apartmentId, machineId, contactId, status, paymentStatus, contactDate, executionDate, scheduledDate, referrerId, commissionStatus, updatedAt',
+      jobPhotos: 'id, jobId, machineId, apartmentId, category, takenAt, updatedAt',
+      materials: 'id, name, group, active, updatedAt',
+      packages: 'id, name, targetRole, isFullSet, active, updatedAt',
+      referrers: 'id, name, phone, updatedAt',
+      templates: 'id, key, updatedAt',
+      notebook: 'id, updatedAt',
+      inventory: 'id, name, materialId, updatedAt',
+      stockMovements: 'id, materialId, type, date, jobId, receiptId, updatedAt',
+      purchaseReceipts: 'id, date, supplier, updatedAt',
+      materialAliases: 'id, aliasKey, materialId, updatedAt',
+      machineProducts: 'id, brand, model, machineType, status, updatedAt',
+      aiLearningExamples: 'id, feature, createdAt, updatedAt',
+      aiPeriodicRuns: 'id, feature, periodKey, updatedAt',
+      troubleshootingLogs: 'id, jobId, machineId, apartmentId, date, updatedAt',
       reminderCycles: 'id, machineId, apartmentId, coreGroup, forDueDate, updatedAt',
       mergeCandidates: 'id, normalizedKey, resolved, updatedAt',
       settings: 'id',

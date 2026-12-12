@@ -77,6 +77,7 @@ interface AiQuickHubModalProps {
   onOpenQuickJob: (prefill?: QuickJobPrefill) => void;
   onOpenAiSettings: () => void;
   onOpenMachineConsult: () => void;
+  onOpenTroubleshooter?: (seed?: { apartmentId?: string; description?: string }) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -113,6 +114,7 @@ export function AiQuickHubModal({
   onOpenQuickJob,
   onOpenAiSettings,
   onOpenMachineConsult,
+  onOpenTroubleshooter,
   onNotify,
 }: AiQuickHubModalProps) {
   const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
@@ -1376,6 +1378,21 @@ export function AiQuickHubModal({
                     >
                       <Store className="h-3.5 w-3.5" />
                       Mở Tư vấn máy
+                    </button>
+                  ) : chatResult.intent === 'bao_hong' && onOpenTroubleshooter ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenTroubleshooter({
+                          apartmentId: chatResult.matchedApartmentId,
+                          description: chatResult.summary,
+                        });
+                      }}
+                      className="flex h-10 items-center justify-center gap-1 rounded-xl bg-amber-500 font-extrabold text-white"
+                    >
+                      <Wrench className="h-3.5 w-3.5" />
+                      Chẩn đoán sự cố
                     </button>
                   ) : (
                     <button

@@ -183,6 +183,20 @@ export type ReviewFlag =
   | 'true_thieu_hoa_hong'
   | 'nghi_nguoi_gioi_thieu';
 
+export type PaymentStatus =
+  | 'chua_thu'
+  | 'da_thu_tien_mat'
+  | 'da_chuyen_khoan'
+  | 'thu_mot_phan';
+
+export interface BankAccountConfig {
+  bankBin: string;
+  bankCode: string;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+}
+
 export interface Job extends SyncMeta {
   id: string;
   stt?: number;
@@ -225,6 +239,26 @@ export interface Job extends SyncMeta {
   soldMachineProductId?: string;
   /** ID máy đã tự động gắn vào căn hộ khi hoàn thành việc bán máy (tránh tạo trùng khi lưu lại) */
   soldMachineCreatedId?: string;
+  /** Trạng thái thanh toán (Chặng 6B). Việc cũ từ Excel không có trường này mặc định tính là Đã thu */
+  paymentStatus?: PaymentStatus;
+  /** Số tiền khách đã trả thực tế (dùng cho Thu một phần; mặc định = collectedAmount nếu đã thu đủ) */
+  paidAmount?: number;
+  /** Ngày nhận tiền (YYYY-MM-DD) */
+  paidDate?: string;
+  /** Ghi chú thanh toán / mã tham chiếu CK */
+  paymentNote?: string;
+  /** Chỉ số TDS nước đầu vào (ppm) */
+  tdsIn?: number;
+  /** Chỉ số TDS nước sau lọc (ppm) */
+  tdsOut?: number;
+  /** Triệu chứng khách báo hỏng (dùng cho Chẩn đoán sự cố & Sổ tay sự cố) */
+  symptoms?: string[];
+  /** Nguyên nhân thực tế khi đóng việc sửa chữa */
+  actualCause?: string;
+  /** Danh sách ID vật tư gợi ý cần mang khi đi sửa chữa */
+  suggestedMaterialIds?: string[];
+  /** Thời hạn/ghi chú bảo hành hiển thị trên Phiếu dịch vụ */
+  warrantyText?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -280,7 +314,8 @@ export type DefaultTemplateKey =
   | 'bao_gia'
   | 'khach_moi_chuyen_den'
   | 'xac_nhan_lich_hen'
-  | 'bao_gia_may';
+  | 'bao_gia_may'
+  | 'nhac_thanh_toan';
 
 export interface MessageTemplate extends SyncMeta {
   id: string;
@@ -294,7 +329,7 @@ export interface MessageTemplate extends SyncMeta {
   isCustom?: boolean;
 }
 
-export type JobPhotoCategory = 'truoc' | 'sau' | 'loi_cu' | 'tem_may' | 'khac';
+export type JobPhotoCategory = 'truoc' | 'sau' | 'loi_cu' | 'tem_may' | 'phieu_dich_vu' | 'khac';
 
 export interface JobPhoto extends SyncMeta {
   id: string;
@@ -393,7 +428,11 @@ export type AiFeatureKey =
   | 'bill_scanner'
   | 'machine_label_scanner'
   | 'message_rewrite'
-  | 'customer_chat_reader';
+  | 'customer_chat_reader'
+  | 'bank_transfer_reader'
+  | 'receipt_comment'
+  | 'tds_reader'
+  | 'troubleshooter';
 
 export type AiFeatureToggles = Record<AiFeatureKey, boolean>;
 
@@ -489,6 +528,24 @@ export interface MachineProduct extends SyncMeta {
   createdAt: string;
 }
 
+/** Sổ tay sự cố: lưu nguyên nhân thực tế khi đóng việc sửa chữa để AI tham khảo lần sau (Chặng 6B) */
+export interface TroubleshootingLog extends SyncMeta {
+  id: string;
+  jobId?: string;
+  machineId?: string;
+  apartmentId?: string;
+  brand?: string;
+  model?: string;
+  symptoms: string[];
+  actualCause: string;
+  resolution?: string;
+  materialsUsed?: string[];
+  tdsIn?: number;
+  tdsOut?: number;
+  date: string; // YYYY-MM-DD
+  createdAt: string;
+}
+
 export interface MergeCandidate extends SyncMeta {
   id: string;
   normalizedKey: string;
@@ -576,6 +633,14 @@ export interface AppSettings {
   syncApiKeyEnabled?: boolean;
   /** Hồ sơ cá nhân dùng chung cho tin nhắn, phiếu dịch vụ, bài đăng */
   businessProfile?: BusinessProfile;
+  /** Đã tự sao lưu JSON 1 lần trước khi nâng lên Dexie v10 (Chặng 6B) */
+  stage6bBackedUpAt?: string;
+  /** Tài khoản ngân hàng nhận tiền VietQR (đồng bộ qua sharedSettings) */
+  bankAccount?: BankAccountConfig;
+  /** Ngưỡng TDS nước ra cảnh báo kiểm tra màng RO (ppm, mặc định 50) */
+  tdsMaxThreshold?: number;
+  /** Ngưỡng tăng đột biến TDS nước ra so với lần đo trước (ppm, mặc định 20) */
+  tdsJumpThreshold?: number;
 }
 
 export interface SyncDeviceInfo {

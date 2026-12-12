@@ -41,6 +41,10 @@ const ALL_FEATURE_KEYS: AiFeatureKey[] = [
   'machine_label_scanner',
   'message_rewrite',
   'customer_chat_reader',
+  'bank_transfer_reader',
+  'receipt_comment',
+  'tds_reader',
+  'troubleshooter',
 ];
 
 const TONE_OPTIONS: Array<{ key: DefaultVoiceTone; label: string; desc: string }> = [

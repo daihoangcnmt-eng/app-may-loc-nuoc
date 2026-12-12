@@ -15,11 +15,16 @@ import { getLocalDeviceId, newUUID } from '../utils/uuid';
 import { appendAiCallLog, buildPrunedLearningExamples } from './aiLogs';
 import { buildDomainDictionarySlice } from './domainDictionary';
 import { normalizeAliasKey } from './moneyParserVN';
+import { computeInventorySnapshot } from '../utils/inventoryEngine';
 import {
+  buildBankTransferReaderPrompt,
   buildBillScannerPrompt,
   buildCustomerChatPrompt,
   buildMachineLabelPrompt,
   buildMessageRewritePrompt,
+  buildReceiptCommentPrompt,
+  buildTdsReaderPrompt,
+  buildTroubleshooterPrompt,
   buildVoiceQuickEntryPrompt,
 } from './prompts';
 import {
@@ -31,23 +36,35 @@ import {
   type AIProvider,
 } from './provider';
 import {
+  BANK_TRANSFER_SCHEMA,
   BILL_SCANNER_SCHEMA,
   buildBillReconciliationPreview,
   CUSTOMER_CHAT_SCHEMA,
   MACHINE_LABEL_SCHEMA,
   MESSAGE_REWRITE_SCHEMA,
+  RECEIPT_COMMENT_SCHEMA,
+  TDS_READER_SCHEMA,
+  TROUBLESHOOTER_SCHEMA,
   validateAndEnrichCustomerChatJSON,
   validateAndEnrichMachineLabelJSON,
+  validateAndFilterTroubleshooterJSON,
+  validateBankTransferJSON,
   validateBillScannerJSON,
   validateMessageRewriteJSON,
+  validateReceiptCommentJSON,
+  validateTdsPhotoJSON,
   validateVoiceQuickEntryJSON,
   VOICE_QUICK_ENTRY_SCHEMA,
+  type BankTransferScanResult,
   type BillPreviewLine,
   type BillReconciliationPreview,
   type CustomerChatAnalysisResult,
   type MachineLabelScanResult,
   type MessageRewriteResult,
   type MessageRewriteStyle,
+  type ReceiptCommentResult,
+  type TdsPhotoScanResult,
+  type TroubleshooterResult,
   type VoiceQuickEntryResult,
 } from './schemas';
 
@@ -57,6 +74,10 @@ export const DEFAULT_AI_FEATURES: AiFeatureToggles = {
   machine_label_scanner: true,
   message_rewrite: true,
   customer_chat_reader: true,
+  bank_transfer_reader: true,
+  receipt_comment: true,
+  tds_reader: true,
+  troubleshooter: true,
 };
 
 export function getEffectiveAiFeatures(settings?: AppSettings): AiFeatureToggles {
@@ -606,6 +627,270 @@ export async function runCustomerChatReaderAI(params: {
         : new AiFriendlyError('invalid_json', err instanceof Error ? err.message : String(err));
     appendAiCallLog({
       feature: 'customer_chat_reader',
+      model,
+      ok: false,
+      durationMs: 0,
+      summary: friendly.message,
+      errorCode: friendly.code,
+    });
+    throw friendly;
+  }
+}
+
+// =========================================================================
+// 6. AI ĐỌC ẢNH CHUYỂN KHOẢN NGÂN HÀNG (CHẶNG 6B #3)
+// =========================================================================
+export async function runBankTransferReaderAI(params: {
+  image: AiInlineMediaPart;
+  provider?: AIProvider;
+}): Promise<BankTransferScanResult> {
+  const provider = params.provider ?? defaultAiProvider;
+  const { apiKey, model } = await getAiRuntimeConfig(false);
+  const learningExamples = await db.aiLearningExamples.filter((x) => !x.deleted).toArray();
+  const today = todayISO();
+
+  const domainContext = buildDomainDictionarySlice('bank_transfer_reader', {
+    learningExamples,
+    todayISO: today,
+  });
+  const prompt = buildBankTransferReaderPrompt({ todayISO: today, domainContext });
+
+  try {
+    const res = await provider.generateStructuredJSON({
+      apiKey,
+      model,
+      prompt,
+      media: [params.image],
+      responseSchema: BANK_TRANSFER_SCHEMA,
+      temperature: 0.1,
+    });
+    const parsed = validateBankTransferJSON(res.json);
+    appendAiCallLog({
+      feature: 'bank_transfer_reader',
+      model: res.modelUsed,
+      ok: true,
+      durationMs: res.durationMs,
+      summary: `CK ${parsed.amount.toLocaleString('vi-VN')}đ${parsed.content ? ` — ${parsed.content.slice(0, 40)}` : ''}`,
+    });
+    return parsed;
+  } catch (err) {
+    const friendly =
+      err instanceof AiFriendlyError
+        ? err
+        : new AiFriendlyError('invalid_json', err instanceof Error ? err.message : String(err));
+    appendAiCallLog({
+      feature: 'bank_transfer_reader',
+      model,
+      ok: false,
+      durationMs: 0,
+      summary: friendly.message,
+      errorCode: friendly.code,
+    });
+    throw friendly;
+  }
+}
+
+// =========================================================================
+// 7. AI ĐỌC BÚT ĐO TDS TỪ ẢNH (CHẶNG 6B #5)
+// =========================================================================
+export async function runTdsReaderAI(params: {
+  image: AiInlineMediaPart;
+  provider?: AIProvider;
+}): Promise<TdsPhotoScanResult> {
+  const provider = params.provider ?? defaultAiProvider;
+  const { apiKey, model } = await getAiRuntimeConfig(false);
+  const prompt = buildTdsReaderPrompt();
+
+  try {
+    const res = await provider.generateStructuredJSON({
+      apiKey,
+      model,
+      prompt,
+      media: [params.image],
+      responseSchema: TDS_READER_SCHEMA,
+      temperature: 0.1,
+    });
+    const parsed = validateTdsPhotoJSON(res.json);
+    appendAiCallLog({
+      feature: 'tds_reader',
+      model: res.modelUsed,
+      ok: true,
+      durationMs: res.durationMs,
+      summary: `TDS đọc được: ${parsed.tdsOut ?? parsed.singleReading ?? parsed.tdsIn ?? '?'} ppm`,
+    });
+    return parsed;
+  } catch (err) {
+    const friendly =
+      err instanceof AiFriendlyError
+        ? err
+        : new AiFriendlyError('invalid_json', err instanceof Error ? err.message : String(err));
+    appendAiCallLog({
+      feature: 'tds_reader',
+      model,
+      ok: false,
+      durationMs: 0,
+      summary: friendly.message,
+      errorCode: friendly.code,
+    });
+    throw friendly;
+  }
+}
+
+// =========================================================================
+// 8. AI VIẾT NHẬN XÉT TÌNH TRẠNG MÁY TRÊN PHIẾU DỊCH VỤ (CHẶNG 6B #4)
+// =========================================================================
+export async function runReceiptCommentAI(params: {
+  machineLabel: string;
+  replacedSummary: string;
+  tdsIn?: number;
+  tdsOut?: number;
+  notes?: string;
+  provider?: AIProvider;
+}): Promise<ReceiptCommentResult> {
+  const provider = params.provider ?? defaultAiProvider;
+  const { settings, apiKey, model } = await getAiRuntimeConfig(false);
+  const learningExamples = await db.aiLearningExamples.filter((x) => !x.deleted).toArray();
+
+  const domainContext = buildDomainDictionarySlice('receipt_comment', {
+    businessProfile: settings.businessProfile,
+    learningExamples,
+    todayISO: todayISO(),
+  });
+  const prompt = buildReceiptCommentPrompt({
+    machineLabel: params.machineLabel,
+    replacedSummary: params.replacedSummary,
+    tdsIn: params.tdsIn,
+    tdsOut: params.tdsOut,
+    notes: params.notes,
+    domainContext,
+  });
+
+  try {
+    const res = await provider.generateStructuredJSON({
+      apiKey,
+      model,
+      prompt,
+      responseSchema: RECEIPT_COMMENT_SCHEMA,
+      temperature: 0.3,
+    });
+    const parsed = validateReceiptCommentJSON(res.json);
+    parsed.comment = cleanMessageText(parsed.comment);
+    appendAiCallLog({
+      feature: 'receipt_comment',
+      model: res.modelUsed,
+      ok: true,
+      durationMs: res.durationMs,
+      summary: parsed.comment.slice(0, 70),
+    });
+    return parsed;
+  } catch (err) {
+    const friendly =
+      err instanceof AiFriendlyError
+        ? err
+        : new AiFriendlyError('invalid_json', err instanceof Error ? err.message : String(err));
+    appendAiCallLog({
+      feature: 'receipt_comment',
+      model,
+      ok: false,
+      durationMs: 0,
+      summary: friendly.message,
+      errorCode: friendly.code,
+    });
+    throw friendly;
+  }
+}
+
+// =========================================================================
+// 9. AI CHẨN ĐOÁN SỰ CỐ & GỢI Ý VẬT TƯ NÊN MANG (CHẶNG 6B #6)
+// =========================================================================
+export async function runTroubleshooterAI(params: {
+  symptoms: string[];
+  description?: string;
+  machineInfo?: string;
+  coreAgesInfo?: string;
+  machineHistory?: string;
+  provider?: AIProvider;
+}): Promise<TroubleshooterResult> {
+  const provider = params.provider ?? defaultAiProvider;
+  const { settings, apiKey, model } = await getAiRuntimeConfig(false);
+  const [materials, stockMovements, inventory, troubleLogs, learningExamples] = await Promise.all([
+    db.materials.filter((x) => !x.deleted).toArray(),
+    db.stockMovements.filter((x) => !x.deleted).toArray(),
+    db.inventory.filter((x) => !x.deleted).toArray(),
+    db.troubleshootingLogs.filter((x) => !x.deleted).toArray(),
+    db.aiLearningExamples.filter((x) => !x.deleted).toArray(),
+  ]);
+
+  const today = todayISO();
+  const stockSnap = computeInventorySnapshot({
+    materials,
+    stockMovements,
+    inventory,
+    settings,
+    todayISO: today,
+  });
+  const stockByMaterialId = new Map(stockSnap.items.map((it) => [it.material.id, it.stockQty]));
+
+  const activeMats = materials.filter((m) => m.active);
+  const catalogWithStock = activeMats
+    .map(
+      (m) =>
+        `- id="${m.id}" | tên="${m.name}" | nhóm=${m.group} | tồn kho=${stockByMaterialId.get(m.id) ?? 0}`
+    )
+    .join('\n');
+
+  const pastTroubleshootingLogs = troubleLogs
+    .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+    .slice(0, 15)
+    .map(
+      (l) =>
+        `- [${l.date}] ${[l.brand, l.model].filter(Boolean).join(' ') || 'Máy RO'}: Triệu chứng (${(l.symptoms ?? []).join(', ')}) => Nguyên nhân thực tế: ${l.actualCause}${l.materialsUsed?.length ? ` | Đã dùng: ${l.materialsUsed.join(', ')}` : ''}`
+    )
+    .join('\n');
+
+  const domainContext = buildDomainDictionarySlice('troubleshooter', {
+    learningExamples,
+    todayISO: today,
+  });
+
+  const prompt = buildTroubleshooterPrompt({
+    symptoms: params.symptoms,
+    description: params.description,
+    machineInfo: params.machineInfo,
+    coreAgesInfo: params.coreAgesInfo,
+    machineHistory: params.machineHistory,
+    pastTroubleshootingLogs,
+    catalogWithStock,
+    domainContext,
+  });
+
+  try {
+    const res = await provider.generateStructuredJSON({
+      apiKey,
+      model,
+      prompt,
+      responseSchema: TROUBLESHOOTER_SCHEMA,
+      temperature: 0.2,
+    });
+    const parsed = validateAndFilterTroubleshooterJSON(res.json, {
+      materials: activeMats,
+      stockByMaterialId,
+    });
+    appendAiCallLog({
+      feature: 'troubleshooter',
+      model: res.modelUsed,
+      ok: true,
+      durationMs: res.durationMs,
+      summary: `${params.symptoms[0] || 'Sự cố'}: ${parsed.causes.length} nguyên nhân, ${parsed.recommendedMaterials.length} vật tư`,
+    });
+    return parsed;
+  } catch (err) {
+    const friendly =
+      err instanceof AiFriendlyError
+        ? err
+        : new AiFriendlyError('invalid_json', err instanceof Error ? err.message : String(err));
+    appendAiCallLog({
+      feature: 'troubleshooter',
       model,
       ok: false,
       durationMs: 0,

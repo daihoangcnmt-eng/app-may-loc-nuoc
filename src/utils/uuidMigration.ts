@@ -18,6 +18,7 @@ import type {
   ReminderCycle,
   ServicePackage,
   StockMovement,
+  TroubleshootingLog,
 } from '../types/models.ts';
 import { DEFAULT_MATERIALS, DEFAULT_PACKAGES, DEFAULT_TEMPLATES } from '../data/defaultCatalog.ts';
 import { isUUID, newUUID } from './uuid.ts';
@@ -44,6 +45,7 @@ export interface SyncTablesDataset {
   machineProducts?: MachineProduct[];
   aiLearningExamples?: AiLearningExample[];
   aiPeriodicRuns?: AiPeriodicRun[];
+  troubleshootingLogs?: TroubleshootingLog[];
   reminderCycles: ReminderCycle[];
   mergeCandidates: MergeCandidate[];
 }

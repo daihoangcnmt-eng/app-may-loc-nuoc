@@ -313,6 +313,38 @@ export function StatsView({ onOpenQuickJob, onNotify }: StatsViewProps) {
           </button>
         </div>
 
+        {/* Đã thu / Chưa thu trong kỳ (Chặng 6B) */}
+        <div className="grid grid-cols-2 gap-2">
+          <div className="rounded-2xl bg-emerald-500/25 px-3 py-2 text-left">
+            <div className="text-[10px] font-semibold text-emerald-100">Thực tế đã thu</div>
+            <div className="mt-0.5 text-sm font-black text-white">
+              {formatMoney(stats.paidRevenue)}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              openDrilldown(
+                `Chưa thu tiền • ${periodLabel}`,
+                stats.unpaidJobs,
+                `${stats.unpaidJobs.length} việc còn công nợ`
+              )
+            }
+            className={`rounded-2xl px-3 py-2 text-left ${
+              stats.unpaidRevenue > 0
+                ? 'bg-rose-500/90 text-white active:bg-rose-600'
+                : 'bg-white/15 text-sky-100'
+            }`}
+          >
+            <div className="text-[10px] font-semibold">
+              Chưa thu ({stats.unpaidJobs.length} việc)
+            </div>
+            <div className="mt-0.5 text-sm font-black">
+              {formatMoney(stats.unpaidRevenue)}
+            </div>
+          </button>
+        </div>
+
         <div className="grid grid-cols-3 gap-2">
           <button
             type="button"

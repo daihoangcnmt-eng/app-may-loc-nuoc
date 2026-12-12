@@ -19,6 +19,7 @@ import {
   MessageCircle,
   MessageSquareText,
   Package,
+  QrCode,
   RefreshCw,
   Share2,
   ShieldAlert,
@@ -27,6 +28,7 @@ import {
   Sparkles,
   Store,
   Upload,
+  Wallet,
   Wrench,
 } from 'lucide-react';
 import { db, notifyLocalDataMutated } from '../db/database';
@@ -101,12 +103,16 @@ import {
   getCurrentMonthAiUsage,
   loadAiLogs,
 } from '../ai/aiLogs';
+import { computeReceivablesSummary } from '../utils/paymentEngine';
+import { findBankByBin, isBankAccountConfigured, VIETNAM_BANKS } from '../utils/vietqr';
 
 interface SettingsViewProps {
   storageStatus: StorageProtectionStatus;
   urgentReviewCount: number;
+  unpaidJobsCount: number;
   onStorageStatusChange: (status: StorageProtectionStatus) => void;
   onOpenReview: () => void;
+  onOpenReceivables: () => void;
   onOpenInventory: () => void;
   onOpenMachineCatalog: () => void;
   onOpenAiSettings: () => void;
@@ -121,8 +127,10 @@ interface SettingsViewProps {
 export function SettingsView({
   storageStatus,
   urgentReviewCount,
+  unpaidJobsCount,
   onStorageStatusChange,
   onOpenReview,
+  onOpenReceivables,
   onOpenInventory,
   onOpenMachineCatalog,
   onOpenAiSettings,
@@ -214,8 +222,18 @@ export function SettingsView({
     };
   }, []);
 
+  const receivablesSummaryMini = useLiveQuery(async () => {
+    const [allJobs, allApts, allCts] = await Promise.all([
+      db.jobs.filter((x) => !x.deleted).toArray(),
+      db.apartments.filter((x) => !x.deleted).toArray(),
+      db.contacts.filter((x) => !x.deleted).toArray(),
+    ]);
+    return computeReceivablesSummary({ jobs: allJobs, apartments: allApts, contacts: allCts });
+  }, []) ?? { items: [], totalUnpaidAmount: 0, totalJobs: 0 };
+
   const [showSafetyGuide, setShowSafetyGuide] = useState(false);
   const [showRulesEditor, setShowRulesEditor] = useState(false);
+  const [showBankEditor, setShowBankEditor] = useState(false);
   const [showScheduleEditor, setShowScheduleEditor] = useState(false);
   const [showZaloSettings, setShowZaloSettings] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -420,6 +438,42 @@ export function SettingsView({
   const [commFixed, setCommFixed] = useState(String(settings.commissionFixedDefault));
   const [commPercent, setCommPercent] = useState(String(settings.commissionPercentDefault));
   const [defaultMinStock, setDefaultMinStock] = useState(String(settings.defaultMinStock ?? 2));
+  const [tdsMaxThreshold, setTdsMaxThreshold] = useState(String(settings.tdsMaxThreshold ?? 50));
+  const [tdsJumpThreshold, setTdsJumpThreshold] = useState(String(settings.tdsJumpThreshold ?? 20));
+  const [bankBin, setBankBin] = useState(settings.bankAccount?.bankBin ?? '970436');
+  const [bankAccountNumber, setBankAccountNumber] = useState(settings.bankAccount?.accountNumber ?? '');
+  const [bankAccountName, setBankAccountName] = useState(settings.bankAccount?.accountName ?? '');
+
+  function openBankEditor() {
+    setBankBin(settings.bankAccount?.bankBin ?? '970436');
+    setBankAccountNumber(settings.bankAccount?.accountNumber ?? '');
+    setBankAccountName(settings.bankAccount?.accountName ?? '');
+    setShowBankEditor((v) => !v);
+  }
+
+  async function saveBankAccount() {
+    const acc = bankAccountNumber.replace(/\s+/g, '').trim();
+    const bankObj = findBankByBin(bankBin) ?? VIETNAM_BANKS[0];
+    await db.settings.put({
+      ...DEFAULT_SETTINGS,
+      ...settings,
+      id: 'main',
+      bankAccount: acc
+        ? {
+            bankBin: bankObj.bin,
+            bankCode: bankObj.code,
+            bankName: bankObj.name,
+            accountNumber: acc,
+            accountName: bankAccountName.trim().toUpperCase(),
+          }
+        : undefined,
+      sharedSettingsUpdatedAt: new Date().toISOString(),
+      sharedSettingsDeviceId: getLocalDeviceId(),
+    });
+    notifyLocalDataMutated('settings');
+    setShowBankEditor(false);
+    onNotify(acc ? `Đã lưu tài khoản nhận tiền ${bankObj.name}!` : 'Đã xóa tài khoản nhận tiền.');
+  }
 
   function openRules() {
     setThoMonths(String(settings.coreMonths.loi_tho));
@@ -431,6 +485,8 @@ export function SettingsView({
     setCommFixed(String(settings.commissionFixedDefault));
     setCommPercent(String(settings.commissionPercentDefault));
     setDefaultMinStock(String(settings.defaultMinStock ?? 2));
+    setTdsMaxThreshold(String(settings.tdsMaxThreshold ?? 50));
+    setTdsJumpThreshold(String(settings.tdsJumpThreshold ?? 20));
     setShowRulesEditor((v) => !v);
   }
 
@@ -449,6 +505,8 @@ export function SettingsView({
       commissionFixedDefault: Math.max(0, Number(commFixed) || 45000),
       commissionPercentDefault: Math.max(0, Math.min(100, Number(commPercent) || 15)),
       defaultMinStock: Math.max(0, Math.round(Number(defaultMinStock) || 0)),
+      tdsMaxThreshold: Math.max(10, Math.round(Number(tdsMaxThreshold) || 50)),
+      tdsJumpThreshold: Math.max(5, Math.round(Number(tdsJumpThreshold) || 20)),
       sharedSettingsUpdatedAt: new Date().toISOString(),
       sharedSettingsDeviceId: getLocalDeviceId(),
     });
@@ -864,6 +922,44 @@ export function SettingsView({
       <section className="rounded-3xl border border-slate-200 bg-white divide-y divide-slate-100 overflow-hidden shadow-xs">
         <button
           type="button"
+          onClick={onOpenReceivables}
+          className="flex min-h-[68px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
+                unpaidJobsCount > 0
+                  ? 'bg-rose-100 text-rose-700'
+                  : 'bg-emerald-100 text-emerald-700'
+              }`}
+            >
+              <Wallet className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-slate-900">Chưa thu tiền</span>
+                {unpaidJobsCount > 0 ? (
+                  <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-extrabold text-white">
+                    {unpaidJobsCount}
+                  </span>
+                ) : (
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                    Thu đủ ✓
+                  </span>
+                )}
+              </div>
+              <div className="text-xs text-slate-500 truncate">
+                {receivablesSummaryMini.totalUnpaidAmount > 0
+                  ? `Còn nợ ${formatMoney(receivablesSummaryMini.totalUnpaidAmount)} • QR thu tiền & AI đọc ảnh CK`
+                  : 'Không có công nợ • Bấm để xem hoặc đọc ảnh chuyển khoản AI'}
+              </div>
+            </div>
+          </div>
+          <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+        </button>
+
+        <button
+          type="button"
           onClick={onOpenReview}
           className="flex min-h-[68px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
         >
@@ -1269,6 +1365,34 @@ export function SettingsView({
               </p>
             </div>
 
+            <div>
+              <div className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">
+                Ngưỡng cảnh báo TDS nước ra (kiểm tra màng RO)
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="mb-1 block text-xs text-slate-600">Vượt quá (ppm)</label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    value={tdsMaxThreshold}
+                    onChange={(e) => setTdsMaxThreshold(e.target.value)}
+                    className="h-11 w-full rounded-xl border border-slate-300 px-3 text-center font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-slate-600">Tăng đột biến (+ppm)</label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    value={tdsJumpThreshold}
+                    onChange={(e) => setTdsJumpThreshold(e.target.value)}
+                    className="h-11 w-full rounded-xl border border-slate-300 px-3 text-center font-bold"
+                  />
+                </div>
+              </div>
+            </div>
+
             <button
               type="button"
               onClick={saveRules}
@@ -1276,6 +1400,82 @@ export function SettingsView({
             >
               <CheckCircle2 className="h-5 w-5" />
               Lưu cài đặt
+            </button>
+          </div>
+        )}
+      </section>
+
+      {/* Cài đặt Tài khoản ngân hàng nhận tiền VietQR (Chặng 6B) */}
+      <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs">
+        <button
+          type="button"
+          onClick={openBankEditor}
+          className="flex w-full items-center justify-between text-left"
+        >
+          <div className="flex items-center gap-3">
+            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-sky-50 text-sky-700">
+              <QrCode className="h-5 w-5" />
+            </span>
+            <div>
+              <div className="font-bold text-slate-900">Tài khoản nhận tiền (VietQR)</div>
+              <div className="text-xs text-slate-500">
+                {isBankAccountConfigured(settings.bankAccount)
+                  ? `${settings.bankAccount!.bankName} • ${settings.bankAccount!.accountNumber} • ${settings.bankAccount!.accountName}`
+                  : 'Chưa cài đặt — nhập để tạo QR chuyển khoản offline'}
+              </div>
+            </div>
+          </div>
+          <ChevronDown
+            className={`h-5 w-5 text-slate-400 transition-transform ${showBankEditor ? 'rotate-180' : ''}`}
+          />
+        </button>
+
+        {showBankEditor && (
+          <div className="mt-4 space-y-3 border-t border-slate-100 pt-4">
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-600">Ngân hàng</label>
+              <select
+                value={bankBin}
+                onChange={(e) => setBankBin(e.target.value)}
+                className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-900"
+              >
+                {VIETNAM_BANKS.map((b) => (
+                  <option key={b.bin} value={b.bin}>
+                    {b.name} ({b.code})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-600">Số tài khoản</label>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={bankAccountNumber}
+                onChange={(e) => setBankAccountNumber(e.target.value)}
+                placeholder="Nhập số tài khoản nhận tiền"
+                className="h-11 w-full rounded-xl border border-slate-300 px-3 text-sm font-bold"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-600">
+                Tên chủ tài khoản (không dấu)
+              </label>
+              <input
+                type="text"
+                value={bankAccountName}
+                onChange={(e) => setBankAccountName(e.target.value)}
+                placeholder="VD: NGUYEN VAN A"
+                className="h-11 w-full rounded-xl border border-slate-300 px-3 text-sm font-bold uppercase"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={saveBankAccount}
+              className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-sky-600 text-sm font-extrabold text-white active:bg-sky-700"
+            >
+              <CheckCircle2 className="h-5 w-5" />
+              Lưu tài khoản VietQR
             </button>
           </div>
         )}

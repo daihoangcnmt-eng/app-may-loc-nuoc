@@ -8,6 +8,7 @@ import type {
   Referrer,
   ServicePackage,
 } from '../types/models.ts';
+import { getJobPaidAmount, getJobRemainingDebt } from './paymentEngine.ts';
 
 export type CommissionSettingsSlice = Pick<
   AppSettings,
@@ -288,6 +289,12 @@ export interface PeriodStatsResult {
   periodKey: string; // YYYY-MM hoặc YYYY
   jobCount: number;
   revenue: number;
+  /** Tiền thực tế đã thu trong kỳ (Chặng 6B) */
+  paidRevenue: number;
+  /** Tiền còn chưa thu / công nợ trong kỳ (Chặng 6B) */
+  unpaidRevenue: number;
+  /** Danh sách các việc Đã xong trong kỳ còn chưa thu đủ tiền */
+  unpaidJobs: Job[];
   cost: number;
   commission: number;
   profit: number;
@@ -394,11 +401,14 @@ export function computePeriodStats(params: {
     .sort((a, b) => getJobStatsDate(b).localeCompare(getJobStatsDate(a)));
 
   let revenue = 0;
+  let paidRevenue = 0;
+  let unpaidRevenue = 0;
   let cost = 0;
   let commission = 0;
   let profit = 0;
 
   const commissionJobs: Job[] = [];
+  const unpaidJobs: Job[] = [];
   const newCustomerJobs: Job[] = [];
   const returningCustomerJobs: Job[] = [];
   const machineSaleJobs: Job[] = [];
@@ -413,6 +423,11 @@ export function computePeriodStats(params: {
 
   for (const job of periodDoneJobs) {
     revenue += job.collectedAmount || 0;
+    const paid = getJobPaidAmount(job);
+    const rem = getJobRemainingDebt(job);
+    paidRevenue += paid;
+    unpaidRevenue += rem;
+    if (rem > 0) unpaidJobs.push(job);
     cost += job.totalCost || 0;
     commission += job.commissionAmount || 0;
     profit += job.profit || 0;
@@ -487,6 +502,9 @@ export function computePeriodStats(params: {
     periodKey,
     jobCount: totalCount,
     revenue,
+    paidRevenue,
+    unpaidRevenue,
+    unpaidJobs,
     cost,
     commission,
     profit,

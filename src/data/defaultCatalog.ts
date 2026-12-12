@@ -43,6 +43,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   zaloUnitFormat: 'normalized',
   zaloOpenMethodWithPhone: 'C',
   zaloOpenMethodNoPhone: 'E',
+  tdsMaxThreshold: 50,
+  tdsJumpThreshold: 20,
   defaultDurations: { ...DEFAULT_SERVICE_DURATIONS },
   workingHours: {
     mon: { ...DEFAULT_WORKING_HOURS.mon },
@@ -237,5 +239,12 @@ export const DEFAULT_TEMPLATES: MessageTemplate[] = [
     title: 'Báo giá máy lọc nước',
     description: 'Dùng khi tư vấn bán máy mới — chèn tên máy, giá bán, bảo hành, thông số & link tham khảo.',
     body: 'Chào anh/chị {ten}, em gửi thông tin mẫu máy lọc nước phù hợp nhu cầu nhà mình:\n- Mẫu máy: {ten_may}\n- Thông số nổi bật: {thong_so}\n- Bảo hành: {bao_hanh}\n- Giá trọn gói giao lắp tận nhà: {gia_ban}\n- Link tham khảo: {link_web}\nAnh/chị xem ưng mẫu này nhắn em sắp lịch giao lắp tận nơi ạ!',
+  },
+  {
+    id: 'tpl_nhac_thanh_toan',
+    key: 'nhac_thanh_toan',
+    title: 'Nhắc thanh toán (lịch sự)',
+    description: 'Nhắn khách / chủ nhà thanh toán phần tiền dịch vụ còn chưa thu.',
+    body: 'Chào anh/chị {ten}, em cảm ơn anh/chị đã tin tưởng sử dụng dịch vụ máy lọc nước căn {ma_can} ({du_an}) ngày {ngay} ạ.\nEm xin phép gửi lại số tiền còn cần thanh toán là {so_tien_con_no}.\n{thong_tin_ck}\nKhi nào tiện anh/chị chuyển giúp em và nhắn lại để em xác nhận nhé. Em cảm ơn anh/chị nhiều ạ!',
   },
 ];

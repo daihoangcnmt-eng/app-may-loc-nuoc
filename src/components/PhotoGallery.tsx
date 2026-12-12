@@ -18,7 +18,7 @@ interface PhotoGalleryProps {
   onNotify: (msg: string) => void;
 }
 
-const ALL_CATEGORIES: JobPhotoCategory[] = ['truoc', 'sau', 'loi_cu', 'tem_may', 'khac'];
+const ALL_CATEGORIES: JobPhotoCategory[] = ['truoc', 'sau', 'loi_cu', 'tem_may', 'phieu_dich_vu', 'khac'];
 
 function LazyPhotoImg({
   photo,

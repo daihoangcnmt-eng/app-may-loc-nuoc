@@ -53,6 +53,7 @@ import {
   type CoreDueEvaluation,
   type DueBucket,
 } from '../utils/dueEngine';
+import { evaluateMachineTdsHealth } from '../utils/tdsEngine';
 import {
   CORE_GROUP_LABELS,
   formatDateVN,
@@ -1058,6 +1059,16 @@ export function ApartmentDetailView({
             {aptMachines.map((machine, mIdx) => {
               const evals = coreSummary.evaluationsByMachine.get(machine.id) ?? [];
               const missingAny = evals.some((ev) => ev.bucket === 'thieu_moc');
+              const tdsHealth = evaluateMachineTdsHealth({
+                machineId: machine.id,
+                jobs: aptJobs,
+                settings,
+              });
+              const tdsMax = Math.max(
+                60,
+                settings.tdsMaxThreshold ?? 50,
+                ...tdsHealth.readings.map((r) => r.tdsOut ?? 0)
+              );
 
               return (
                 <div
@@ -1167,6 +1178,57 @@ export function ApartmentDetailView({
                       </div>
                     ))}
                   </div>
+
+                  {/* Biểu đồ chỉ số TDS qua các lần đo & Cảnh báo màng RO (Chặng 6B) */}
+                  {tdsHealth.readings.length > 0 && (
+                    <div className="rounded-2xl border border-cyan-200 bg-cyan-50/60 p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5 text-xs font-extrabold text-cyan-900">
+                          <Droplets className="h-3.5 w-3.5 text-cyan-600" />
+                          Lịch sử chỉ số TDS ({tdsHealth.readings.length} lần)
+                        </span>
+                        {tdsHealth.needsRoCheck && (
+                          <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
+                            {tdsHealth.warningLabel}
+                          </span>
+                        )}
+                      </div>
+
+                      {tdsHealth.warningDetail && (
+                        <p className="rounded-xl bg-rose-50 border border-rose-200 px-2.5 py-1.5 text-[11px] font-semibold text-rose-800">
+                          {tdsHealth.warningDetail} {tdsHealth.consultationSuggestion}
+                        </p>
+                      )}
+
+                      {/* Biểu đồ cột TDS nước ra qua các lần */}
+                      <div className="flex items-end gap-2 overflow-x-auto pt-2 pb-1">
+                        {tdsHealth.readings.slice(-8).map((pt) => {
+                          const outVal = pt.tdsOut ?? 0;
+                          const pct = Math.max(12, Math.min(100, Math.round((outVal / tdsMax) * 100)));
+                          const isHigh = outVal > (settings.tdsMaxThreshold ?? 50);
+                          return (
+                            <div key={pt.jobId} className="flex min-w-[44px] flex-col items-center gap-0.5">
+                              <span className={`text-[10px] font-black ${isHigh ? 'text-rose-600' : 'text-cyan-800'}`}>
+                                {pt.tdsOut !== undefined ? `${pt.tdsOut}` : '—'}
+                              </span>
+                              <div className="flex h-14 w-6 items-end rounded-md bg-white/80 p-0.5 border border-cyan-100">
+                                <div
+                                  style={{ height: `${pct}%` }}
+                                  className={`w-full rounded-xs ${isHigh ? 'bg-rose-500' : 'bg-cyan-500'}`}
+                                />
+                              </div>
+                              <span className="text-[9px] font-semibold text-slate-500">
+                                {formatDateVN(pt.date).slice(0, 5)}
+                              </span>
+                              {pt.tdsIn !== undefined && (
+                                <span className="text-[9px] text-slate-400">Vào {pt.tdsIn}</span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Nút chung Nhập mốc thay lõi */}
                   <button

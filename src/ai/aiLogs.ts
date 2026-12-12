@@ -12,6 +12,10 @@ export const AI_FEATURE_LABELS: Record<AiFeatureKey, string> = {
   machine_label_scanner: 'Chụp tem máy / lõi lọc',
   message_rewrite: 'Viết lại tin nhắn Zalo',
   customer_chat_reader: 'Đọc tin khách & gợi ý trả lời',
+  bank_transfer_reader: 'Đọc ảnh chuyển khoản ngân hàng',
+  receipt_comment: 'Nhận xét tình trạng máy trên phiếu',
+  tds_reader: 'Đọc chỉ số bút đo TDS từ ảnh',
+  troubleshooter: 'Chẩn đoán sự cố & vật tư nên mang',
 };
 
 export interface AiCallLogEntry {

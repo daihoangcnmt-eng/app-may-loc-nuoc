@@ -109,6 +109,7 @@ export const JOB_PHOTO_CATEGORY_LABELS: Record<JobPhotoCategory, string> = {
   sau: 'Sau khi làm',
   loi_cu: 'Lõi cũ',
   tem_may: 'Tem máy',
+  phieu_dich_vu: 'Phiếu dịch vụ',
   khac: 'Khác',
 };
 

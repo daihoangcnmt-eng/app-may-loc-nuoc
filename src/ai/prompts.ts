@@ -139,3 +139,89 @@ QUY TẮC BẮT BUỘC:
 
 ${params.domainContext}`;
 }
+
+export function buildBankTransferReaderPrompt(params: {
+  todayISO: string;
+  domainContext: string;
+}): string {
+  return `Bạn là trợ lý kế toán đọc ảnh chụp màn hình chuyển khoản / biến động số dư ngân hàng Việt Nam. Hôm nay là ngày ${params.todayISO}.
+
+NHIỆM VỤ: Trích xuất chính xác thông tin từ ảnh chuyển khoản trả về JSON:
+1. "amount": số tiền giao dịch tính bằng VNĐ (số nguyên dương, ví dụ 450000).
+2. "content": nguyên văn nội dung chuyển khoản / lời nhắn (giữ nguyên mã căn nếu có, ví dụ "A2.23.08 12/12").
+3. "transferDateISO": ngày giao dịch dạng YYYY-MM-DD (nếu ảnh chỉ có dd/mm thì lấy năm của ${params.todayISO}).
+4. "transferTimeHHmm": giờ giao dịch HH:mm (nếu thấy).
+5. "senderName": tên người chuyển tiền (nếu thấy).
+6. "bankName": tên ngân hàng (nếu thấy).
+7. "referenceCode": mã giao dịch (nếu thấy).
+8. Nếu ảnh mờ hoặc ô nào không chắc chắn, liệt kê tên trường vào "uncertainFields".
+
+${params.domainContext}`;
+}
+
+export function buildTdsReaderPrompt(): string {
+  return `Bạn là trợ lý kỹ thuật đọc con số hiển thị trên màn hình bút đo TDS (đơn vị ppm).
+- Nếu ảnh chụp 1 màn hình bút đo: trả số nguyên vào "singleReading" (lưu ý nếu màn hình có ký hiệu "x10" thì nhân 10).
+- Nếu ảnh chụp 2 bút hoặc có ghi chú rõ đầu vào / đầu ra: điền "tdsIn" (nước vào) và "tdsOut" (nước sau lọc).
+- Nếu ảnh mờ hoặc màn hình lóa không rõ số, ghi tên trường vào "uncertainFields".
+Trả về JSON đúng schema.`;
+}
+
+export function buildReceiptCommentPrompt(params: {
+  machineLabel: string;
+  replacedSummary: string;
+  tdsIn?: number;
+  tdsOut?: number;
+  notes?: string;
+  domainContext: string;
+}): string {
+  return `Bạn là kỹ thuật viên máy lọc nước lịch sự, chuyên nghiệp. Hãy viết ĐÚNG 1–2 câu ngắn gọn, thân thiện (tiếng Việt, không markdown) để in vào mục "Nhận xét tình trạng máy" trên Phiếu dịch vụ gửi khách hàng / chủ nhà.
+
+THÔNG TIN BUỔI BẢO TRÌ:
+- Thiết bị: ${params.machineLabel}
+- Hạng mục vừa làm: ${params.replacedSummary}
+- Chỉ số TDS: ${params.tdsIn !== undefined ? `Đầu vào ${params.tdsIn} ppm` : 'Chưa đo đầu vào'} | ${params.tdsOut !== undefined ? `Sau lọc ${params.tdsOut} ppm` : 'Chưa đo sau lọc'}
+- Ghi chú kỹ thuật: ${params.notes || 'Máy hoạt động ổn định'}
+
+QUY TẮC:
+- Nếu TDS sau lọc <= 50 ppm: khen nước sau lọc đạt chuẩn sạch, yên tâm uống/nấu ăn.
+- Nếu TDS sau lọc > 50 ppm: nhẹ nhàng khuyên theo dõi hoặc kiểm tra màng RO lần tới.
+- Không bịa giá tiền, không dài dòng.
+
+${params.domainContext}`;
+}
+
+export function buildTroubleshooterPrompt(params: {
+  symptoms: string[];
+  description?: string;
+  machineInfo?: string;
+  coreAgesInfo?: string;
+  machineHistory?: string;
+  pastTroubleshootingLogs?: string;
+  catalogWithStock: string;
+  domainContext: string;
+}): string {
+  return `Bạn là chuyên gia kỹ thuật sửa chữa máy lọc nước RO / Nóng lạnh / ION kiềm tại Việt Nam.
+
+TRIỆU CHỨNG KHÁCH BÁO:
+- Triệu chứng chọn nhanh: ${params.symptoms.join(', ') || 'Chưa chọn'}
+- Mô tả thêm: ${params.description || 'Không có'}
+- Thông tin máy: ${params.machineInfo || 'Chưa rõ model'}
+- Tuổi lõi hiện tại: ${params.coreAgesInfo || 'Chưa rõ mốc thay lõi'}
+- Lịch sử làm máy này: ${params.machineHistory || 'Chưa có lịch sử'}
+
+SỔ TAY SỰ CỐ ĐÃ GẶP TRƯỚC ĐÂY (THAM KHẢO):
+${params.pastTroubleshootingLogs || '(Chưa có ca cũ tương tự)'}
+
+DANH MỤC VẬT TƯ HIỆN CÓ TRONG APP (KÈM ID VÀ TỒN KHO):
+${params.catalogWithStock}
+
+YÊU CẦU BẮT BUỘC:
+1. Tóm tắt ngắn 1 câu vào "summary".
+2. Đưa ra 2–3 nguyên nhân khả dĩ nhất vào "causes" (mỗi nguyên nhân có title, likelihood: cao/trung_binh/thap, và checkSteps hướng dẫn kiểm tra từng bước tại nhà khách).
+3. Gợi ý các vật tư nên mang theo vào "recommendedMaterials":
+   - TUYỆT ĐỐI CHỈ CHỌN từ DANH MỤC VẬT TƯ HIỆN CÓ TRONG APP ở trên, điền đúng "materialId" và "materialName" y nguyên như danh sách! KHÔNG tự bịa vật tư không có trong danh mục.
+4. Nếu thiếu thông tin máy/lịch sử, ghi vào "uncertainFields".
+
+${params.domainContext}`;
+}

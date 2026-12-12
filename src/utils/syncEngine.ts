@@ -454,6 +454,7 @@ async function applyRemoteWritesToDexie(
         db.machineProducts,
         db.aiLearningExamples,
         db.aiPeriodicRuns,
+        db.troubleshootingLogs,
         db.reminderCycles,
         db.mergeCandidates,
         db.settings,
@@ -817,6 +818,7 @@ export async function resolveInitialMergeChoice(
       machineProducts: [],
       aiLearningExamples: [],
       aiPeriodicRuns: [],
+      troubleshootingLogs: [],
       reminderCycles: [],
       mergeCandidates: [],
     };
@@ -848,6 +850,7 @@ export async function resolveInitialMergeChoice(
           db.machineProducts,
           db.aiLearningExamples,
           db.aiPeriodicRuns,
+          db.troubleshootingLogs,
           db.reminderCycles,
           db.mergeCandidates,
           db.settings,

@@ -9,7 +9,7 @@ export interface SerializedJobPhoto extends Omit<JobPhoto, 'blob'> {
 
 export interface FullBackupPayload {
   app: 'app-may-loc-nuoc';
-  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
   exportedAt: string;
   includesPhotos?: boolean;
   tables: {
@@ -30,6 +30,7 @@ export interface FullBackupPayload {
     machineProducts?: unknown[];
     aiLearningExamples?: unknown[];
     aiPeriodicRuns?: unknown[];
+    troubleshootingLogs?: unknown[];
     reminderCycles?: unknown[];
     mergeCandidates: unknown[];
     settings: unknown[];
@@ -74,7 +75,7 @@ export async function createFullBackupJSON(options?: {
 
   const payload: FullBackupPayload = {
     app: 'app-may-loc-nuoc',
-    version: 9,
+    version: 10,
     exportedAt,
     includesPhotos: includePhotos,
     tables: {
@@ -95,6 +96,7 @@ export async function createFullBackupJSON(options?: {
       machineProducts: await active(db.machineProducts.toArray()),
       aiLearningExamples: await active(db.aiLearningExamples.toArray()),
       aiPeriodicRuns: await active(db.aiPeriodicRuns.toArray()),
+      troubleshootingLogs: await active(db.troubleshootingLogs.toArray()),
       reminderCycles: await active(db.reminderCycles.toArray()),
       mergeCandidates: await active(db.mergeCandidates.toArray()),
       settings: sanitizeSettingsForExport(rawSettings),
@@ -217,6 +219,7 @@ export async function restoreFromBackupJSON(
       db.machineProducts,
       db.aiLearningExamples,
       db.aiPeriodicRuns,
+      db.troubleshootingLogs,
       db.reminderCycles,
       db.mergeCandidates,
       db.settings,
@@ -240,6 +243,7 @@ export async function restoreFromBackupJSON(
         machineProducts: stampRestored(t.machineProducts),
         aiLearningExamples: stampRestored(t.aiLearningExamples),
         aiPeriodicRuns: stampRestored(t.aiPeriodicRuns),
+        troubleshootingLogs: stampRestored(t.troubleshootingLogs),
         reminderCycles: stampRestored(t.reminderCycles),
         mergeCandidates: stampRestored(t.mergeCandidates),
         ...(hasPhotoTable ? { jobPhotos: restoredPhotos as unknown as Array<Record<string, unknown>> } : {}),

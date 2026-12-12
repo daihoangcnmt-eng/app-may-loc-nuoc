@@ -29,6 +29,7 @@ export async function readAllSyncTables(): Promise<SyncTablesDataset> {
     machineProducts,
     aiLearningExamples,
     aiPeriodicRuns,
+    troubleshootingLogs,
     reminderCycles,
     mergeCandidates,
   ] = await Promise.all([
@@ -49,6 +50,7 @@ export async function readAllSyncTables(): Promise<SyncTablesDataset> {
     db.machineProducts.toArray(),
     db.aiLearningExamples.toArray(),
     db.aiPeriodicRuns.toArray(),
+    db.troubleshootingLogs.toArray(),
     db.reminderCycles.toArray(),
     db.mergeCandidates.toArray(),
   ]);
@@ -71,6 +73,7 @@ export async function readAllSyncTables(): Promise<SyncTablesDataset> {
     machineProducts,
     aiLearningExamples,
     aiPeriodicRuns,
+    troubleshootingLogs,
     reminderCycles,
     mergeCandidates,
   };
@@ -95,7 +98,8 @@ export async function ensureUuidMigrationOnDevice(options?: {
       Boolean(existingSettings) &&
       (!existingSettings!.stage5BackedUpAt ||
         !existingSettings!.stage5bBackedUpAt ||
-        !existingSettings!.stage6aBackedUpAt);
+        !existingSettings!.stage6aBackedUpAt ||
+        !existingSettings!.stage6bBackedUpAt);
     if (
       existingSettings &&
       needsUpgradeBackup &&
@@ -111,20 +115,23 @@ export async function ensureUuidMigrationOnDevice(options?: {
       await db.settings.update('main', {
         stage5BackedUpAt: existingSettings.stage5BackedUpAt || nowISO,
         stage5bBackedUpAt: existingSettings.stage5bBackedUpAt || nowISO,
-        stage6aBackedUpAt: nowISO,
+        stage6aBackedUpAt: existingSettings.stage6aBackedUpAt || nowISO,
+        stage6bBackedUpAt: nowISO,
         ...(!existingSettings.uuidMigratedAt ? { uuidMigratedAt: nowISO } : {}),
       });
     } else if (
       existingSettings &&
       (!existingSettings.uuidMigratedAt ||
         !existingSettings.stage5bBackedUpAt ||
-        !existingSettings.stage6aBackedUpAt)
+        !existingSettings.stage6aBackedUpAt ||
+        !existingSettings.stage6bBackedUpAt)
     ) {
       await db.settings.update('main', {
         uuidMigratedAt: existingSettings.uuidMigratedAt || nowISO,
         stage5BackedUpAt: existingSettings.stage5BackedUpAt || nowISO,
         stage5bBackedUpAt: existingSettings.stage5bBackedUpAt || nowISO,
-        stage6aBackedUpAt: nowISO,
+        stage6aBackedUpAt: existingSettings.stage6aBackedUpAt || nowISO,
+        stage6bBackedUpAt: nowISO,
       });
     }
     return { migrated: false, remappedCount: 0, backupTriggered: backedUpV7 };

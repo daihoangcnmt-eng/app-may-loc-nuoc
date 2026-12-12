@@ -234,6 +234,7 @@ test('5. Xuất Excel toàn bộ (8 trang tính, tiếng Việt, ngày dd/mm/yyy
     'Kho',
     'Sổ nhập xuất',
     'Máy bán',
+    'Sổ tay sự cố',
   ]);
 
   // Ghi ra binary .xlsx rồi đọc lại bằng SheetJS (đảm bảo mở tốt bằng Excel / Google Sheets)

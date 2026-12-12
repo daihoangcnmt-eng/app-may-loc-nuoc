@@ -902,3 +902,296 @@ export function validateAndEnrichCustomerChatJSON(
       : [],
   };
 }
+
+// =========================================================================
+// 6. BANK TRANSFER SCREENSHOT READER (CHẶNG 6B #3 - ĐỌC ẢNH CHUYỂN KHOẢN)
+// =========================================================================
+
+export interface BankTransferScanResult {
+  amount: number;
+  content?: string;
+  transferDateISO?: string;
+  transferTimeHHmm?: string;
+  senderName?: string;
+  bankName?: string;
+  referenceCode?: string;
+  uncertainFields: string[];
+}
+
+export const BANK_TRANSFER_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    amount: { type: 'NUMBER' },
+    content: { type: 'STRING' },
+    transferDateISO: { type: 'STRING' },
+    transferTimeHHmm: { type: 'STRING' },
+    senderName: { type: 'STRING' },
+    bankName: { type: 'STRING' },
+    referenceCode: { type: 'STRING' },
+    uncertainFields: { type: 'ARRAY', items: { type: 'STRING' } },
+  },
+  required: ['amount'],
+};
+
+export function validateBankTransferJSON(raw: unknown): BankTransferScanResult {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('JSON ảnh chuyển khoản không hợp lệ.');
+  }
+  const obj = raw as Record<string, unknown>;
+  const amount =
+    typeof obj.amount === 'number' && obj.amount > 0
+      ? Math.round(obj.amount)
+      : parseVietnameseMoney(String(obj.amount ?? '')) ?? 0;
+
+  if (amount <= 0) {
+    throw new Error('AI không đọc được số tiền trên ảnh chuyển khoản (ảnh có thể mờ).');
+  }
+
+  const transferDateISO =
+    typeof obj.transferDateISO === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(obj.transferDateISO.trim())
+      ? obj.transferDateISO.trim()
+      : undefined;
+  const transferTimeHHmm =
+    typeof obj.transferTimeHHmm === 'string' && /^\d{1,2}:\d{2}$/.test(obj.transferTimeHHmm.trim())
+      ? obj.transferTimeHHmm.trim().padStart(5, '0')
+      : undefined;
+
+  return {
+    amount,
+    content: typeof obj.content === 'string' && obj.content.trim() ? obj.content.trim() : undefined,
+    transferDateISO,
+    transferTimeHHmm,
+    senderName:
+      typeof obj.senderName === 'string' && obj.senderName.trim() ? obj.senderName.trim() : undefined,
+    bankName: typeof obj.bankName === 'string' && obj.bankName.trim() ? obj.bankName.trim() : undefined,
+    referenceCode:
+      typeof obj.referenceCode === 'string' && obj.referenceCode.trim()
+        ? obj.referenceCode.trim()
+        : undefined,
+    uncertainFields: Array.isArray(obj.uncertainFields)
+      ? obj.uncertainFields.map((x) => String(x))
+      : [],
+  };
+}
+
+// =========================================================================
+// 7. TDS METER READER (CHẶNG 6B #5 - ĐỌC CHỈ SỐ BÚT ĐO TDS TỪ ẢNH)
+// =========================================================================
+
+export interface TdsPhotoScanResult {
+  tdsIn?: number;
+  tdsOut?: number;
+  singleReading?: number;
+  notes?: string;
+  uncertainFields: string[];
+}
+
+export const TDS_READER_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    tdsIn: { type: 'NUMBER' },
+    tdsOut: { type: 'NUMBER' },
+    singleReading: { type: 'NUMBER' },
+    notes: { type: 'STRING' },
+    uncertainFields: { type: 'ARRAY', items: { type: 'STRING' } },
+  },
+};
+
+export function validateTdsPhotoJSON(raw: unknown): TdsPhotoScanResult {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('JSON đọc bút TDS không hợp lệ.');
+  }
+  const obj = raw as Record<string, unknown>;
+  const parsePpm = (v: unknown): number | undefined => {
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < 0 || n > 5000) return undefined;
+    return Math.round(n);
+  };
+  const tdsIn = parsePpm(obj.tdsIn);
+  const tdsOut = parsePpm(obj.tdsOut);
+  const singleReading = parsePpm(obj.singleReading);
+
+  if (tdsIn === undefined && tdsOut === undefined && singleReading === undefined) {
+    throw new Error('AI không đọc được con số nào trên màn hình bút TDS.');
+  }
+
+  return {
+    tdsIn,
+    tdsOut,
+    singleReading,
+    notes: typeof obj.notes === 'string' && obj.notes.trim() ? obj.notes.trim() : undefined,
+    uncertainFields: Array.isArray(obj.uncertainFields)
+      ? obj.uncertainFields.map((x) => String(x))
+      : [],
+  };
+}
+
+// =========================================================================
+// 8. RECEIPT MACHINE HEALTH COMMENT (CHẶNG 6B #4 - NHẬN XÉT TRÊN PHIẾU)
+// =========================================================================
+
+export interface ReceiptCommentResult {
+  comment: string;
+}
+
+export const RECEIPT_COMMENT_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    comment: { type: 'STRING' },
+  },
+  required: ['comment'],
+};
+
+export function validateReceiptCommentJSON(raw: unknown): ReceiptCommentResult {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('JSON nhận xét phiếu dịch vụ không hợp lệ.');
+  }
+  const comment = String((raw as Record<string, unknown>).comment || '').trim();
+  if (!comment) throw new Error('AI không tạo được câu nhận xét tình trạng máy.');
+  return { comment };
+}
+
+// =========================================================================
+// 9. FAULT TROUBLESHOOTER (CHẶNG 6B #6 - CHẨN ĐOÁN SỰ CỐ & VẬT TƯ NÊN MANG)
+// =========================================================================
+
+export const COMMON_SYMPTOMS: string[] = [
+  'Nước yếu / chảy nhỏ giọt',
+  'Không ra nước tinh khiết',
+  'Máy chạy liên tục không ngắt',
+  'Rò rỉ nước',
+  'Máy kêu to / rung mạnh',
+  'Nước có mùi / vị lạ',
+  'TDS nước ra cao',
+  'Nước thải chảy nhiều / không ngắt',
+  'Máy không chạy / mất nguồn',
+  'Nóng / lạnh không hoạt động',
+];
+
+export interface TroubleshootCause {
+  title: string;
+  likelihood: 'cao' | 'trung_binh' | 'thap';
+  checkSteps: string;
+}
+
+export interface TroubleshootRecommendedMaterial {
+  materialId: string;
+  materialName: string;
+  onHandQty: number;
+  reason?: string;
+}
+
+export interface TroubleshooterResult {
+  disclaimer: string;
+  summary: string;
+  causes: TroubleshootCause[];
+  recommendedMaterials: TroubleshootRecommendedMaterial[];
+  uncertainFields: string[];
+}
+
+export const TROUBLESHOOTER_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    summary: { type: 'STRING' },
+    causes: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          title: { type: 'STRING' },
+          likelihood: { type: 'STRING', enum: ['cao', 'trung_binh', 'thap'] },
+          checkSteps: { type: 'STRING' },
+        },
+        required: ['title', 'checkSteps'],
+      },
+    },
+    recommendedMaterials: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          materialId: { type: 'STRING' },
+          materialName: { type: 'STRING' },
+          reason: { type: 'STRING' },
+        },
+      },
+    },
+    uncertainFields: { type: 'ARRAY', items: { type: 'STRING' } },
+  },
+  required: ['summary', 'causes'],
+};
+
+/**
+ * Kiểm tra & lọc kết quả Chẩn đoán sự cố:
+ * TUYỆT ĐỐI CHỈ giữ lại các vật tư THỰC SỰ CÓ TRONG DANH MỤC APP (`materials`), gắn kèm tồn kho thực tế!
+ */
+export function validateAndFilterTroubleshooterJSON(
+  raw: unknown,
+  context: {
+    materials: Material[];
+    stockByMaterialId: Map<string, number>;
+  }
+): TroubleshooterResult {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('JSON chẩn đoán sự cố không hợp lệ.');
+  }
+  const obj = raw as Record<string, unknown>;
+  const activeMats = context.materials.filter((m) => !m.deleted && m.active);
+  const matById = new Map(activeMats.map((m) => [m.id, m]));
+
+  const rawCauses = Array.isArray(obj.causes) ? obj.causes : [];
+  const causes: TroubleshootCause[] = rawCauses
+    .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object'))
+    .map((c) => {
+      const lk = c.likelihood === 'cao' || c.likelihood === 'thap' ? c.likelihood : 'trung_binh';
+      return {
+        title: String(c.title || '').trim(),
+        likelihood: lk as 'cao' | 'trung_binh' | 'thap',
+        checkSteps: String(c.checkSteps || '').trim(),
+      };
+    })
+    .filter((c) => Boolean(c.title))
+    .slice(0, 3);
+
+  if (causes.length === 0) {
+    throw new Error('AI không trả về nguyên nhân chẩn đoán nào.');
+  }
+
+  const rawMats = Array.isArray(obj.recommendedMaterials) ? obj.recommendedMaterials : [];
+  const seenIds = new Set<string>();
+  const recommendedMaterials: TroubleshootRecommendedMaterial[] = [];
+
+  for (const rm of rawMats) {
+    if (!rm || typeof rm !== 'object') continue;
+    const rec = rm as Record<string, unknown>;
+    const rawId = typeof rec.materialId === 'string' ? rec.materialId.trim() : '';
+    const rawName = typeof rec.materialName === 'string' ? rec.materialName.trim() : '';
+
+    // 1. Ưu tiên khớp chính xác ID trong danh mục app
+    let matched: Material | undefined = rawId ? matById.get(rawId) : undefined;
+    // 2. Nếu AI chỉ trả tên -> khớp chính xác tên vật tư chuẩn hóa trong danh mục (KHÔNG nhận vật tư bịa ngoài danh mục!)
+    if (!matched && rawName) {
+      const qk = normalizeAliasKey(rawName);
+      matched = activeMats.find((m) => normalizeAliasKey(m.name) === qk);
+    }
+    if (!matched || seenIds.has(matched.id)) continue;
+
+    seenIds.add(matched.id);
+    recommendedMaterials.push({
+      materialId: matched.id,
+      materialName: matched.name,
+      onHandQty: context.stockByMaterialId.get(matched.id) ?? 0,
+      reason: typeof rec.reason === 'string' && rec.reason.trim() ? rec.reason.trim() : undefined,
+    });
+  }
+
+  return {
+    disclaimer: 'Lưu ý: Đây chỉ là gợi ý tham khảo từ AI — kỹ thuật kiểm tra thực tế tại máy trước khi thay thế.',
+    summary: String(obj.summary || '').trim() || 'Gợi ý nguyên nhân & kiểm tra sự cố',
+    causes,
+    recommendedMaterials,
+    uncertainFields: Array.isArray(obj.uncertainFields)
+      ? obj.uncertainFields.map((x) => String(x))
+      : [],
+  };
+}

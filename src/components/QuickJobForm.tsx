@@ -1,20 +1,27 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertTriangle,
   ArrowLeft,
   CalendarPlus,
+  Camera,
   Check,
   CheckCircle2,
   Clock,
+  Droplets,
+  FileImage,
+  Loader2,
   Minus,
   Navigation,
   Pencil,
   Plus,
+  QrCode,
   Search,
   Sparkles,
   Trash2,
   UserPlus,
+  Wallet,
+  Wrench,
   X,
 } from 'lucide-react';
 import { db } from '../db/database';
@@ -31,6 +38,7 @@ import type {
   Machine,
   MachineProduct,
   Material,
+  PaymentStatus,
   Referrer,
   ServicePackage,
   ServiceType,
@@ -74,6 +82,13 @@ import {
 import { MachineFormModal } from './MachineFormModal';
 import { PhotoCaptureModal } from './PhotoCaptureModal';
 import { PhotoGallery } from './PhotoGallery';
+import { VietQrModal } from './VietQrModal';
+import { ServiceReceiptModal } from './ServiceReceiptModal';
+import { TroubleshooterModal } from './TroubleshooterModal';
+import { getAiAvailability, runTdsReaderAI } from '../ai/aiActions';
+import { compressImageForAI } from '../utils/photoUtils';
+import { getEffectivePaymentStatus, PAYMENT_STATUS_LABELS } from '../utils/paymentEngine';
+import { buildDefaultTransferNote } from '../utils/vietqr';
 import type { QuickJobPrefill } from './TodayView';
 
 interface QuickJobFormProps {
@@ -228,6 +243,26 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
   const [executionDate, setExecutionDate] = useState(todayISO());
   const [notes, setNotes] = useState(prefill?.notes || '');
 
+  // Chặng 6B: Thanh toán, Chỉ số TDS, Chẩn đoán sự cố & Phiếu dịch vụ
+  const [paymentStatus, setPaymentStatus] = useState<PaymentStatus>('chua_thu');
+  const [paymentTouched, setPaymentTouched] = useState(false);
+  const [paidAmountInput, setPaidAmountInput] = useState('');
+  const [paidDate, setPaidDate] = useState(todayISO());
+  const [tdsInInput, setTdsInInput] = useState('');
+  const [tdsOutInput, setTdsOutInput] = useState('');
+  const [tdsAiBusy, setTdsAiBusy] = useState(false);
+  const tdsFileRef = useRef<HTMLInputElement>(null);
+  const [symptoms, setSymptoms] = useState<string[]>(prefill?.symptoms ?? []);
+  const [actualCause, setActualCause] = useState('');
+  const [suggestedMaterialIds, setSuggestedMaterialIds] = useState<string[]>(
+    prefill?.suggestedMaterialIds ?? []
+  );
+  const [warrantyText, setWarrantyText] = useState('');
+  const [showQrModal, setShowQrModal] = useState(false);
+  const [receiptJob, setReceiptJob] = useState<Job | null>(null);
+  const [showTroubleshooter, setShowTroubleshooter] = useState(false);
+  const [loadedExistingJob, setLoadedExistingJob] = useState<Job | null>(null);
+
   // Picker vật tư lẻ
   const [showMatPicker, setShowMatPicker] = useState(false);
   const [matSearch, setMatSearch] = useState('');
@@ -304,6 +339,21 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
       setDurationTouched(Boolean(existing.durationMinutes));
       setExecutionDate(existing.executionDate || todayISO());
       setNotes(existing.notes ?? '');
+      setLoadedExistingJob(existing);
+      setPaymentStatus(getEffectivePaymentStatus(existing));
+      setPaymentTouched(true);
+      setPaidAmountInput(
+        typeof existing.paidAmount === 'number' && existing.paidAmount > 0
+          ? String(existing.paidAmount)
+          : ''
+      );
+      setPaidDate(existing.paidDate || existing.executionDate || todayISO());
+      setTdsInInput(typeof existing.tdsIn === 'number' ? String(existing.tdsIn) : '');
+      setTdsOutInput(typeof existing.tdsOut === 'number' ? String(existing.tdsOut) : '');
+      setSymptoms(existing.symptoms ?? []);
+      setActualCause(existing.actualCause ?? '');
+      setSuggestedMaterialIds(existing.suggestedMaterialIds ?? []);
+      setWarrantyText(existing.warrantyText ?? '');
 
       const ct = await db.contacts.get(existing.contactId);
       if (ct) setSource(ct.source);
@@ -862,6 +912,30 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
         }
       }
 
+      const parsedTdsIn =
+        tdsInInput.trim() !== '' && Number.isFinite(Number(tdsInInput))
+          ? Math.max(0, Math.round(Number(tdsInInput)))
+          : undefined;
+      const parsedTdsOut =
+        tdsOutInput.trim() !== '' && Number.isFinite(Number(tdsOutInput))
+          ? Math.max(0, Math.round(Number(tdsOutInput)))
+          : undefined;
+
+      // Xác định trạng thái thanh toán hợp lý: giữ nguyên nếu người dùng đã chọn, nếu việc mới sang Đã xong mà chưa đụng -> Đã thu tiền mặt
+      const resolvedPaymentStatus: PaymentStatus = paymentTouched
+        ? paymentStatus
+        : status === 'da_xong'
+          ? 'da_thu_tien_mat'
+          : 'chua_thu';
+      const resolvedPaidAmount =
+        resolvedPaymentStatus === 'da_thu_tien_mat' || resolvedPaymentStatus === 'da_chuyen_khoan'
+          ? collectedNum
+          : resolvedPaymentStatus === 'thu_mot_phan'
+            ? Math.min(collectedNum, Math.max(0, Number(paidAmountInput.replace(/[^\d]/g, '')) || 0))
+            : 0;
+      const resolvedPaidDate =
+        resolvedPaymentStatus === 'chua_thu' ? undefined : paidDate || executionDate || todayISO();
+
       const jobRecord: Job = {
         ...(existingJob ?? {}),
         id: jobId,
@@ -883,6 +957,15 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
         totalCost: effectiveCost,
         totalRefPrice: itemsRefSum,
         collectedAmount: collectedNum,
+        paymentStatus: resolvedPaymentStatus,
+        paidAmount: resolvedPaidAmount,
+        paidDate: resolvedPaidDate,
+        tdsIn: parsedTdsIn,
+        tdsOut: parsedTdsOut,
+        symptoms: symptoms.length > 0 ? symptoms : undefined,
+        actualCause: actualCause.trim() || undefined,
+        suggestedMaterialIds: suggestedMaterialIds.length > 0 ? suggestedMaterialIds : undefined,
+        warrantyText: warrantyText.trim() || undefined,
         referrerId: referrerId || undefined,
         commissionAmount: effectiveCommission,
         commissionStatus:
@@ -899,6 +982,33 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
       jobRecord.reviewFlags = cleanResolvedReviewFlags(jobRecord);
 
       await db.jobs.put(jobRecord);
+      setLoadedExistingJob(jobRecord);
+
+      // Chặng 6B: Nếu đóng việc Sửa chữa có "Nguyên nhân thực tế" -> tự lưu vào Sổ tay sự cố (troubleshootingLogs)
+      if (actualCause.trim() && (status === 'da_xong' || serviceTypes.includes('sua_chua'))) {
+        const targetMachine = machineId ? await db.machines.get(machineId) : undefined;
+        const existingLog = await db.troubleshootingLogs
+          .where('jobId')
+          .equals(jobId)
+          .first();
+        await db.troubleshootingLogs.put({
+          id: existingLog?.id ?? newUUID(),
+          jobId,
+          machineId,
+          apartmentId: aptId,
+          brand: targetMachine?.brand,
+          model: targetMachine?.model,
+          symptoms: symptoms.length > 0 ? symptoms : ['Sửa chữa máy lọc nước'],
+          actualCause: actualCause.trim(),
+          resolution: notes.trim() || undefined,
+          materialsUsed: items.map((it) => it.name),
+          tdsIn: parsedTdsIn,
+          tdsOut: parsedTdsOut,
+          date: executionDate || todayISO(),
+          createdAt: existingLog?.createdAt ?? nowISO,
+          deleted: false,
+        });
+      }
 
       // Tự động trừ kho khi "Đã xong" / hoàn kho khi hủy hoặc chuyển ngược hoặc sửa số lượng (không trừ 2 lần!)
       const aptLabelForStock =
@@ -1994,6 +2104,251 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
             className="w-full rounded-xl border border-slate-300 p-3 text-sm focus:border-sky-500 focus:outline-none"
           />
         </div>
+
+        {/* Chặng 6B: Thanh toán & QR chuyển khoản */}
+        <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800">
+              <Wallet className="h-4 w-4 text-emerald-600" />
+              Trạng thái thanh toán
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowQrModal(true)}
+              className="flex items-center gap-1 rounded-xl bg-sky-600 px-3 py-1.5 text-[11px] font-extrabold text-white active:bg-sky-700"
+            >
+              <QrCode className="h-3.5 w-3.5" />
+              QR chuyển khoản
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {(
+              [
+                'chua_thu',
+                'da_thu_tien_mat',
+                'da_chuyen_khoan',
+                'thu_mot_phan',
+              ] as PaymentStatus[]
+            ).map((ps) => (
+              <button
+                key={ps}
+                type="button"
+                onClick={() => {
+                  setPaymentStatus(ps);
+                  setPaymentTouched(true);
+                  if (ps !== 'chua_thu' && !paidDate) setPaidDate(todayISO());
+                }}
+                className={`rounded-xl border px-2.5 py-2 text-xs font-bold transition ${
+                  (paymentTouched ? paymentStatus : status === 'da_xong' ? 'da_thu_tien_mat' : 'chua_thu') === ps
+                    ? ps === 'chua_thu'
+                      ? 'border-rose-500 bg-rose-50 text-rose-800'
+                      : ps === 'thu_mot_phan'
+                        ? 'border-amber-500 bg-amber-50 text-amber-800'
+                        : 'border-emerald-500 bg-emerald-50 text-emerald-800'
+                    : 'border-slate-200 bg-white text-slate-600'
+                }`}
+              >
+                {PAYMENT_STATUS_LABELS[ps]}
+              </button>
+            ))}
+          </div>
+
+          {paymentTouched && paymentStatus === 'thu_mot_phan' && (
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-slate-600">
+                  Số đã thu (đ)
+                </label>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  value={paidAmountInput}
+                  onChange={(e) => setPaidAmountInput(e.target.value)}
+                  placeholder="VD: 200000"
+                  className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-slate-600">Ngày thu</label>
+                <input
+                  type="date"
+                  value={paidDate}
+                  onChange={(e) => setPaidDate(e.target.value)}
+                  className="h-10 w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-bold"
+                />
+              </div>
+            </div>
+          )}
+
+          {paymentTouched &&
+            (paymentStatus === 'da_thu_tien_mat' || paymentStatus === 'da_chuyen_khoan') && (
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] font-semibold text-slate-600">Ngày thu tiền:</label>
+                <input
+                  type="date"
+                  value={paidDate}
+                  onChange={(e) => setPaidDate(e.target.value)}
+                  className="h-9 rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-bold"
+                />
+              </div>
+            )}
+        </div>
+
+        {/* Chặng 6B: Chỉ số TDS nước vào / nước ra + AI đọc bút TDS */}
+        <div className="rounded-2xl border border-cyan-200 bg-cyan-50/50 p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-xs font-extrabold text-cyan-900">
+              <Droplets className="h-4 w-4 text-cyan-600" />
+              Chỉ số TDS (ppm — không bắt buộc)
+            </span>
+            <div>
+              <input
+                ref={tdsFileRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  const avail = getAiAvailability(settings, 'tds_reader');
+                  if (!avail.available) {
+                    onNotify(avail.reason || 'Chưa cấu hình AI.');
+                    return;
+                  }
+                  setTdsAiBusy(true);
+                  try {
+                    const comp = await compressImageForAI(file);
+                    const res = await runTdsReaderAI({
+                      image: { mimeType: comp.mimeType, base64Data: comp.base64 },
+                    });
+                    if (res.tdsIn !== undefined) setTdsInInput(String(res.tdsIn));
+                    if (res.tdsOut !== undefined) setTdsOutInput(String(res.tdsOut));
+                    else if (res.singleReading !== undefined) setTdsOutInput(String(res.singleReading));
+                    onNotify('AI đã đọc xong chỉ số bút đo TDS!');
+                  } catch (err) {
+                    onNotify(err instanceof Error ? err.message : 'Không đọc được ảnh bút TDS.');
+                  } finally {
+                    setTdsAiBusy(false);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                disabled={tdsAiBusy || !getAiAvailability(settings, 'tds_reader').available}
+                onClick={() => tdsFileRef.current?.click()}
+                title={getAiAvailability(settings, 'tds_reader').reason}
+                className="flex items-center gap-1 rounded-xl bg-cyan-600 px-2.5 py-1.5 text-[11px] font-extrabold text-white active:bg-cyan-700 disabled:opacity-45"
+              >
+                {tdsAiBusy ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Camera className="h-3.5 w-3.5" />
+                )}
+                Chụp bút TDS (AI)
+              </button>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-cyan-900">
+                Nước đầu vào (ppm)
+              </label>
+              <input
+                type="number"
+                inputMode="numeric"
+                value={tdsInInput}
+                onChange={(e) => setTdsInInput(e.target.value)}
+                placeholder="VD: 120"
+                className="h-10 w-full rounded-xl border border-cyan-300 bg-white px-3 text-sm font-bold"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-cyan-900">
+                Nước sau lọc (ppm)
+              </label>
+              <input
+                type="number"
+                inputMode="numeric"
+                value={tdsOutInput}
+                onChange={(e) => setTdsOutInput(e.target.value)}
+                placeholder="VD: 18"
+                className="h-10 w-full rounded-xl border border-cyan-300 bg-white px-3 text-sm font-bold"
+              />
+            </div>
+          </div>
+          {tdsOutInput.trim() !== '' && Number(tdsOutInput) > (settings.tdsMaxThreshold ?? 50) && (
+            <p className="rounded-xl bg-rose-50 border border-rose-200 px-2.5 py-1.5 text-[11px] font-bold text-rose-700">
+              Cảnh báo: TDS nước ra vượt ngưỡng {settings.tdsMaxThreshold ?? 50} ppm — Nên kiểm tra màng RO!
+            </p>
+          )}
+        </div>
+
+        {/* Chặng 6B: Chẩn đoán sự cố & Nguyên nhân thực tế (khi Sửa chữa / Bảo hành) */}
+        {(serviceTypes.includes('sua_chua') || serviceTypes.includes('bao_hanh')) && (
+          <div className="rounded-2xl border border-amber-200 bg-amber-50/60 p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-xs font-extrabold text-amber-900">
+                <Wrench className="h-4 w-4 text-amber-600" />
+                Sự cố & Nguyên nhân thực tế
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowTroubleshooter(true)}
+                className="flex items-center gap-1 rounded-xl bg-amber-500 px-2.5 py-1.5 text-[11px] font-extrabold text-white active:bg-amber-600"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Chẩn đoán AI
+              </button>
+            </div>
+            {suggestedMaterialIds.length > 0 && (
+              <p className="text-[11px] font-semibold text-amber-800">
+                Đồ gợi ý cần mang ({suggestedMaterialIds.length} món — đã tự đưa vào Đồ cần mang hôm nay).
+              </p>
+            )}
+            <div>
+              <label className="mb-1 block text-[11px] font-bold text-amber-900">
+                Nguyên nhân thực tế (lưu vào Sổ tay sự cố cho AI học lần sau)
+              </label>
+              <input
+                type="text"
+                value={actualCause}
+                onChange={(e) => setActualCause(e.target.value)}
+                placeholder="VD: Hỏng van áp cao / nghẹt van flow / thủng màng RO..."
+                className="h-10 w-full rounded-xl border border-amber-300 bg-white px-3 text-xs font-semibold"
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Bảo hành & Nút Gửi phiếu dịch vụ (khi Đã xong) */}
+        {status === 'da_xong' && (
+          <div className="rounded-2xl border border-sky-200 bg-sky-50/70 p-3 space-y-2">
+            <div>
+              <label className="mb-1 block text-[11px] font-bold text-sky-900">
+                Ghi chú bảo hành trên Phiếu dịch vụ
+              </label>
+              <input
+                type="text"
+                value={warrantyText}
+                onChange={(e) => setWarrantyText(e.target.value)}
+                placeholder="Mặc định: Bảo hành kỹ thuật lắp đặt & rò rỉ nước 30 ngày"
+                className="h-10 w-full rounded-xl border border-sky-200 bg-white px-3 text-xs font-semibold"
+              />
+            </div>
+            {isEditing && loadedExistingJob && (
+              <button
+                type="button"
+                onClick={() => setReceiptJob(loadedExistingJob)}
+                className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-sky-600 text-xs font-extrabold text-white active:bg-sky-700"
+              >
+                <FileImage className="h-4 w-4" />
+                Tạo & Gửi Phiếu dịch vụ cho khách / chủ nhà
+              </button>
+            )}
+          </div>
+        )}
       </section>
 
       {/* Thư viện Ảnh hiện trạng khi đang xem/sửa 1 công việc */}
@@ -2060,6 +2415,76 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
             setSelectedMachineId(savedMachineId);
             setMachineModal(null);
           }}
+          onNotify={onNotify}
+        />
+      )}
+
+      {/* Modal QR chuyển khoản offline (Chặng 6B) */}
+      {showQrModal && (
+        <VietQrModal
+          bankAccount={settings.bankAccount}
+          initialAmount={
+            paymentTouched && paymentStatus === 'thu_mot_phan'
+              ? Math.max(0, collectedNum - (Number(paidAmountInput.replace(/[^\d]/g, '')) || 0))
+              : collectedNum
+          }
+          initialDescription={buildDefaultTransferNote({
+            unitCode:
+              aptMode === 'existing'
+                ? selectedApt?.normalizedUnitCode || selectedApt?.unitCode
+                : newUnitCode,
+            project: aptMode === 'existing' ? selectedApt?.project : newProject,
+            dateISO: status === 'da_xong' ? executionDate : scheduledDate,
+          })}
+          subtitle={
+            aptMode === 'existing'
+              ? `${selectedApt?.normalizedUnitCode || selectedApt?.unitCode || ''} — ${activeContact?.name || ''}`
+              : `${newUnitCode} — ${newCustomerName}`
+          }
+          onMarkTransferred={() => {
+            setPaymentStatus('da_chuyen_khoan');
+            setPaymentTouched(true);
+            setPaidDate(todayISO());
+            onNotify('Đã chọn trạng thái "Đã chuyển khoản" — bấm Lưu để hoàn tất!');
+          }}
+          onClose={() => setShowQrModal(false)}
+          onNotify={onNotify}
+        />
+      )}
+
+      {/* Modal Phiếu dịch vụ gửi khách / chủ nhà (Chặng 6B) */}
+      {receiptJob && (
+        <ServiceReceiptModal
+          job={{
+            ...receiptJob,
+            collectedAmount: collectedNum,
+            paymentStatus: paymentTouched ? paymentStatus : receiptJob.paymentStatus,
+            paidAmount:
+              paymentTouched && paymentStatus === 'thu_mot_phan'
+                ? Number(paidAmountInput.replace(/[^\d]/g, '')) || 0
+                : receiptJob.paidAmount,
+            tdsIn: tdsInInput.trim() !== '' ? Number(tdsInInput) : receiptJob.tdsIn,
+            tdsOut: tdsOutInput.trim() !== '' ? Number(tdsOutInput) : receiptJob.tdsOut,
+            warrantyText: warrantyText.trim() || receiptJob.warrantyText,
+            notes: notes.trim() || receiptJob.notes,
+          }}
+          onClose={() => setReceiptJob(null)}
+          onNotify={onNotify}
+        />
+      )}
+
+      {/* Modal Chẩn đoán sự cố AI (Chặng 6B) */}
+      {showTroubleshooter && (
+        <TroubleshooterModal
+          initialApartmentId={selectedAptId || undefined}
+          initialMachineId={selectedMachineId || undefined}
+          initialDescription={notes}
+          onApplyMaterialsToCurrentJob={({ symptoms: sym, suggestedMaterialIds: matIds }) => {
+            setSymptoms(sym);
+            setSuggestedMaterialIds(matIds);
+            onNotify(`Đã gắn ${matIds.length} vật tư gợi ý vào việc sửa chữa!`);
+          }}
+          onClose={() => setShowTroubleshooter(false)}
           onNotify={onNotify}
         />
       )}

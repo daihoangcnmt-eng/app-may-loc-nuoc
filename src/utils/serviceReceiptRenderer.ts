@@ -1,0 +1,613 @@
+import QRCode from 'qrcode';
+import type {
+  Apartment,
+  AppSettings,
+  Contact,
+  CoreGroup,
+  Job,
+  JobPhoto,
+  Machine,
+} from '../types/models.ts';
+import { evaluateMachineCoreDue } from './dueEngine.ts';
+import {
+  CORE_GROUP_LABELS,
+  formatDateVN,
+  formatMoney,
+  MACHINE_TYPE_LABELS,
+  SERVICE_LABELS,
+} from './format.ts';
+import {
+  getEffectivePaymentStatus,
+  getJobPaidAmount,
+  getJobRemainingDebt,
+  PAYMENT_STATUS_LABELS,
+} from './paymentEngine.ts';
+import {
+  buildDefaultTransferNote,
+  buildVietQRPayload,
+  isBankAccountConfigured,
+} from './vietqr.ts';
+
+export type ReceiptRecipientMode = 'chu_nha' | 'khach_thue' | 'ca_hai';
+
+export interface NextDueLine {
+  coreGroup: CoreGroup;
+  label: string;
+  dueDateISO: string;
+  dueDateVN: string;
+  isEstimated: boolean;
+}
+
+export interface ServiceReceiptModel {
+  shopName: string;
+  shopPhone: string;
+  shopArea: string;
+  jobDateISO: string;
+  jobDateVN: string;
+  apartmentLabel: string;
+  projectLabel: string;
+  customerLabel: string;
+  recipientMode: ReceiptRecipientMode;
+  machineLabel: string;
+  serviceLabel: string;
+  replacedItems: Array<{ name: string; quantity: number; priceText?: string }>;
+  replacedCoreLabels: string[];
+  nextDueLines: NextDueLine[];
+  warrantyText: string;
+  hidePrice: boolean;
+  totalAmount?: number;
+  paidAmount?: number;
+  remainingAmount?: number;
+  paymentStatusLabel?: string;
+  vietQrPayload?: string;
+  vietQrTransferNote?: string;
+  bankSummary?: string;
+  tdsIn?: number;
+  tdsOut?: number;
+  aiComment?: string;
+  notes?: string;
+}
+
+/**
+ * Xây dựng dữ liệu Phiếu dịch vụ gửi khách / chủ nhà (hàm thuần — dễ test 100%).
+ * - Ngày thay dự kiến lần sau lấy TRỰC TIẾP từ `dueEngine.evaluateMachineCoreDue`.
+ * - Khi `hidePrice = true` (gửi khách thuê mà chủ nhà trả tiền): ẩn toàn bộ đơn giá, tổng tiền, trạng thái thu tiền & QR thanh toán!
+ */
+export function buildServiceReceiptModel(params: {
+  job: Job;
+  apartment?: Apartment;
+  machine?: Machine;
+  ownerContact?: Contact;
+  tenantContact?: Contact;
+  fallbackContact?: Contact;
+  allJobs: Job[];
+  settings: AppSettings;
+  recipientMode: ReceiptRecipientMode;
+  hidePrice: boolean;
+  aiComment?: string;
+  todayISO?: string;
+}): ServiceReceiptModel {
+  const { job, apartment, machine, settings, recipientMode, hidePrice } = params;
+  const bp = settings.businessProfile;
+  const jobDateISO = job.executionDate || job.scheduledDate || job.contactDate || params.todayISO || '';
+  const evalToday = params.todayISO || jobDateISO || new Date().toISOString().slice(0, 10);
+
+  // Xác định tên khách hiển thị theo người nhận
+  const recipientNames: string[] = [];
+  if (recipientMode === 'chu_nha' && params.ownerContact?.name) {
+    recipientNames.push(`Chủ nhà: ${params.ownerContact.name}`);
+  } else if (recipientMode === 'khach_thue' && params.tenantContact?.name) {
+    recipientNames.push(`Khách thuê: ${params.tenantContact.name}`);
+  } else if (recipientMode === 'ca_hai') {
+    if (params.ownerContact?.name) recipientNames.push(`Chủ nhà: ${params.ownerContact.name}`);
+    if (params.tenantContact?.name) recipientNames.push(`Khách thuê: ${params.tenantContact.name}`);
+  }
+  if (recipientNames.length === 0 && params.fallbackContact?.name) {
+    recipientNames.push(params.fallbackContact.name);
+  }
+
+  const apartmentLabel =
+    apartment?.normalizedUnitCode || apartment?.unitCode || apartment?.detailAddress || 'Tại nhà khách';
+  const projectLabel = apartment?.project || '';
+
+  const machineParts = [
+    machine?.brand,
+    machine?.model,
+    machine?.machineType ? MACHINE_TYPE_LABELS[machine.machineType] : '',
+  ].filter(Boolean);
+  const machineLabel = machineParts.length > 0 ? machineParts.join(' • ') : 'Máy lọc nước';
+
+  const serviceLabel =
+    (job.serviceTypes ?? []).map((s) => SERVICE_LABELS[s] || s).join(', ') || 'Bảo trì máy lọc nước';
+
+  const replacedCoreLabels = (job.coreGroupsReplaced ?? []).map((cg) => CORE_GROUP_LABELS[cg] || cg);
+
+  const replacedItems = (job.items ?? []).map((it) => ({
+    name: it.name,
+    quantity: Math.max(1, it.quantity || 1),
+    priceText:
+      !hidePrice && it.refPrice > 0
+        ? formatMoney(it.refPrice * Math.max(1, it.quantity || 1))
+        : undefined,
+  }));
+
+  // Tính ngày thay dự kiến lần sau từ dueEngine (đảm bảo bao gồm chính job hiện tại!)
+  const nextDueLines: NextDueLine[] = [];
+  if (machine) {
+    const jobsWithCurrent = params.allJobs.some((j) => j.id === job.id)
+      ? params.allJobs
+      : [...params.allJobs, job];
+    const machineJobs = jobsWithCurrent.filter((j) => !j.deleted && j.machineId === machine.id);
+    const groups: CoreGroup[] = ['loi_tho', 'cum_chuc_nang', 'loi_ro'];
+    for (const cg of groups) {
+      const ev = evaluateMachineCoreDue({
+        machine,
+        coreGroup: cg,
+        machineJobs,
+        settings,
+        today: evalToday,
+      });
+      if (ev.dueDate) {
+        nextDueLines.push({
+          coreGroup: cg,
+          label: CORE_GROUP_LABELS[cg],
+          dueDateISO: ev.dueDate,
+          dueDateVN: formatDateVN(ev.dueDate),
+          isEstimated: ev.isEstimated,
+        });
+      }
+    }
+  }
+
+  const totalAmount = Math.max(0, Math.round(Number(job.collectedAmount) || 0));
+  const paidAmount = getJobPaidAmount(job);
+  const remainingAmount = getJobRemainingDebt(job);
+  const paymentStatus = getEffectivePaymentStatus(job);
+
+  let vietQrPayload: string | undefined;
+  let vietQrTransferNote: string | undefined;
+  let bankSummary: string | undefined;
+
+  if (!hidePrice && remainingAmount > 0 && isBankAccountConfigured(settings.bankAccount)) {
+    const bank = settings.bankAccount!;
+    vietQrTransferNote = buildDefaultTransferNote({
+      unitCode: apartment?.normalizedUnitCode || apartment?.unitCode,
+      project: apartment?.project,
+      dateISO: jobDateISO,
+    });
+    vietQrPayload = buildVietQRPayload({
+      bankBin: bank.bankBin,
+      accountNumber: bank.accountNumber,
+      amount: remainingAmount,
+      description: vietQrTransferNote,
+    });
+    bankSummary = `${bank.bankName} • ${bank.accountNumber} • ${(bank.accountName || '').toUpperCase()}`;
+  }
+
+  return {
+    shopName: bp?.displayName?.trim() || 'Dịch vụ Máy Lọc Nước',
+    shopPhone: bp?.phone?.trim() || '',
+    shopArea: bp?.serviceArea?.trim() || '',
+    jobDateISO,
+    jobDateVN: formatDateVN(jobDateISO),
+    apartmentLabel,
+    projectLabel,
+    customerLabel: recipientNames.join(' | ') || 'Quý khách',
+    recipientMode,
+    machineLabel,
+    serviceLabel,
+    replacedItems,
+    replacedCoreLabels,
+    nextDueLines,
+    warrantyText:
+      job.warrantyText?.trim() ||
+      'Bảo hành kỹ thuật lắp đặt & rò rỉ nước 30 ngày tại nhà.',
+    hidePrice,
+    ...(!hidePrice
+      ? {
+          totalAmount,
+          paidAmount,
+          remainingAmount,
+          paymentStatusLabel: PAYMENT_STATUS_LABELS[paymentStatus],
+          vietQrPayload,
+          vietQrTransferNote,
+          bankSummary,
+        }
+      : {}),
+    tdsIn: typeof job.tdsIn === 'number' ? job.tdsIn : undefined,
+    tdsOut: typeof job.tdsOut === 'number' ? job.tdsOut : undefined,
+    aiComment: params.aiComment?.trim() || undefined,
+    notes: job.notes?.trim() || undefined,
+  };
+}
+
+/** Tạo văn bản tóm tắt Phiếu dịch vụ để Copy + mở Zalo bằng zalo.ts */
+export function buildServiceReceiptSummaryText(model: ServiceReceiptModel): string {
+  const lines: string[] = [];
+  lines.push(`PHIẾU DỊCH VỤ MÁY LỌC NƯỚC — ${model.shopName}`);
+  lines.push(`- Căn hộ: ${model.apartmentLabel}${model.projectLabel ? ` (${model.projectLabel})` : ''}`);
+  lines.push(`- Ngày làm: ${model.jobDateVN}`);
+  lines.push(`- Máy: ${model.machineLabel}`);
+  if (model.replacedItems.length > 0) {
+    lines.push(
+      `- Đã thay: ${model.replacedItems.map((i) => `${i.name} x${i.quantity}`).join(', ')}`
+    );
+  } else if (model.replacedCoreLabels.length > 0) {
+    lines.push(`- Nhóm lõi: ${model.replacedCoreLabels.join(', ')}`);
+  }
+  if (typeof model.tdsIn === 'number' || typeof model.tdsOut === 'number') {
+    lines.push(
+      `- Chỉ số TDS: Đầu vào ${model.tdsIn ?? '—'} ppm → Sau lọc ${model.tdsOut ?? '—'} ppm`
+    );
+  }
+  if (model.nextDueLines.length > 0) {
+    lines.push(
+      `- Hạn thay dự kiến lần sau: ${model.nextDueLines
+        .map((d) => `${d.label}: ${d.dueDateVN}${d.isEstimated ? ' (ước tính)' : ''}`)
+        .join(' | ')}`
+    );
+  }
+  if (model.aiComment) {
+    lines.push(`- Tình trạng máy: ${model.aiComment}`);
+  }
+  if (!model.hidePrice && typeof model.totalAmount === 'number') {
+    lines.push(`- Tổng tiền: ${formatMoney(model.totalAmount)} (${model.paymentStatusLabel})`);
+    if (model.remainingAmount && model.remainingAmount > 0 && model.bankSummary) {
+      lines.push(`- Còn cần thanh toán: ${formatMoney(model.remainingAmount)}`);
+      lines.push(`- Chuyển khoản: ${model.bankSummary} (ND: ${model.vietQrTransferNote || ''})`);
+    }
+  }
+  if (model.warrantyText) {
+    lines.push(`- Bảo hành: ${model.warrantyText}`);
+  }
+  if (model.shopPhone) {
+    lines.push(`Hotline/Zalo hỗ trợ: ${model.shopPhone}`);
+  }
+  return lines.join('\n');
+}
+
+function wrapCanvasLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number
+): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let cur = '';
+  for (const w of words) {
+    const test = cur ? `${cur} ${w}` : w;
+    if (ctx.measureText(test).width > maxWidth && cur) {
+      lines.push(cur);
+      cur = w;
+    } else {
+      cur = test;
+    }
+  }
+  if (cur) lines.push(cur);
+  return lines.length > 0 ? lines : [''];
+}
+
+function loadImageFromBlob(blob: Blob): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = (e) => {
+      URL.revokeObjectURL(url);
+      reject(e);
+    };
+    img.src = url;
+  });
+}
+
+/**
+ * Vẽ 1 ẢNH Phiếu dịch vụ sắc nét (PNG/JPEG) ngay trên máy (100% offline).
+ * Trả về `Blob` + `File` đã chuẩn bị sẵn trước khi người dùng bấm Chia sẻ (tương thích Android Chrome Web Share).
+ */
+export async function renderServiceReceiptImageBlob(params: {
+  model: ServiceReceiptModel;
+  beforeAfterPhotos?: JobPhoto[];
+}): Promise<{ blob: Blob; file: File; dataUrl: string }> {
+  const { model } = params;
+  const photosWithBlob = (params.beforeAfterPhotos ?? [])
+    .filter((p) => Boolean(p.blob))
+    .slice(0, 2);
+
+  const loadedImgs: Array<{ img: HTMLImageElement; label: string }> = [];
+  for (const p of photosWithBlob) {
+    if (!p.blob) continue;
+    try {
+      const img = await loadImageFromBlob(p.blob);
+      loadedImgs.push({
+        img,
+        label: p.category === 'truoc' ? 'Trước khi làm' : p.category === 'sau' ? 'Sau khi làm' : 'Ảnh hiện trạng',
+      });
+    } catch {
+      // Bỏ qua nếu ảnh lỗi
+    }
+  }
+
+  let qrCanvas: HTMLCanvasElement | null = null;
+  if (model.vietQrPayload) {
+    qrCanvas = document.createElement('canvas');
+    await QRCode.toCanvas(qrCanvas, model.vietQrPayload, {
+      errorCorrectionLevel: 'M',
+      margin: 1,
+      width: 240,
+      color: { dark: '#0f172a', light: '#ffffff' },
+    });
+  }
+
+  const W = 820;
+  const PAD = 38;
+  const CONTENT_W = W - PAD * 2;
+
+  // Ước lượng chiều cao động đủ rộng rồi cắt đúng chiều cao thực tế
+  const tempCanvas = document.createElement('canvas');
+  tempCanvas.width = W;
+  tempCanvas.height = 2400;
+  const ctx = tempCanvas.getContext('2d');
+  if (!ctx) throw new Error('Trình duyệt không hỗ trợ tạo ảnh phiếu dịch vụ.');
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(0, 0, W, 2400);
+
+  // Header xanh dương sang trọng
+  ctx.fillStyle = '#0284c7';
+  ctx.fillRect(0, 0, W, 148);
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'left';
+  ctx.font = 'bold 34px system-ui, -apple-system, sans-serif';
+  ctx.fillText('PHIẾU DỊCH VỤ MÁY LỌC NƯỚC', PAD, 58);
+
+  ctx.font = 'bold 23px system-ui, -apple-system, sans-serif';
+  ctx.fillStyle = '#e0f2fe';
+  ctx.fillText(
+    [model.shopName, model.shopPhone].filter(Boolean).join('  •  '),
+    PAD,
+    98
+  );
+  if (model.shopArea) {
+    ctx.font = '500 18px system-ui, -apple-system, sans-serif';
+    ctx.fillStyle = '#bae6fd';
+    ctx.fillText(model.shopArea, PAD, 128);
+  }
+
+  let y = 178;
+
+  const drawCard = (title: string, drawContent: (startY: number) => number, accentColor = '#0284c7') => {
+    const cardTop = y;
+    // Đo trước bằng cách vẽ lên vị trí thực rồi vẽ khung sau? Ta vẽ nội dung trên layer hoặc ước lượng đơn giản:
+    // Vẽ thanh tiêu đề + nền thẻ sau khi biết chiều cao bằng cách dùng offscreen hoặc tính chính xác:
+    const startY = cardTop + 48;
+    // Lưu path: ta vẽ nền tạm rộng rồi vẽ lại viền? Tốt hơn: đo trước chiều cao hoặc vẽ với nền trắng cao tối đa rồi che bằng bg ở cuối!
+    // Giải pháp sạch: vẽ nền thẻ trước với padding tính chính xác nhờ 2 pass (đơn giản dùng drawCard đơn khối).
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(PAD, cardTop, CONTENT_W, 1200);
+    // Viền trái nhấn
+    ctx.fillStyle = accentColor;
+    ctx.fillRect(PAD, cardTop, 6, 42);
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 21px system-ui, -apple-system, sans-serif';
+    ctx.fillText(title, PAD + 18, cardTop + 30);
+
+    const endY = drawContent(startY) + 18;
+    // Xóa phần trắng thừa bên dưới endY
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(PAD - 2, endY, CONTENT_W + 4, 1200);
+    // Viền khung
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(PAD, cardTop, CONTENT_W, endY - cardTop);
+    y = endY + 18;
+  };
+
+  // 1. Thông tin khách & máy
+  drawCard('THÔNG TIN CĂN HỘ & THIẾT BỊ', (sy) => {
+    let cy = sy + 8;
+    const rows: Array<[string, string]> = [
+      ['Căn hộ:', `${model.apartmentLabel}${model.projectLabel ? ` — ${model.projectLabel}` : ''}`],
+      ['Khách hàng:', model.customerLabel],
+      ['Ngày làm:', model.jobDateVN],
+      ['Thiết bị:', model.machineLabel],
+      ['Dịch vụ:', model.serviceLabel],
+    ];
+    for (const [k, v] of rows) {
+      ctx.fillStyle = '#64748b';
+      ctx.font = '600 19px system-ui, -apple-system, sans-serif';
+      ctx.fillText(k, PAD + 20, cy);
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 19px system-ui, -apple-system, sans-serif';
+      const wrapped = wrapCanvasLines(ctx, v, CONTENT_W - 185);
+      for (const line of wrapped) {
+        ctx.fillText(line, PAD + 165, cy);
+        cy += 28;
+      }
+    }
+    return cy;
+  });
+
+  // 2. Hạng mục / Lõi đã thay
+  drawCard('HẠNG MỤC & VẬT TƯ ĐÃ THAY', (sy) => {
+    let cy = sy + 8;
+    if (model.replacedItems.length > 0) {
+      for (const it of model.replacedItems) {
+        ctx.fillStyle = '#0f172a';
+        ctx.font = '600 19px system-ui, -apple-system, sans-serif';
+        ctx.fillText(`• ${it.name} (x${it.quantity})`, PAD + 20, cy);
+        if (it.priceText && !model.hidePrice) {
+          ctx.textAlign = 'right';
+          ctx.fillStyle = '#334155';
+          ctx.fillText(it.priceText, W - PAD - 20, cy);
+          ctx.textAlign = 'left';
+        }
+        cy += 30;
+      }
+    } else if (model.replacedCoreLabels.length > 0) {
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '600 19px system-ui, -apple-system, sans-serif';
+      ctx.fillText(`• Đã thay: ${model.replacedCoreLabels.join(', ')}`, PAD + 20, cy);
+      cy += 30;
+    } else {
+      ctx.fillStyle = '#475569';
+      ctx.font = '500 19px system-ui, -apple-system, sans-serif';
+      ctx.fillText(`• ${model.serviceLabel}`, PAD + 20, cy);
+      cy += 30;
+    }
+
+    // TDS nếu có
+    if (typeof model.tdsIn === 'number' || typeof model.tdsOut === 'number') {
+      cy += 6;
+      ctx.fillStyle = '#ecfeff';
+      ctx.fillRect(PAD + 18, cy - 22, CONTENT_W - 36, 40);
+      ctx.fillStyle = '#0e7490';
+      ctx.font = 'bold 19px system-ui, -apple-system, sans-serif';
+      ctx.fillText(
+        `Chỉ số chất lượng nước (TDS): Đầu vào ${model.tdsIn ?? '—'} ppm  →  Sau lọc ${model.tdsOut ?? '—'} ppm`,
+        PAD + 30,
+        cy + 5
+      );
+      cy += 34;
+    }
+
+    // Nhận xét tình trạng máy (AI hoặc ghi chú)
+    if (model.aiComment) {
+      cy += 6;
+      ctx.fillStyle = '#0369a1';
+      ctx.font = 'italic 600 18px system-ui, -apple-system, sans-serif';
+      const lines = wrapCanvasLines(ctx, `Nhận xét kỹ thuật: ${model.aiComment}`, CONTENT_W - 40);
+      for (const l of lines) {
+        ctx.fillText(l, PAD + 20, cy);
+        cy += 26;
+      }
+    }
+    return cy;
+  }, '#0d9488');
+
+  // 3. Hạn thay lõi dự kiến lần sau & Bảo hành
+  drawCard('LỊCH THAY LÕI DỰ KIẾN & BẢO HÀNH', (sy) => {
+    let cy = sy + 8;
+    if (model.nextDueLines.length > 0) {
+      for (const d of model.nextDueLines) {
+        ctx.fillStyle = '#334155';
+        ctx.font = '600 19px system-ui, -apple-system, sans-serif';
+        ctx.fillText(`• ${d.label}:`, PAD + 20, cy);
+        ctx.fillStyle = '#0284c7';
+        ctx.font = 'bold 19px system-ui, -apple-system, sans-serif';
+        ctx.fillText(`${d.dueDateVN}${d.isEstimated ? ' (ước tính)' : ''}`, PAD + 260, cy);
+        cy += 28;
+      }
+    } else {
+      ctx.fillStyle = '#64748b';
+      ctx.font = '500 18px system-ui, -apple-system, sans-serif';
+      ctx.fillText('• Định kỳ thay 3 lõi thô sau 9 tháng, chức năng 18 tháng, màng RO 24 tháng.', PAD + 20, cy);
+      cy += 28;
+    }
+    cy += 4;
+    ctx.fillStyle = '#0f766e';
+    ctx.font = '600 18px system-ui, -apple-system, sans-serif';
+    const wLines = wrapCanvasLines(ctx, `Bảo hành: ${model.warrantyText}`, CONTENT_W - 40);
+    for (const l of wLines) {
+      ctx.fillText(l, PAD + 20, cy);
+      cy += 25;
+    }
+    return cy;
+  }, '#2563eb');
+
+  // 4. Thanh toán & VietQR (CHỈ HIỆN KHI KHÔNG ẨN GIÁ)
+  if (!model.hidePrice && typeof model.totalAmount === 'number') {
+    drawCard('THANH TOÁN', (sy) => {
+      let cy = sy + 10;
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 24px system-ui, -apple-system, sans-serif';
+      ctx.fillText(`Tổng tiền: ${formatMoney(model.totalAmount!)}`, PAD + 20, cy);
+      cy += 34;
+
+      ctx.fillStyle = model.remainingAmount && model.remainingAmount > 0 ? '#dc2626' : '#059669';
+      ctx.font = 'bold 20px system-ui, -apple-system, sans-serif';
+      ctx.fillText(
+        model.remainingAmount && model.remainingAmount > 0
+          ? `Trạng thái: ${model.paymentStatusLabel} (Còn lại: ${formatMoney(model.remainingAmount)})`
+          : `Trạng thái: ${model.paymentStatusLabel}`,
+        PAD + 20,
+        cy
+      );
+      cy += 30;
+
+      if (qrCanvas && model.bankSummary) {
+        const qrTop = cy;
+        ctx.drawImage(qrCanvas, PAD + 20, qrTop, 210, 210);
+        const textX = PAD + 250;
+        ctx.fillStyle = '#0f172a';
+        ctx.font = 'bold 19px system-ui, -apple-system, sans-serif';
+        ctx.fillText('Quét mã VietQR để chuyển khoản:', textX, qrTop + 34);
+        ctx.fillStyle = '#334155';
+        ctx.font = '600 18px system-ui, -apple-system, sans-serif';
+        const bLines = wrapCanvasLines(ctx, model.bankSummary, CONTENT_W - 270);
+        let by = qrTop + 68;
+        for (const bl of bLines) {
+          ctx.fillText(bl, textX, by);
+          by += 26;
+        }
+        if (model.vietQrTransferNote) {
+          ctx.fillStyle = '#0284c7';
+          ctx.font = 'bold 18px system-ui, -apple-system, sans-serif';
+          ctx.fillText(`Nội dung: ${model.vietQrTransferNote}`, textX, by + 12);
+        }
+        cy = qrTop + 225;
+      }
+      return cy;
+    }, model.remainingAmount && model.remainingAmount > 0 ? '#dc2626' : '#059669');
+  }
+
+  // 5. Ảnh Trước / Sau (tùy chọn)
+  if (loadedImgs.length > 0) {
+    drawCard('ẢNH HIỆN TRẠNG THỰC TẾ', (sy) => {
+      const gap = 16;
+      const boxW = Math.floor((CONTENT_W - 40 - gap * (loadedImgs.length - 1)) / loadedImgs.length);
+      const boxH = 220;
+      loadedImgs.forEach((item, idx) => {
+        const x = PAD + 20 + idx * (boxW + gap);
+        ctx.drawImage(item.img, x, sy, boxW, boxH);
+        ctx.fillStyle = 'rgba(15,23,42,0.72)';
+        ctx.fillRect(x, sy + boxH - 30, boxW, 30);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 15px system-ui, -apple-system, sans-serif';
+        ctx.fillText(item.label, x + 10, sy + boxH - 9);
+      });
+      return sy + boxH + 10;
+    }, '#475569');
+  }
+
+  // Footer
+  ctx.fillStyle = '#64748b';
+  ctx.textAlign = 'center';
+  ctx.font = '600 16px system-ui, -apple-system, sans-serif';
+  ctx.fillText('Cảm ơn anh/chị đã tin tưởng sử dụng dịch vụ!', W / 2, y + 16);
+  const finalH = y + 44;
+
+  // Cắt canvas đúng chiều cao thực tế
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = W;
+  outCanvas.height = finalH;
+  const outCtx = outCanvas.getContext('2d')!;
+  outCtx.drawImage(tempCanvas, 0, 0, W, finalH, 0, 0, W, finalH);
+
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    outCanvas.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error('Không xuất được ảnh phiếu dịch vụ.'))),
+      'image/jpeg',
+      0.88
+    );
+  });
+
+  const safeUnit = model.apartmentLabel.replace(/[^a-zA-Z0-9._-]+/g, '_');
+  const file = new File([blob], `phieu-dich-vu-${safeUnit}-${model.jobDateISO || 'hom-nay'}.jpg`, {
+    type: 'image/jpeg',
+  });
+  const dataUrl = outCanvas.toDataURL('image/jpeg', 0.88);
+  return { blob, file, dataUrl };
+}

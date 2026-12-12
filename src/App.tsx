@@ -37,10 +37,14 @@ import { InventoryView, type InventorySubTab } from './components/InventoryView'
 import { MachineCatalogView, type MachineCatalogSubTab } from './components/MachineCatalogView';
 import { AiSettingsView } from './components/AiSettingsView';
 import { AiQuickHubModal, type AiHubTab } from './components/AiQuickHubModal';
+import { ReceivablesView } from './components/ReceivablesView';
+import { DailyPackingModal } from './components/DailyPackingModal';
+import { TroubleshooterModal } from './components/TroubleshooterModal';
 import { StatsView } from './components/StatsView';
 import { InitialMergeModal } from './components/InitialMergeModal';
 import { computeReviewSummary } from './utils/reviewEngine';
 import { computeInventorySnapshot } from './utils/inventoryEngine';
+import { computeReceivablesSummary } from './utils/paymentEngine';
 import { todayISO } from './utils/format';
 import {
   requestPersistentStorage,
@@ -53,6 +57,7 @@ type MoreSubView =
   | 'packages'
   | 'excel_import'
   | 'review'
+  | 'receivables'
   | 'inventory'
   | 'machine_catalog'
   | 'ai_settings'
@@ -79,6 +84,12 @@ export default function App() {
     nonce: number;
   }>({ tab: 'catalog', nonce: 0 });
   const [aiHubTab, setAiHubTab] = useState<AiHubTab | null>(null);
+  const [showPackingModal, setShowPackingModal] = useState(false);
+  const [troubleshooterSeed, setTroubleshooterSeed] = useState<{
+    apartmentId?: string;
+    machineId?: string;
+    description?: string;
+  } | null>(null);
   const [selectedApartmentId, setSelectedApartmentId] = useState<string | null>(null);
   const [apartmentsFilterSeed, setApartmentsFilterSeed] = useState<{
     role: 'all' | ContactRole;
@@ -141,6 +152,11 @@ export default function App() {
     ).length;
     return base + negStock + missingDealerPrice;
   }, [apartments, machines, contacts, jobs, mergeCandidates, materials, stockMovements, inventory, machineProducts, appSettings]);
+
+  const unpaidJobsCount = useMemo(
+    () => computeReceivablesSummary({ jobs, apartments, contacts }).totalJobs,
+    [jobs, apartments, contacts]
+  );
 
   useEffect(() => {
     let mounted = true;
@@ -427,7 +443,16 @@ export default function App() {
 
       {/* Nội dung chính */}
       <main className="mx-auto max-w-md px-4 pt-4">
-        {activeTab === 'more' && moreSubView === 'review' ? (
+        {activeTab === 'more' && moreSubView === 'receivables' ? (
+          <ReceivablesView
+            onBack={() => setMoreSubView(null)}
+            onOpenQuickJob={(prefill) =>
+              openQuickJob(prefill, { tab: 'more', moreSubView: 'receivables' })
+            }
+            onOpenBankSettings={() => setMoreSubView(null)}
+            onNotify={notify}
+          />
+        ) : activeTab === 'more' && moreSubView === 'review' ? (
           <ReviewCenterView
             onBack={() => setMoreSubView(null)}
             onOpenQuickJob={(prefill) =>
@@ -520,8 +545,10 @@ export default function App() {
           <SettingsView
             storageStatus={storageStatus}
             urgentReviewCount={urgentReviewCount}
+            unpaidJobsCount={unpaidJobsCount}
             onStorageStatusChange={setStorageStatus}
             onOpenReview={() => setMoreSubView('review')}
+            onOpenReceivables={() => setMoreSubView('receivables')}
             onOpenInventory={() => openInventorySubView('stock')}
             onOpenMachineCatalog={() => openMachineCatalogSubView('catalog')}
             onOpenAiSettings={() => setMoreSubView('ai_settings')}
@@ -551,6 +578,8 @@ export default function App() {
               onOpenExcelImport={() => openMoreSubView('excel_import')}
               onOpenInventory={(tab) => openInventorySubView(tab ?? 'stock')}
               onOpenAiHub={(tab) => setAiHubTab(tab ?? 'voice')}
+              onOpenPackingList={() => setShowPackingModal(true)}
+              onOpenTroubleshooter={(seed) => setTroubleshooterSeed(seed ?? {})}
               onNotify={notify}
             />
           )
@@ -600,6 +629,27 @@ export default function App() {
           onOpenQuickJob={(prefill) => openQuickJob(prefill, { tab: 'today' })}
           onOpenAiSettings={() => openMoreSubView('ai_settings')}
           onOpenMachineConsult={() => openMachineCatalogSubView('consult')}
+          onOpenTroubleshooter={(seed) => setTroubleshooterSeed(seed ?? {})}
+          onNotify={notify}
+        />
+      )}
+
+      {/* Modal Đồ cần mang hôm nay (Chặng 6B — 100% offline) */}
+      {showPackingModal && (
+        <DailyPackingModal
+          onClose={() => setShowPackingModal(false)}
+          onNotify={notify}
+        />
+      )}
+
+      {/* Modal Chẩn đoán sự cố AI & Sổ tay sự cố (Chặng 6B) */}
+      {troubleshooterSeed && (
+        <TroubleshooterModal
+          initialApartmentId={troubleshooterSeed.apartmentId}
+          initialMachineId={troubleshooterSeed.machineId}
+          initialDescription={troubleshooterSeed.description}
+          onCreateRepairJob={(prefill) => openQuickJob(prefill, { tab: 'today' })}
+          onClose={() => setTroubleshooterSeed(null)}
           onNotify={notify}
         />
       )}
@@ -671,7 +721,7 @@ export default function App() {
       <BottomNav
         activeTab={activeTab}
         onChange={handleTabChange}
-        reviewBadge={urgentReviewCount}
+        reviewBadge={urgentReviewCount + unpaidJobsCount}
       />
     </div>
   );

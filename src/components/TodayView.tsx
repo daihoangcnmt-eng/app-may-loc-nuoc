@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertCircle,
+  Backpack,
   BellOff,
   BellRing,
   Boxes,
@@ -14,6 +15,7 @@ import {
   Clock,
   CloudUpload,
   Copy,
+  Droplets,
   ExternalLink,
   FolderOpen,
   Home,
@@ -26,6 +28,7 @@ import {
   ShieldAlert,
   Sparkles,
   UserCheck,
+  Wrench,
   X,
 } from 'lucide-react';
 import { db } from '../db/database';
@@ -72,9 +75,11 @@ import { isBackupReminderDue } from '../utils/driveBackupLogic';
 import { buildPurchaseListText, computeInventorySnapshot } from '../utils/inventoryEngine';
 import { signInAndEnableSync } from '../utils/syncEngine';
 import { getAiAvailability } from '../ai/aiActions';
+import { getMachinesNeedingRoCheck } from '../utils/tdsEngine';
 
 export interface QuickJobPrefill {
   jobId?: string;
+  editJobId?: string;
   apartmentId?: string;
   machineId?: string;
   contactId?: string;
@@ -87,6 +92,8 @@ export interface QuickJobPrefill {
   scheduledTime?: string;
   collectedAmount?: number;
   notes?: string;
+  symptoms?: string[];
+  suggestedMaterialIds?: string[];
   newProject?: string;
   newUnitCode?: string;
   newCustomerName?: string;
@@ -100,6 +107,8 @@ interface TodayViewProps {
   onOpenExcelImport: () => void;
   onOpenInventory: (tab?: 'stock' | 'audit') => void;
   onOpenAiHub: (tab?: 'voice' | 'bill' | 'chat' | 'label') => void;
+  onOpenPackingList: () => void;
+  onOpenTroubleshooter: (seed?: { apartmentId?: string; machineId?: string; description?: string }) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -111,6 +120,8 @@ export function TodayView({
   onOpenExcelImport,
   onOpenInventory,
   onOpenAiHub,
+  onOpenPackingList,
+  onOpenTroubleshooter,
   onNotify,
 }: TodayViewProps) {
   const apartments = useLiveQuery(() => db.apartments.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
@@ -219,6 +230,17 @@ export function TodayView({
     [materials, stockMovements, inventory, jobs, packages, settings, today]
   );
   const currentMonthKey = today.slice(0, 7);
+  const tdsAlerts = useMemo(
+    () =>
+      getMachinesNeedingRoCheck({
+        machines,
+        apartments,
+        contacts,
+        jobs,
+        settings,
+      }),
+    [machines, apartments, contacts, jobs, settings]
+  );
   const showMonthlyAuditReminder =
     !isEmptyDB &&
     today.endsWith('-01') &&
@@ -966,6 +988,79 @@ export function TodayView({
             >
               Để sau
             </button>
+          </div>
+        </section>
+      )}
+
+      {/* Thanh công cụ Hiện trường: Đồ cần mang hôm nay & Chẩn đoán sự cố (Chặng 6B) */}
+      {!isEmptyDB && (
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={onOpenPackingList}
+            className="flex items-center justify-center gap-1.5 rounded-2xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs font-extrabold text-emerald-800 shadow-xs active:bg-emerald-100"
+          >
+            <Backpack className="h-4 w-4 shrink-0 text-emerald-600" />
+            Đồ cần mang hôm nay
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenTroubleshooter()}
+            className="flex items-center justify-center gap-1.5 rounded-2xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs font-extrabold text-amber-900 shadow-xs active:bg-amber-100"
+          >
+            <Wrench className="h-4 w-4 shrink-0 text-amber-600" />
+            Chẩn đoán sự cố
+          </button>
+        </div>
+      )}
+
+      {/* Cảnh báo TDS nước ra vượt ngưỡng / tăng nhanh — Nên kiểm tra màng RO (Chặng 6B) */}
+      {!isEmptyDB && tdsAlerts.length > 0 && (
+        <section className="rounded-3xl border border-cyan-300 bg-cyan-50 p-4 shadow-xs space-y-2.5">
+          <div className="flex items-center gap-2">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-cyan-600 text-white">
+              <Droplets className="h-5 w-5" />
+            </span>
+            <div>
+              <h2 className="text-sm font-extrabold text-cyan-950">
+                Nên kiểm tra màng RO ({tdsAlerts.length} máy TDS cao)
+              </h2>
+              <p className="text-[11px] text-cyan-900">
+                TDS nước ra vượt ngưỡng {settings.tdsMaxThreshold ?? 50} ppm hoặc tăng nhanh
+              </p>
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            {tdsAlerts.slice(0, 4).map((al) => (
+              <div
+                key={al.machine.id}
+                className="flex items-center justify-between gap-2 rounded-xl border border-cyan-200 bg-white px-3 py-2"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-extrabold text-slate-900">
+                    {al.apartment?.normalizedUnitCode || al.apartment?.unitCode || 'Căn hộ'} •{' '}
+                    {[al.machine.brand, al.machine.model].filter(Boolean).join(' ') || 'Máy RO'}
+                  </p>
+                  <p className="text-[11px] text-cyan-800">{al.health.warningDetail}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenQuickJob({
+                      apartmentId: al.machine.apartmentId,
+                      machineId: al.machine.id,
+                      contactId: al.contact?.id,
+                      serviceTypes: ['thay_loi', 'sua_chua'],
+                      coreGroups: ['loi_ro'],
+                      notes: `Kiểm tra màng RO (${al.health.warningDetail || ''})`,
+                    })
+                  }
+                  className="shrink-0 rounded-xl bg-cyan-600 px-2.5 py-1.5 text-[11px] font-extrabold text-white active:bg-cyan-700"
+                >
+                  Tạo việc
+                </button>
+              </div>
+            ))}
           </div>
         </section>
       )}
