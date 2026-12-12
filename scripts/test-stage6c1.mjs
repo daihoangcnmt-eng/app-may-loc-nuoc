@@ -691,5 +691,120 @@ console.log('\n=== 5. Xác nhận nguyên tắc CHỈ ĐỌC (không đổi sche
   );
 }
 
+// =========================================================================
+// 6. VÁ 6C.1: CHẶN NÚT / CỬ CHỈ QUAY LẠI (BACK / POPSTATE) Ở CHO KHÁCH XEM
+// =========================================================================
+console.log('\n=== 6. Chặn nút / cử chỉ Quay lại (Android Back / popstate) ở Chế độ Cho khách xem ===');
+{
+  const cvPath = path.resolve(process.cwd(), 'src/components/CustomerViewModal.tsx');
+  const cvSource = fs.readFileSync(cvPath, 'utf8');
+
+  const hasBackGuardHook =
+    cvSource.includes('setupCustomerViewBackGuard') &&
+    cvSource.includes('pushState') &&
+    cvSource.includes('popstate') &&
+    cvSource.includes('Bấm giữ 2 giây để thoát');
+
+  check(
+    'CustomerViewModal.tsx có cơ chế chặn Quay lại (pushState + popstate) và nhắc "Bấm giữ 2 giây để thoát"',
+    hasBackGuardHook,
+    'Chưa có setupCustomerViewBackGuard / pushState / popstate trong CustomerViewModal.tsx'
+  );
+
+  // Tách & chạy trực tiếp hàm setupCustomerViewBackGuard trên mock window/history mô phỏng Android Back
+  const fnMatch = cvSource.match(
+    /export function setupCustomerViewBackGuard[\s\S]*?\n\}/
+  );
+  if (!fnMatch) {
+    check(
+      'Thực thi runtime setupCustomerViewBackGuard: vuốt/bấm Quay lại nhiều lần KHÔNG thoát & luôn hiện nhắc, chỉ giữ 2 giây mới thoát',
+      false,
+      'Chưa export hàm setupCustomerViewBackGuard trong CustomerViewModal.tsx'
+    );
+  } else {
+    const esbuild = await import('esbuild');
+    const transformed = esbuild.transformSync(fnMatch[0], {
+      loader: 'ts',
+      format: 'esm',
+    });
+    const dataUrl = `data:text/javascript;base64,${Buffer.from(transformed.code, 'utf8').toString('base64')}`;
+    const mod = await import(dataUrl);
+
+    // Mock window + history giống trình duyệt Android Chrome / PWA
+    const stack = [{ page: 'apartment_detail' }];
+    let index = 0;
+    const listeners = new Set();
+    let blockedCount = 0;
+    let closedByBack = false;
+
+    const mockWin = {
+      location: { href: 'https://app.local/#apt' },
+      history: {
+        get state() {
+          return stack[index];
+        },
+        get length() {
+          return stack.length;
+        },
+        pushState(state) {
+          stack.splice(index + 1);
+          stack.push(state);
+          index = stack.length - 1;
+        },
+        back() {
+          if (index > 0) {
+            index--;
+            for (const fn of Array.from(listeners)) {
+              fn({ state: stack[index] });
+            }
+          }
+        },
+      },
+      addEventListener(type, fn) {
+        if (type === 'popstate') listeners.add(fn);
+      },
+      removeEventListener(type, fn) {
+        if (type === 'popstate') listeners.delete(fn);
+      },
+    };
+
+    const guard = mod.setupCustomerViewBackGuard(mockWin, () => {
+      blockedCount++;
+    });
+
+    const pushedOnMount = index === 1 && Boolean(mockWin.history.state?.customerViewLock);
+
+    // Giả lập khách vuốt cạnh / bấm nút Quay lại 3 lần liên tiếp
+    mockWin.history.back();
+    mockWin.history.back();
+    mockWin.history.back();
+    if (index === 0) closedByBack = true;
+
+    const stayedLockedAfter3Backs =
+      !closedByBack &&
+      index === 1 &&
+      Boolean(mockWin.history.state?.customerViewLock) &&
+      blockedCount === 3;
+
+    // Giả lập chủ app bấm giữ đủ 2 giây để thoát
+    guard.releaseForHoldExit();
+    const cleanedUpAfterHoldExit =
+      listeners.size === 0 && index === 0 && mockWin.history.state?.page === 'apartment_detail';
+
+    check(
+      'Thực thi runtime setupCustomerViewBackGuard: vuốt/bấm Quay lại 3 lần KHÔNG thoát & báo nhắc đủ 3 lần; giữ 2 giây mới gỡ chốt và thoát sạch',
+      pushedOnMount && stayedLockedAfter3Backs && cleanedUpAfterHoldExit,
+      JSON.stringify({
+        pushedOnMount,
+        stayedLockedAfter3Backs,
+        blockedCount,
+        index,
+        listenersSize: listeners.size,
+        cleanedUpAfterHoldExit,
+      })
+    );
+  }
+}
+
 console.log(`\n=== KẾT QUẢ CHẶNG 6C.1: ${passed} ĐẠT / ${failed} LỖI ===`);
 if (failed > 0) process.exit(1);

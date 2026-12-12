@@ -42,6 +42,63 @@ interface CustomerViewModalProps {
 }
 
 const HOLD_EXIT_MS = 2000;
+const BACK_BLOCKED_HINT = 'Bấm giữ 2 giây để thoát';
+
+type BackGuardWindowLike = {
+  location: { href: string };
+  history: {
+    state: unknown;
+    pushState: (data: unknown, unused: string, url?: string | URL | null) => void;
+    back: () => void;
+  };
+  addEventListener: (type: 'popstate', listener: () => void) => void;
+  removeEventListener: (type: 'popstate', listener: () => void) => void;
+};
+
+/**
+ * Chặn nút / cử chỉ Quay lại của Android khi đang ở Chế độ Cho khách xem:
+ * - Đẩy 1 state chốt vào history khi mở.
+ * - Khi popstate bắn (khách bấm Back / vuốt cạnh), đẩy lại state chốt ngay & báo nhắc, KHÔNG thoát.
+ * - Chỉ khi gọi `releaseForHoldExit()` (bấm giữ đủ 2 giây) mới gỡ chặn và lùi sạch state chốt.
+ */
+export function setupCustomerViewBackGuard(
+  win: BackGuardWindowLike,
+  onBlockedBack: () => void
+): { releaseForHoldExit: () => void; cleanup: () => void } {
+  const lockState = { customerViewLock: true };
+  let released = false;
+
+  const isLockedState = (st: unknown): boolean =>
+    Boolean(st && typeof st === 'object' && (st as { customerViewLock?: boolean }).customerViewLock);
+
+  const handlePopState = () => {
+    if (released) return;
+    win.history.pushState(lockState, '', win.location.href);
+    onBlockedBack();
+  };
+
+  if (!isLockedState(win.history.state)) {
+    win.history.pushState(lockState, '', win.location.href);
+  }
+  win.addEventListener('popstate', handlePopState);
+
+  const releaseForHoldExit = () => {
+    if (released) return;
+    released = true;
+    win.removeEventListener('popstate', handlePopState);
+    if (isLockedState(win.history.state)) {
+      win.history.back();
+    }
+  };
+
+  const cleanup = () => {
+    if (released) return;
+    released = true;
+    win.removeEventListener('popstate', handlePopState);
+  };
+
+  return { releaseForHoldExit, cleanup };
+}
 
 /**
  * CHẾ ĐỘ "CHO KHÁCH XEM" — Toàn màn hình, chữ lớn, CHỈ ĐỌC.
@@ -62,7 +119,9 @@ export function CustomerViewModal({
   const [holdProgress, setHoldProgress] = useState(0);
   const [holdHint, setHoldHint] = useState(false);
   const holdTimerRef = useRef<number | null>(null);
+  const hintTimerRef = useRef<number | null>(null);
   const holdStartRef = useRef<number>(0);
+  const backGuardRef = useRef<{ releaseForHoldExit: () => void; cleanup: () => void } | null>(null);
 
   const [exporting, setExporting] = useState(false);
   const [exportedPreview, setExportedPreview] = useState<{
@@ -85,11 +144,32 @@ export function CustomerViewModal({
     [apartment, machines, jobs, photos, settings, today]
   );
 
-  // Hủy timer nếu unmount
+  function triggerHoldExitHint() {
+    setHoldHint(true);
+    if (hintTimerRef.current !== null) {
+      window.clearTimeout(hintTimerRef.current);
+    }
+    hintTimerRef.current = window.setTimeout(() => {
+      setHoldHint(false);
+      hintTimerRef.current = null;
+    }, 2500);
+  }
+
+  // Chặn nút / cử chỉ Quay lại Android khi đang ở Chế độ Cho khách xem & dọn timer khi unmount
   useEffect(() => {
+    const guard = setupCustomerViewBackGuard(window, () => {
+      triggerHoldExitHint();
+    });
+    backGuardRef.current = guard;
+
     return () => {
+      guard.cleanup();
+      backGuardRef.current = null;
       if (holdTimerRef.current !== null) {
         window.clearInterval(holdTimerRef.current);
+      }
+      if (hintTimerRef.current !== null) {
+        window.clearTimeout(hintTimerRef.current);
       }
     };
   }, []);
@@ -111,6 +191,7 @@ export function CustomerViewModal({
           window.clearInterval(holdTimerRef.current);
           holdTimerRef.current = null;
         }
+        backGuardRef.current?.releaseForHoldExit();
         onClose();
       }
     }, 40);
@@ -123,8 +204,7 @@ export function CustomerViewModal({
       holdTimerRef.current = null;
     }
     if (wasHolding && holdProgress < 100) {
-      setHoldHint(true);
-      window.setTimeout(() => setHoldHint(false), 2000);
+      triggerHoldExitHint();
     }
     setHoldProgress(0);
   }
@@ -239,7 +319,7 @@ export function CustomerViewModal({
 
         {holdHint && (
           <div className="mx-auto mt-2 max-w-lg rounded-xl bg-amber-400 px-3 py-1.5 text-center text-xs font-extrabold text-amber-950">
-            Hãy bấm giữ đủ 2 giây để thoát chế độ Cho khách xem
+            {BACK_BLOCKED_HINT}
           </div>
         )}
       </header>
