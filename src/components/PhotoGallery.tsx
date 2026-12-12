@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Camera, Check, CloudDownload, Image as ImageIcon, Loader2, Share2, Trash2, X } from 'lucide-react';
+import { Camera, Check, Image as ImageIcon, Share2, Trash2, X } from 'lucide-react';
 import { db } from '../db/database';
 import type { JobPhoto, JobPhotoCategory } from '../types/models';
 import { formatBytesVN, formatDateTimeVN, formatDateVN, JOB_PHOTO_CATEGORY_LABELS } from '../utils/format';
@@ -8,6 +8,7 @@ import { sharePhotosWithCustomer } from '../utils/photoUtils';
 import { ensurePhotoBlobLoaded } from '../utils/syncEngine';
 import { getLocalDeviceId } from '../utils/uuid';
 import { PhotoCaptureModal } from './PhotoCaptureModal';
+import { ViewportLazyPhoto } from './ViewportLazyPhoto';
 
 interface PhotoGalleryProps {
   apartmentId: string;
@@ -19,56 +20,6 @@ interface PhotoGalleryProps {
 }
 
 const ALL_CATEGORIES: JobPhotoCategory[] = ['truoc', 'sau', 'loi_cu', 'tem_may', 'phieu_dich_vu', 'khac'];
-
-function LazyPhotoImg({
-  photo,
-  alt,
-  className,
-}: {
-  photo: JobPhoto;
-  alt: string;
-  className?: string;
-}) {
-  const [url, setUrl] = useState('');
-  const [loadingRemote, setLoadingRemote] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    if (photo.blob) {
-      const u = URL.createObjectURL(photo.blob);
-      setUrl(u);
-      return () => URL.revokeObjectURL(u);
-    }
-
-    // Chưa có Blob cục bộ (vừa đồng bộ metadata từ máy kia) -> tải lười từ Drive khi mở xem!
-    setLoadingRemote(true);
-    void ensurePhotoBlobLoaded(photo).finally(() => {
-      if (!cancelled) setLoadingRemote(false);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [photo.id, photo.blob]);
-
-  if (url) {
-    return <img src={url} alt={alt} className={className} />;
-  }
-
-  return (
-    <div
-      className={`flex flex-col items-center justify-center gap-1 bg-slate-100 text-slate-400 ${className ?? ''}`}
-    >
-      {loadingRemote ? (
-        <Loader2 className="h-5 w-5 animate-spin text-sky-600" />
-      ) : (
-        <CloudDownload className="h-5 w-5" />
-      )}
-      <span className="px-1 text-center text-[10px] font-semibold">
-        {loadingRemote ? 'Đang tải...' : 'Cần mạng'}
-      </span>
-    </div>
-  );
-}
 
 export function PhotoGallery({
   apartmentId,
@@ -302,7 +253,7 @@ export function PhotoGallery({
                     isSelected ? 'border-emerald-600 ring-2 ring-emerald-200' : 'border-slate-200'
                   }`}
                 >
-                  <LazyPhotoImg
+                  <ViewportLazyPhoto
                     photo={photo}
                     alt={JOB_PHOTO_CATEGORY_LABELS[photo.category]}
                     className="h-full w-full object-cover"
@@ -366,9 +317,10 @@ export function PhotoGallery({
           </div>
 
           <div className="flex flex-1 items-center justify-center overflow-hidden">
-            <LazyPhotoImg
+            <ViewportLazyPhoto
               photo={viewerPhoto}
               alt={JOB_PHOTO_CATEGORY_LABELS[viewerPhoto.category]}
+              eager
               className="max-h-full max-w-full rounded-2xl object-contain"
             />
           </div>

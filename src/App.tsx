@@ -652,6 +652,7 @@ export default function App() {
         ) : (
           <StatsView
             onOpenQuickJob={(prefill) => openQuickJob(prefill, { tab: 'stats' })}
+            onOpenApartment={openApartmentDetail}
             onNotify={notify}
           />
         )}

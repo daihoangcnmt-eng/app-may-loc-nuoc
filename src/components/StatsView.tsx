@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import {
   BarChart3,
   Calendar,
+  CalendarDays,
   ChevronLeft,
   ChevronRight,
   CloudUpload,
@@ -48,9 +49,11 @@ import {
   shiftMonthKey,
 } from '../utils/statsEngine';
 import type { QuickJobPrefill } from './TodayView';
+import { WorkCalendarSection } from './WorkCalendarSection';
 
 interface StatsViewProps {
   onOpenQuickJob: (prefill?: QuickJobPrefill) => void;
+  onOpenApartment?: (apartmentId: string) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -78,7 +81,7 @@ function formatMonthLabelVN(monthKey: string): string {
   return `Tháng ${Number(m)}/${y}`;
 }
 
-export function StatsView({ onOpenQuickJob, onNotify }: StatsViewProps) {
+export function StatsView({ onOpenQuickJob, onOpenApartment, onNotify }: StatsViewProps) {
   const jobs =
     useLiveQuery(() => db.jobs.filter((x) => !x.deleted).toArray(), []) ?? [];
   const apartments =
@@ -92,7 +95,7 @@ export function StatsView({ onOpenQuickJob, onNotify }: StatsViewProps) {
   const currentMonthKey = todayISO().slice(0, 7);
   const currentYear = Number(currentMonthKey.slice(0, 4));
 
-  const [mode, setMode] = useState<'month' | 'year'>('month');
+  const [mode, setMode] = useState<'month' | 'year' | 'calendar'>('month');
   const [selectedMonth, setSelectedMonth] = useState(currentMonthKey);
   const [selectedYear, setSelectedYear] = useState(currentYear);
   const [userPickedPeriod, setUserPickedPeriod] = useState(false);
@@ -128,20 +131,21 @@ export function StatsView({ onOpenQuickJob, onNotify }: StatsViewProps) {
     }
   }, [jobs, currentMonthKey, userPickedPeriod]);
 
-  const activeYear = mode === 'month' ? Number(selectedMonth.slice(0, 4)) : selectedYear;
-  const periodKey = mode === 'month' ? selectedMonth : String(selectedYear);
+  const activeYear = mode === 'year' ? selectedYear : Number(selectedMonth.slice(0, 4));
+  const statsMode: 'month' | 'year' = mode === 'year' ? 'year' : 'month';
+  const periodKey = statsMode === 'month' ? selectedMonth : String(selectedYear);
 
   const stats = useMemo(
     () =>
       computePeriodStats({
-        mode,
+        mode: statsMode,
         periodKey,
         jobs,
         apartments,
         contacts,
         packages,
       }),
-    [mode, periodKey, jobs, apartments, contacts, packages]
+    [statsMode, periodKey, jobs, apartments, contacts, packages]
   );
 
   const series12 = useMemo(
@@ -177,6 +181,11 @@ export function StatsView({ onOpenQuickJob, onNotify }: StatsViewProps) {
   }
 
   function handleTouchEnd(e: React.TouchEvent) {
+    if (mode === 'calendar') {
+      touchStartX.current = null;
+      touchStartY.current = null;
+      return;
+    }
     if (touchStartX.current === null || touchStartY.current === null) return;
     const endX = e.changedTouches[0]?.clientX ?? touchStartX.current;
     const endY = e.changedTouches[0]?.clientY ?? touchStartY.current;
@@ -199,7 +208,7 @@ export function StatsView({ onOpenQuickJob, onNotify }: StatsViewProps) {
     setExporting(true);
     try {
       const res = await exportPeriodStatsToExcel({
-        mode,
+        mode: statsMode,
         periodKey,
         alsoUploadToDrive,
       });
@@ -211,7 +220,7 @@ export function StatsView({ onOpenQuickJob, onNotify }: StatsViewProps) {
     }
   }
 
-  const periodLabel = mode === 'month' ? formatMonthLabelVN(selectedMonth) : `Cả năm ${selectedYear}`;
+  const periodLabel = statsMode === 'month' ? formatMonthLabelVN(selectedMonth) : `Cả năm ${selectedYear}`;
   const qaAiAvail = getAiAvailability(settings, 'stats_voice_qa');
   const commentAiAvail = getAiAvailability(settings, 'report_commentary');
 
@@ -310,21 +319,21 @@ export function StatsView({ onOpenQuickJob, onNotify }: StatsViewProps) {
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
     >
-      {/* Thanh chuyển Tháng / Cả năm + Bộ chọn kỳ (vuốt ngang đổi tháng) */}
+      {/* Thanh chuyển Tháng / Cả năm / Lịch thi công */}
       <div className="space-y-2.5">
-        <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-200/80 p-1 text-xs font-extrabold">
+        <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-slate-200/80 p-1 text-xs font-extrabold">
           <button
             type="button"
             onClick={() => {
               setMode('month');
               setUserPickedPeriod(true);
             }}
-            className={`flex h-10 items-center justify-center gap-1.5 rounded-xl transition ${
+            className={`flex h-10 items-center justify-center gap-1 rounded-xl transition ${
               mode === 'month' ? 'bg-white text-sky-700 shadow-xs' : 'text-slate-600'
             }`}
           >
-            <Calendar className="h-4 w-4" />
-            Theo tháng
+            <Calendar className="h-3.5 w-3.5" />
+            Tháng
           </button>
           <button
             type="button"
@@ -333,16 +342,38 @@ export function StatsView({ onOpenQuickJob, onNotify }: StatsViewProps) {
               setSelectedYear(Number(selectedMonth.slice(0, 4)));
               setUserPickedPeriod(true);
             }}
-            className={`flex h-10 items-center justify-center gap-1.5 rounded-xl transition ${
+            className={`flex h-10 items-center justify-center gap-1 rounded-xl transition ${
               mode === 'year' ? 'bg-white text-sky-700 shadow-xs' : 'text-slate-600'
             }`}
           >
-            <BarChart3 className="h-4 w-4" />
+            <BarChart3 className="h-3.5 w-3.5" />
             Cả năm
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode('calendar');
+            }}
+            className={`flex h-10 items-center justify-center gap-1 rounded-xl transition ${
+              mode === 'calendar' ? 'bg-white text-sky-700 shadow-xs' : 'text-slate-600'
+            }`}
+          >
+            <CalendarDays className="h-3.5 w-3.5" />
+            Lịch thi công
           </button>
         </div>
 
-        <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white px-2 py-2 shadow-xs">
+        {mode === 'calendar' ? (
+          <WorkCalendarSection
+            jobs={jobs}
+            apartments={apartments}
+            contacts={contacts}
+            onOpenQuickJob={onOpenQuickJob}
+            onOpenApartment={onOpenApartment}
+          />
+        ) : (
+        <>
+          <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white px-2 py-2 shadow-xs">
           <button
             type="button"
             onClick={() => stepPeriod(-1)}
@@ -397,8 +428,12 @@ export function StatsView({ onOpenQuickJob, onNotify }: StatsViewProps) {
             </button>
           )}
         </div>
+        </>
+        )}
       </div>
 
+      {mode !== 'calendar' && (
+      <>
       {/* Khối KPI tài chính chính (bấm vào từng ô mở danh sách việc) */}
       {/* Hỏi số liệu bằng lời (gõ hoặc nói mic — AI dịch truy vấn, App tự tính 100%) */}
       <section className="rounded-3xl border border-violet-200 bg-white p-3.5 shadow-xs space-y-2.5">
@@ -1086,6 +1121,8 @@ export function StatsView({ onOpenQuickJob, onNotify }: StatsViewProps) {
             </div>
           </div>
         </div>
+      )}
+      </>
       )}
     </div>
   );

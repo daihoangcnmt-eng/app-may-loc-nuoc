@@ -9,6 +9,7 @@ import {
   ChevronDown,
   Copy,
   Droplets,
+  Eye,
   HelpCircle,
   History,
   Home,
@@ -23,7 +24,6 @@ import {
   UserCheck,
   UserPlus,
   Users,
-  Wrench,
   X,
 } from 'lucide-react';
 import { db } from '../db/database';
@@ -46,13 +46,8 @@ import {
   transitionApartmentTenant,
   updateMachineMilestone,
 } from '../utils/apartmentActions';
-import {
-  ALL_CORE_GROUPS,
-  formatOverdueLabel,
-  type BaseDateSource,
-  type CoreDueEvaluation,
-  type DueBucket,
-} from '../utils/dueEngine';
+import { ALL_CORE_GROUPS } from '../utils/dueEngine';
+import { buildMachineCoreAgeDiagram } from '../utils/visualHistoryEngine';
 import {
   evaluateMachineTdsHealth,
   TDS_FIELD_LABELS,
@@ -70,10 +65,7 @@ import {
 import {
   CORE_GROUP_LABELS,
   formatDateVN,
-  formatMoney,
   ROLE_LABELS,
-  SERVICE_LABELS,
-  STATUS_LABELS,
   todayISO,
 } from '../utils/format';
 import {
@@ -84,6 +76,9 @@ import {
 import { buildZaloAutoKeyword, normalizePhoneVN } from '../utils/zalo';
 import { newUUID } from '../utils/uuid';
 import { ApartmentFormModal } from './ApartmentFormModal';
+import { ApartmentTimelineSection } from './ApartmentTimelineSection';
+import { CoreAgeDiagram } from './CoreAgeDiagram';
+import { CustomerViewModal } from './CustomerViewModal';
 import { MachineFormModal } from './MachineFormModal';
 import { MessageSheet } from './MessageSheet';
 import { PhotoGallery } from './PhotoGallery';
@@ -103,31 +98,6 @@ interface ApartmentDetailViewProps {
 
 const MISSING_MILESTONE_QUESTION =
   'Anh/chị mua máy khoảng khi nào, lần gần nhất thay lõi là khi nào ạ?';
-
-const CORE_BUCKET_BADGE: Record<DueBucket, string> = {
-  qua_han: 'bg-rose-100 text-rose-800 border-rose-200',
-  trong_7_ngay: 'bg-amber-100 text-amber-900 border-amber-200',
-  trong_30_ngay: 'bg-sky-100 text-sky-800 border-sky-200',
-  chua_den_han: 'bg-emerald-100 text-emerald-800 border-emerald-200',
-  thieu_moc: 'bg-slate-100 text-slate-600 border-slate-200',
-};
-
-const SOURCE_LABEL: Record<BaseDateSource, string> = {
-  job: 'Qua mình',
-  external: 'Người khác (ước tính)',
-  purchase: 'Ngày mua (ước tính)',
-  none: 'Chưa có mốc',
-};
-
-const JOB_STATUS_COLOR: Record<Job['status'], string> = {
-  da_xong: 'bg-emerald-100 text-emerald-800',
-  hen: 'bg-sky-100 text-sky-800',
-  da_bao_gia: 'bg-violet-100 text-violet-800',
-  doi_phan_hoi: 'bg-amber-100 text-amber-800',
-  moi_lien_he: 'bg-slate-100 text-slate-700',
-  khong_phan_hoi: 'bg-slate-200 text-slate-600',
-  huy: 'bg-rose-100 text-rose-700',
-};
 
 interface ContactEditorState {
   slot: 'owner' | 'tenant';
@@ -167,6 +137,16 @@ export function ApartmentDetailView({
   const reminderCycles =
     useLiveQuery(
       () => db.reminderCycles.where('apartmentId').equals(apartmentId).toArray().then((l) => l.filter((x) => !x.deleted)),
+      [apartmentId]
+    ) ?? [];
+  const aptPhotos =
+    useLiveQuery(
+      () => db.jobPhotos.where('apartmentId').equals(apartmentId).toArray().then((l) => l.filter((x) => !x.deleted)),
+      [apartmentId]
+    ) ?? [];
+  const aptTroubleshootingLogs =
+    useLiveQuery(
+      () => db.troubleshootingLogs.where('apartmentId').equals(apartmentId).toArray().then((l) => l.filter((x) => !x.deleted)),
       [apartmentId]
     ) ?? [];
   const templates = useLiveQuery(() => db.templates.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
@@ -236,14 +216,7 @@ export function ApartmentDetailView({
   }, [aptJobs]);
 
   const [showPrivateTags, setShowPrivateTags] = useState(false);
-
-  const sortedJobs = useMemo(() => {
-    return [...aptJobs].sort((a, b) => {
-      const da = a.executionDate || a.scheduledDate || a.contactDate || a.createdAt || '';
-      const dbDate = b.executionDate || b.scheduledDate || b.contactDate || b.createdAt || '';
-      return dbDate.localeCompare(da);
-    });
-  }, [aptJobs]);
+  const [showCustomerView, setShowCustomerView] = useState(false);
 
   const contactBundle = useMemo(() => {
     if (!apartment) return null;
@@ -577,17 +550,6 @@ export function ApartmentDetailView({
     }
   }
 
-  function formatEvalBaseDate(ev: CoreDueEvaluation, machine: Machine): string {
-    if (ev.baseSource === 'job' && ev.baseDate) return formatDateVN(ev.baseDate);
-    if (ev.baseSource === 'external') {
-      return formatApproxDateVN(machine.externalLastReplaced?.[ev.coreGroup]);
-    }
-    if (ev.baseSource === 'purchase') {
-      return formatApproxDateVN(machine.purchaseDate);
-    }
-    return 'Chưa có';
-  }
-
   const primaryPhone = normalizePhoneVN(primaryContact?.phone);
 
   return (
@@ -606,19 +568,27 @@ export function ApartmentDetailView({
         <div className="flex items-center gap-1.5">
           <button
             type="button"
+            onClick={() => setShowCustomerView(true)}
+            className="flex h-10 items-center gap-1 rounded-xl border border-sky-300 bg-sky-50 px-3 text-xs font-extrabold text-sky-800 active:bg-sky-100"
+          >
+            <Eye className="h-3.5 w-3.5" />
+            Cho khách xem
+          </button>
+          <button
+            type="button"
             onClick={() => setShowEditApt(true)}
-            className="flex h-10 items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 active:bg-slate-50"
+            className="flex h-10 items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-700 active:bg-slate-50"
           >
             <Pencil className="h-3.5 w-3.5" />
-            Sửa căn
+            Sửa
           </button>
           <button
             type="button"
             onClick={() => setDeleteStep(1)}
-            className="flex h-10 items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-bold text-rose-700 active:bg-rose-100"
+            className="flex h-10 items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-2.5 text-xs font-bold text-rose-700 active:bg-rose-100"
+            aria-label="Xóa căn hộ"
           >
             <Trash2 className="h-3.5 w-3.5" />
-            Xóa
           </button>
         </div>
       </div>
@@ -1238,58 +1208,19 @@ export function ApartmentDetailView({
                     </button>
                   </div>
 
-                  {/* 3 nhóm lõi: Thô / Chức năng / RO */}
-                  <div className="space-y-2">
-                    {evals.map((ev) => (
-                      <div
-                        key={ev.coreGroup}
-                        className="rounded-xl border border-slate-200 bg-white p-2.5 space-y-1.5"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-extrabold text-slate-900">
-                            {CORE_GROUP_LABELS[ev.coreGroup]}
-                          </span>
-                          <span
-                            className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${CORE_BUCKET_BADGE[ev.bucket]}`}
-                          >
-                            {ev.bucket === 'thieu_moc'
-                              ? 'Thiếu mốc'
-                              : ev.bucket === 'chua_den_han'
-                                ? 'Còn hạn'
-                                : formatOverdueLabel(ev)}
-                          </span>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-xs text-slate-600">
-                          <div>
-                            Thay gần nhất:{' '}
-                            <strong className="text-slate-900">
-                              {formatEvalBaseDate(ev, machine)}
-                            </strong>
-                          </div>
-                          <div>
-                            Hạn tiếp theo:{' '}
-                            <strong className="text-slate-900">
-                              {ev.dueDate ? formatDateVN(ev.dueDate) : '—'}
-                            </strong>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center justify-between gap-2 pt-0.5">
-                          <span className="text-[11px] text-slate-500">
-                            Nguồn mốc: <strong className="text-slate-700">{SOURCE_LABEL[ev.baseSource]}</strong>
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => openMilestoneModal(machine, ev.coreGroup)}
-                            className="rounded-lg bg-sky-50 px-2.5 py-1 text-[11px] font-bold text-sky-700 border border-sky-200 active:bg-sky-100"
-                          >
-                            Nhập mốc
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                  {/* Sơ đồ tuổi lõi 3 nhóm (Chặng 6C.1 — lấy ĐÚNG chu kỳ & hạn từ dueEngine) */}
+                  <CoreAgeDiagram
+                    bars={
+                      buildMachineCoreAgeDiagram({
+                        machine,
+                        machineJobs: jobsByMachine.get(machine.id) ?? [],
+                        cycleById,
+                        settings,
+                        today,
+                      }).bars
+                    }
+                    onEditMilestone={(cg) => openMilestoneModal(machine, cg)}
+                  />
 
                   {/* Biểu đồ chỉ số TDS 3 nhóm theo đúng thứ tự chuẩn (Chặng 6B.2) */}
                   {tdsHealth.readings.length > 0 && (
@@ -1587,80 +1518,37 @@ export function ApartmentDetailView({
         onNotify={onNotify}
       />
 
-      {/* KHỐI LỊCH SỬ VIỆC (mới nhất trên cùng, bấm vào mở sửa việc) */}
-      <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-100 text-slate-700">
-              <Wrench className="h-4 w-4" />
-            </span>
-            <h3 className="text-base font-extrabold text-slate-900">
-              Lịch sử việc ({sortedJobs.length})
-            </h3>
-          </div>
-          <button
-            type="button"
-            onClick={() =>
-              onOpenQuickJob({
-                apartmentId: apartment.id,
-                machineId: aptMachines[0]?.id,
-                contactId: primaryContact?.id,
-              })
-            }
-            className="flex h-9 items-center gap-1 rounded-xl bg-emerald-50 px-3 text-xs font-bold text-emerald-800 border border-emerald-200"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Tạo việc
-          </button>
-        </div>
+      {/* KHỐI DÒNG THỜI GIAN THI CÔNG (Chặng 6C.1 — nâng cấp trên nền Lịch sử việc) */}
+      <ApartmentTimelineSection
+        apartmentId={apartment.id}
+        jobs={aptJobs}
+        photos={aptPhotos}
+        reminderCycles={reminderCycles}
+        machines={aptMachines}
+        troubleshootingLogs={aptTroubleshootingLogs}
+        onOpenJob={(jobId) => onOpenQuickJob({ jobId })}
+        onCreateJob={() =>
+          onOpenQuickJob({
+            apartmentId: apartment.id,
+            machineId: aptMachines[0]?.id,
+            contactId: primaryContact?.id,
+          })
+        }
+      />
 
-        {sortedJobs.length === 0 ? (
-          <p className="text-xs text-slate-500">Chưa có công việc nào tại căn này.</p>
-        ) : (
-          <div className="space-y-2">
-            {sortedJobs.map((job) => {
-              const displayDate = job.executionDate || job.scheduledDate || job.contactDate;
-              const servicesText =
-                job.serviceTypes.map((s) => SERVICE_LABELS[s]).join(', ') || 'Dịch vụ máy lọc nước';
-              const itemsText =
-                job.items.length > 0
-                  ? job.items.map((it) => `${it.name}${it.quantity > 1 ? ` x${it.quantity}` : ''}`).join(', ')
-                  : job.coreGroupsReplaced.map((cg) => CORE_GROUP_LABELS[cg]).join(', ');
-
-              return (
-                <button
-                  key={job.id}
-                  type="button"
-                  onClick={() => onOpenQuickJob({ jobId: job.id })}
-                  className="w-full rounded-2xl border border-slate-200 bg-slate-50/70 p-3 text-left active:bg-sky-50 space-y-1"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-extrabold text-slate-800">
-                      {formatDateVN(displayDate)}
-                      {job.stt ? ` • #${job.stt}` : ''}
-                    </span>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${JOB_STATUS_COLOR[job.status]}`}
-                    >
-                      {STATUS_LABELS[job.status]}
-                    </span>
-                  </div>
-                  <div className="text-sm font-bold text-slate-900">{servicesText}</div>
-                  {itemsText && <div className="text-xs text-slate-600">{itemsText}</div>}
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
-                    <span className="font-bold text-emerald-700">
-                      Thu: {formatMoney(job.collectedAmount)}
-                    </span>
-                    <span className="text-slate-500">
-                      Lãi: <strong className="text-slate-800">{formatMoney(job.profit)}</strong> • Bấm để sửa
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </section>
+      {/* CHẾ ĐỘ CHO KHÁCH XEM TOÀN MÀN HÌNH (Chặng 6C.1) */}
+      {showCustomerView && (
+        <CustomerViewModal
+          apartment={apartment}
+          machines={aptMachines}
+          jobs={aptJobs}
+          photos={aptPhotos}
+          settings={settings}
+          today={today}
+          onClose={() => setShowCustomerView(false)}
+          onNotify={onNotify}
+        />
+      )}
 
       {/* MODAL SỬA CĂN */}
       {showEditApt && (
