@@ -31,6 +31,8 @@ import { ApartmentsView } from './components/ApartmentsView';
 import { ApartmentDetailView } from './components/ApartmentDetailView';
 import { ReviewCenterView } from './components/ReviewCenterView';
 import { ReferrersView } from './components/ReferrersView';
+import { TemplatesManagerView } from './components/TemplatesManagerView';
+import { NotebookView } from './components/NotebookView';
 import { StatsView } from './components/StatsView';
 import { InitialMergeModal } from './components/InitialMergeModal';
 import { computeReviewSummary } from './utils/reviewEngine';
@@ -39,7 +41,15 @@ import {
   type StorageProtectionStatus,
 } from './utils/storage';
 
-type MoreSubView = null | 'materials' | 'packages' | 'excel_import' | 'review' | 'referrers';
+type MoreSubView =
+  | null
+  | 'materials'
+  | 'packages'
+  | 'excel_import'
+  | 'review'
+  | 'referrers'
+  | 'templates'
+  | 'notebook';
 
 interface ReturnDestination {
   tab: TabKey;
@@ -229,11 +239,15 @@ export default function App() {
       ? 'Cần kiểm tra'
       : activeTab === 'more' && moreSubView === 'referrers'
         ? 'Người giới thiệu & Hoa hồng'
-        : activeTab === 'more' && moreSubView === 'excel_import'
-          ? 'Nhập file Excel'
-          : activeTab === 'more' && (moreSubView === 'materials' || moreSubView === 'packages')
-            ? 'Bảng giá & Gói mẫu'
-            : pageTitle[activeTab];
+        : activeTab === 'more' && moreSubView === 'templates'
+          ? 'Tin nhắn mẫu'
+          : activeTab === 'more' && moreSubView === 'notebook'
+            ? 'Sổ tay'
+            : activeTab === 'more' && moreSubView === 'excel_import'
+              ? 'Nhập file Excel'
+              : activeTab === 'more' && (moreSubView === 'materials' || moreSubView === 'packages')
+                ? 'Bảng giá & Gói mẫu'
+                : pageTitle[activeTab];
 
   return (
     <div className="min-h-screen bg-slate-50 pb-24">
@@ -383,6 +397,16 @@ export default function App() {
             }
             onNotify={notify}
           />
+        ) : activeTab === 'more' && moreSubView === 'templates' ? (
+          <TemplatesManagerView
+            onBack={() => setMoreSubView(null)}
+            onNotify={notify}
+          />
+        ) : activeTab === 'more' && moreSubView === 'notebook' ? (
+          <NotebookView
+            onBack={() => setMoreSubView(null)}
+            onNotify={notify}
+          />
         ) : activeTab === 'more' && (moreSubView === 'materials' || moreSubView === 'packages') ? (
           <CatalogManager
             initialSection={moreSubView}
@@ -400,6 +424,8 @@ export default function App() {
             onStorageStatusChange={setStorageStatus}
             onOpenReview={() => setMoreSubView('review')}
             onOpenReferrers={() => setMoreSubView('referrers')}
+            onOpenTemplates={() => setMoreSubView('templates')}
+            onOpenNotebook={() => setMoreSubView('notebook')}
             onOpenCatalog={(sec) => setMoreSubView(sec)}
             onOpenExcelImport={() => setMoreSubView('excel_import')}
             onNotify={notify}
@@ -456,6 +482,7 @@ export default function App() {
         ) : (
           <StatsView
             onOpenQuickJob={(prefill) => openQuickJob(prefill, { tab: 'stats' })}
+            onNotify={notify}
           />
         )}
       </main>

@@ -5,14 +5,18 @@ import {
   Calendar,
   ChevronLeft,
   ChevronRight,
+  CloudUpload,
   Coins,
+  FileSpreadsheet,
   TrendingUp,
   UserCheck,
   Users,
   X,
 } from 'lucide-react';
 import { db } from '../db/database';
+import { DEFAULT_SETTINGS } from '../data/defaultCatalog';
 import type { Job } from '../types/models';
+import { exportPeriodStatsToExcel } from '../utils/excelExportRunner';
 import {
   formatDateVN,
   formatMoney,
@@ -31,6 +35,7 @@ import type { QuickJobPrefill } from './TodayView';
 
 interface StatsViewProps {
   onOpenQuickJob: (prefill?: QuickJobPrefill) => void;
+  onNotify: (msg: string) => void;
 }
 
 interface DrilldownState {
@@ -57,7 +62,7 @@ function formatMonthLabelVN(monthKey: string): string {
   return `Tháng ${Number(m)}/${y}`;
 }
 
-export function StatsView({ onOpenQuickJob }: StatsViewProps) {
+export function StatsView({ onOpenQuickJob, onNotify }: StatsViewProps) {
   const jobs =
     useLiveQuery(() => db.jobs.filter((x) => !x.deleted).toArray(), []) ?? [];
   const apartments =
@@ -66,6 +71,7 @@ export function StatsView({ onOpenQuickJob }: StatsViewProps) {
     useLiveQuery(() => db.contacts.filter((x) => !x.deleted).toArray(), []) ?? [];
   const packages =
     useLiveQuery(() => db.packages.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
 
   const currentMonthKey = todayISO().slice(0, 7);
   const currentYear = Number(currentMonthKey.slice(0, 4));
@@ -75,6 +81,7 @@ export function StatsView({ onOpenQuickJob }: StatsViewProps) {
   const [selectedYear, setSelectedYear] = useState(currentYear);
   const [userPickedPeriod, setUserPickedPeriod] = useState(false);
   const [drilldown, setDrilldown] = useState<DrilldownState | null>(null);
+  const [exporting, setExporting] = useState(false);
 
   const touchStartX = useRef<number | null>(null);
   const touchStartY = useRef<number | null>(null);
@@ -161,6 +168,23 @@ export function StatsView({ onOpenQuickJob }: StatsViewProps) {
     setDrilldown({ title, jobs: list, subtitle });
   }
 
+  async function handleExportPeriod(alsoUploadToDrive: boolean) {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const res = await exportPeriodStatsToExcel({
+        mode,
+        periodKey,
+        alsoUploadToDrive,
+      });
+      onNotify(res.message);
+    } catch {
+      onNotify('Không thể xuất file Excel cho kỳ này.');
+    } finally {
+      setExporting(false);
+    }
+  }
+
   const periodLabel = mode === 'month' ? formatMonthLabelVN(selectedMonth) : `Cả năm ${selectedYear}`;
 
   return (
@@ -226,6 +250,35 @@ export function StatsView({ onOpenQuickJob }: StatsViewProps) {
           >
             <ChevronRight className="h-5 w-5" />
           </button>
+        </div>
+
+        {/* Nút Xuất Excel tháng này / năm này */}
+        <div className="flex gap-2">
+          <button
+            type="button"
+            disabled={exporting}
+            onClick={() => void handleExportPeriod(false)}
+            className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 text-xs font-extrabold text-emerald-900 active:bg-emerald-100 disabled:opacity-60"
+          >
+            <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
+            {exporting
+              ? 'Đang xuất Excel...'
+              : mode === 'month'
+                ? 'Xuất Excel tháng này'
+                : `Xuất Excel năm ${selectedYear}`}
+          </button>
+          {settings.syncEnabled && (
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={() => void handleExportPeriod(true)}
+              className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-extrabold text-white active:bg-emerald-700 disabled:opacity-60"
+              title="Xuất Excel và tải lên thư mục May Loc Nuoc - Sao luu trên Drive"
+            >
+              <CloudUpload className="h-4 w-4" />
+              Lên Drive
+            </button>
+          )}
         </div>
       </div>
 

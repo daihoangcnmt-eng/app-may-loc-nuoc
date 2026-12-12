@@ -251,18 +251,24 @@ export interface Referrer extends SyncMeta {
   createdAt: string;
 }
 
+export type DefaultTemplateKey =
+  | 'nhac_chu_nha'
+  | 'nhac_khach_thue'
+  | 'nhac_chu_nha_can_cho_thue'
+  | 'bao_gia'
+  | 'khach_moi_chuyen_den'
+  | 'xac_nhan_lich_hen';
+
 export interface MessageTemplate extends SyncMeta {
   id: string;
-  key:
-    | 'nhac_chu_nha'
-    | 'nhac_khach_thue'
-    | 'nhac_chu_nha_can_cho_thue'
-    | 'bao_gia'
-    | 'khach_moi_chuyen_den'
-    | 'xac_nhan_lich_hen';
+  key: DefaultTemplateKey | 'tuy_chinh' | string;
   title: string;
   description: string;
   body: string;
+  /** Thứ tự hiển thị (nhỏ lên trước) */
+  sortOrder?: number;
+  /** Mẫu tự tạo bởi người dùng (không bị xóa khi bấm Khôi phục mẫu mặc định) */
+  isCustom?: boolean;
 }
 
 export type JobPhotoCategory = 'truoc' | 'sau' | 'loi_cu' | 'tem_may' | 'khac';
@@ -299,6 +305,9 @@ export interface NotebookEntry extends SyncMeta {
   id: string;
   title: string;
   content: string;
+  /** Ghim mục quan trọng lên đầu danh sách Sổ tay */
+  pinned?: boolean;
+  createdAt?: string;
   updatedAt: string;
 }
 

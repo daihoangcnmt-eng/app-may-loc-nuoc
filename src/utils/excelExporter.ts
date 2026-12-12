@@ -1,0 +1,556 @@
+import * as XLSX from 'xlsx';
+import type {
+  Apartment,
+  Contact,
+  Job,
+  Machine,
+  Material,
+  MessageTemplate,
+  NotebookEntry,
+  Referrer,
+  ServicePackage,
+} from '../types/models.ts';
+import { getVNDateParts } from './driveBackupLogic.ts';
+import {
+  CORE_GROUP_LABELS,
+  MACHINE_TYPE_LABELS,
+  MATERIAL_GROUP_LABELS,
+  ROLE_LABELS,
+  SERVICE_LABELS,
+  SOURCE_LABELS,
+  STATUS_LABELS,
+} from './format.ts';
+import {
+  computePeriodStats,
+  getJobStatsDate,
+  isFullSetJob,
+  resolveJobCustomerSource,
+  resolveJobEffectiveRole,
+  summarizeReferrers,
+} from './statsEngine.ts';
+import { filterAndSortNotebook, sortMessageTemplates } from './templatesNotebookLogic.ts';
+
+export interface FullExcelExportDataset {
+  apartments: Apartment[];
+  contacts: Contact[];
+  machines: Machine[];
+  jobs: Job[];
+  referrers: Referrer[];
+  materials: Material[];
+  packages: ServicePackage[];
+  templates: MessageTemplate[];
+  notebook: NotebookEntry[];
+}
+
+/**
+ * Tên file xuất Excel theo giờ Việt Nam (Asia/Ho_Chi_Minh):
+ * - Xuất toàn bộ: `sao-luu-YYYY-MM-DD-HHmm.xlsx`
+ * - Xuất theo kỳ thống kê (nếu truyền suffix): `sao-luu-YYYY-MM-DD-HHmm-thong-ke-<periodKey>.xlsx`
+ */
+export function buildExcelBackupFilename(
+  date: Date = new Date(),
+  options?: { periodKey?: string }
+): string {
+  const p = getVNDateParts(date);
+  const base = `sao-luu-${p.year}-${p.month}-${p.day}-${p.hour}${p.minute}`;
+  if (options?.periodKey) {
+    return `${base}-thong-ke-${options.periodKey}.xlsx`;
+  }
+  return `${base}.xlsx`;
+}
+
+/** Chuyển ngày ISO (YYYY-MM-DD hoặc ISO datetime) sang chuỗi dd/mm/yyyy */
+export function formatDateForExcel(iso?: string): string {
+  if (!iso) return '';
+  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return iso;
+  return `${m[3]}/${m[2]}/${m[1]}`;
+}
+
+function formatApproxDateForExcel(approx?: { isoDate?: string; precision?: string; label?: string }): string {
+  if (!approx) return '';
+  if (approx.label) return approx.label;
+  if (!approx.isoDate) return '';
+  if (approx.precision === 'year') return approx.isoDate.slice(0, 4);
+  if (approx.precision === 'month') {
+    const [y, mo] = approx.isoDate.split('-');
+    return `${mo}/${y}`;
+  }
+  return formatDateForExcel(approx.isoDate);
+}
+
+/** Định dạng cột số tiền (#,##0) và độ rộng cột tự động cho 1 sheet */
+function finalizeSheet(
+  ws: XLSX.WorkSheet,
+  headers: string[],
+  rows: Array<Array<string | number>>,
+  moneyColIndices: number[] = []
+): XLSX.WorkSheet {
+  const moneySet = new Set(moneyColIndices);
+  const colWidths = headers.map((h, ci) => {
+    let maxLen = h.length + 2;
+    for (const r of rows) {
+      const val = r[ci];
+      const str = val == null ? '' : String(val);
+      const firstLineLen = str.split('\n')[0]?.length ?? 0;
+      if (firstLineLen + 2 > maxLen) maxLen = firstLineLen + 2;
+    }
+    return { wch: Math.min(48, Math.max(10, maxLen)) };
+  });
+  ws['!cols'] = colWidths;
+
+  if (moneySet.size > 0 && ws['!ref']) {
+    const range = XLSX.utils.decode_range(ws['!ref']);
+    for (let R = 1; R <= range.e.r; R++) {
+      for (const C of moneySet) {
+        const addr = XLSX.utils.encode_cell({ r: R, c: C });
+        const cell = ws[addr];
+        if (cell && typeof cell.v === 'number') {
+          cell.z = '#,##0';
+        }
+      }
+    }
+  }
+  return ws;
+}
+
+function createSheetFromAoA(
+  headers: string[],
+  rows: Array<Array<string | number>>,
+  moneyColIndices: number[] = []
+): XLSX.WorkSheet {
+  const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+  return finalizeSheet(ws, headers, rows, moneyColIndices);
+}
+
+/**
+ * Tạo Workbook Excel (.xlsx) chứa TOÀN BỘ dữ liệu app (8 trang tính):
+ * 1. Căn hộ
+ * 2. Chủ nhà & Khách thuê
+ * 3. Máy lọc nước
+ * 4. Công việc
+ * 5. Người giới thiệu & HH
+ * 6. Vật tư & Gói
+ * 7. Tin nhắn mẫu
+ * 8. Sổ tay
+ */
+export function buildFullExportWorkbook(dataset: FullExcelExportDataset): XLSX.WorkBook {
+  const apartments = dataset.apartments.filter((x) => !x.deleted);
+  const contacts = dataset.contacts.filter((x) => !x.deleted);
+  const machines = dataset.machines.filter((x) => !x.deleted);
+  const jobs = dataset.jobs.filter((x) => !x.deleted);
+  const referrers = dataset.referrers.filter((x) => !x.deleted);
+  const materials = dataset.materials.filter((x) => !x.deleted);
+  const packages = dataset.packages.filter((x) => !x.deleted);
+  const templates = sortMessageTemplates(dataset.templates);
+  const notebook = filterAndSortNotebook(dataset.notebook, '');
+
+  const aptById = new Map(apartments.map((a) => [a.id, a]));
+  const contactById = new Map(contacts.map((c) => [c.id, c]));
+  const refById = new Map(referrers.map((r) => [r.id, r]));
+
+  const wb = XLSX.utils.book_new();
+
+  // 1. Căn hộ
+  const aptHeaders = [
+    'Mã căn chuẩn hóa',
+    'Mã căn gốc',
+    'Dự án / Tòa',
+    'Địa chỉ chi tiết',
+    'Chủ nhà',
+    'SĐT Chủ nhà',
+    'Người đang thuê',
+    'SĐT Khách thuê',
+    'Người giới thiệu',
+    'Ghi chú',
+  ];
+  const aptRows = apartments.map((a) => {
+    const owner = a.ownerContactId ? contactById.get(a.ownerContactId) : undefined;
+    const tenant = a.currentTenantContactId ? contactById.get(a.currentTenantContactId) : undefined;
+    const ref = a.defaultReferrerId ? refById.get(a.defaultReferrerId) : undefined;
+    return [
+      a.normalizedUnitCode || '',
+      a.unitCode || '',
+      a.project || '',
+      a.detailAddress || '',
+      owner?.name || '',
+      owner?.phone || '',
+      tenant?.name || '',
+      tenant?.phone || '',
+      ref?.name || '',
+      a.notes || '',
+    ];
+  });
+  XLSX.utils.book_append_sheet(wb, createSheetFromAoA(aptHeaders, aptRows), 'Căn hộ');
+
+  // 2. Chủ nhà & Khách thuê
+  const aptsByContact = new Map<string, string[]>();
+  for (const a of apartments) {
+    const label = a.normalizedUnitCode || a.unitCode || a.detailAddress || a.project;
+    const ids = new Set<string>();
+    if (a.ownerContactId) ids.add(a.ownerContactId);
+    if (a.currentTenantContactId) ids.add(a.currentTenantContactId);
+    for (const h of a.occupancyHistory ?? []) ids.add(h.contactId);
+    for (const cid of ids) {
+      const arr = aptsByContact.get(cid) ?? [];
+      if (label && !arr.includes(label)) arr.push(label);
+      aptsByContact.set(cid, arr);
+    }
+  }
+  const ctHeaders = [
+    'Tên khách hàng',
+    'Vai trò',
+    'SĐT',
+    'Tên Zalo',
+    'Nguồn khách',
+    'Căn hộ liên quan',
+    'Người giới thiệu',
+    'Ghi chú',
+  ];
+  const ctRows = contacts.map((c) => [
+    c.name || '',
+    ROLE_LABELS[c.role] || c.role,
+    c.phone || '',
+    c.zaloName || '',
+    SOURCE_LABELS[c.source] || c.source,
+    (aptsByContact.get(c.id) ?? []).join(', '),
+    c.referrerId ? refById.get(c.referrerId)?.name || '' : '',
+    c.notes || '',
+  ]);
+  XLSX.utils.book_append_sheet(wb, createSheetFromAoA(ctHeaders, ctRows), 'Chủ nhà & Khách thuê');
+
+  // 3. Máy lọc nước
+  const macHeaders = [
+    'Mã căn',
+    'Dự án',
+    'Hãng máy',
+    'Loại máy',
+    'Model',
+    'Số lõi',
+    'Ngày mua / lắp',
+    'Mốc lõi thô (ngoài)',
+    'Mốc chức năng (ngoài)',
+    'Mốc RO (ngoài)',
+    'Ghi chú',
+  ];
+  const macRows = machines.map((m) => {
+    const apt = aptById.get(m.apartmentId);
+    return [
+      apt?.normalizedUnitCode || apt?.unitCode || apt?.detailAddress || '',
+      apt?.project || '',
+      m.brand || '',
+      m.machineType ? MACHINE_TYPE_LABELS[m.machineType] || m.machineType : '',
+      m.model || '',
+      m.coreCount ?? '',
+      formatApproxDateForExcel(m.purchaseDate),
+      formatApproxDateForExcel(m.externalLastReplaced?.loi_tho),
+      formatApproxDateForExcel(m.externalLastReplaced?.cum_chuc_nang),
+      formatApproxDateForExcel(m.externalLastReplaced?.loi_ro),
+      m.notes || '',
+    ];
+  });
+  XLSX.utils.book_append_sheet(wb, createSheetFromAoA(macHeaders, macRows), 'Máy lọc nước');
+
+  // 4. Công việc (ngày dd/mm/yyyy, tiền dạng số)
+  const sortedJobs = [...jobs].sort((a, b) =>
+    getJobStatsDate(b).localeCompare(getJobStatsDate(a))
+  );
+  const jobHeaders = [
+    'STT',
+    'Ngày liên hệ',
+    'Ngày hẹn',
+    'Giờ hẹn',
+    'Ngày thi công',
+    'Mã căn',
+    'Dự án',
+    'Khách hàng',
+    'SĐT',
+    'Vai trò',
+    'Nguồn khách',
+    'Trạng thái',
+    'Loại dịch vụ',
+    'Nhóm lõi thay',
+    'Vật tư sử dụng',
+    'Giá thu (đ)',
+    'Giá vốn (đ)',
+    'Hoa hồng (đ)',
+    'TT Hoa hồng',
+    'Ngày trả HH',
+    'Lợi nhuận (đ)',
+    'Người giới thiệu',
+    'Ghi chú',
+  ];
+  const jobRows = sortedJobs.map((j) => {
+    const apt = aptById.get(j.apartmentId);
+    const ct = contactById.get(j.contactId);
+    const role = resolveJobEffectiveRole(j, aptById, contactById);
+    const source = resolveJobCustomerSource(j, contactById);
+    const ref = j.referrerId ? refById.get(j.referrerId) : undefined;
+    return [
+      j.stt ?? '',
+      formatDateForExcel(j.contactDate),
+      formatDateForExcel(j.scheduledDate),
+      j.scheduledTime || '',
+      formatDateForExcel(j.executionDate),
+      apt?.normalizedUnitCode || apt?.unitCode || apt?.detailAddress || '',
+      apt?.project || '',
+      ct?.name || '',
+      ct?.phone || '',
+      ROLE_LABELS[role] || role,
+      SOURCE_LABELS[source] || source,
+      STATUS_LABELS[j.status] || j.status,
+      (j.serviceTypes ?? []).map((s) => SERVICE_LABELS[s] || s).join(', '),
+      (j.coreGroupsReplaced ?? []).map((c) => CORE_GROUP_LABELS[c] || c).join(', '),
+      (j.items ?? []).map((it) => `${it.name} x${it.quantity}`).join('; '),
+      Number(j.collectedAmount) || 0,
+      Number(j.totalCost) || 0,
+      Number(j.commissionAmount) || 0,
+      j.commissionAmount > 0
+        ? j.commissionStatus === 'da_tra'
+          ? 'Đã trả'
+          : 'Chưa trả'
+        : '',
+      formatDateForExcel(j.commissionPaidDate),
+      Number(j.profit) || 0,
+      ref?.name || '',
+      j.notes || '',
+    ];
+  });
+  XLSX.utils.book_append_sheet(
+    wb,
+    createSheetFromAoA(jobHeaders, jobRows, [15, 16, 17, 20]),
+    'Công việc'
+  );
+
+  // 5. Người giới thiệu & Hoa hồng
+  const refOverview = summarizeReferrers({ referrers, jobs, apartments, contacts });
+  const refHeaders = [
+    'Tên người giới thiệu',
+    'SĐT',
+    'Tên Zalo',
+    'Cách tính hoa hồng',
+    'Giá trị riêng',
+    'Tổng khách',
+    'Số việc xong',
+    'Doanh thu mang lại (đ)',
+    'Tổng hoa hồng (đ)',
+    'Đã trả (đ)',
+    'Còn nợ (đ)',
+    'Ghi chú',
+  ];
+  const refRows = refOverview.summaries.map((s) => [
+    s.referrer.name,
+    s.referrer.phone || '',
+    s.referrer.zaloName || '',
+    s.referrer.customCommissionType === 'fixed'
+      ? 'Cố định (đ/việc)'
+      : s.referrer.customCommissionType === 'percent'
+        ? 'Theo % giá thu'
+        : 'Mặc định Cài đặt',
+    s.referrer.customCommissionValue ?? '',
+    s.customerCount,
+    s.doneJobs.length,
+    s.revenueBrought,
+    s.totalCommission,
+    s.paidCommission,
+    s.unpaidCommission,
+    s.referrer.notes || '',
+  ]);
+  XLSX.utils.book_append_sheet(
+    wb,
+    createSheetFromAoA(refHeaders, refRows, [7, 8, 9, 10]),
+    'Người giới thiệu & HH'
+  );
+
+  // 6. Vật tư & Gói dịch vụ
+  const catHeaders = [
+    'Phân loại',
+    'Tên vật tư / Gói',
+    'Nhóm / Đối tượng',
+    'Giá nhập (đ)',
+    'Giá tham khảo / Giá gói (đ)',
+    'Thay toàn bộ',
+    'Ghi chú / Mô tả',
+  ];
+  const catRows: Array<Array<string | number>> = [
+    ...materials.map((m) => [
+      'Vật tư',
+      m.name,
+      MATERIAL_GROUP_LABELS[m.group] || m.group,
+      Number(m.importPrice) || 0,
+      Number(m.refPrice) || 0,
+      '',
+      m.notes || '',
+    ]),
+    ...packages.map((p) => [
+      'Gói dịch vụ',
+      p.name,
+      p.targetRole === 'chu_nha'
+        ? 'Ưu tiên Chủ nhà'
+        : p.targetRole === 'khach_thue'
+          ? 'Ưu tiên Khách thuê'
+          : 'Dùng chung',
+      0,
+      Number(p.price) || 0,
+      p.isFullSet ? 'Có' : 'Không',
+      p.description || '',
+    ]),
+  ];
+  XLSX.utils.book_append_sheet(
+    wb,
+    createSheetFromAoA(catHeaders, catRows, [3, 4]),
+    'Vật tư & Gói'
+  );
+
+  // 7. Tin nhắn mẫu
+  const tplHeaders = ['Thứ tự', 'Loại mẫu', 'Tiêu đề', 'Mô tả', 'Nội dung'];
+  const tplRows = templates.map((t, idx) => [
+    idx + 1,
+    t.isCustom ? 'Tự tạo' : 'Mặc định',
+    t.title,
+    t.description || '',
+    t.body,
+  ]);
+  XLSX.utils.book_append_sheet(wb, createSheetFromAoA(tplHeaders, tplRows), 'Tin nhắn mẫu');
+
+  // 8. Sổ tay
+  const noteHeaders = ['Ghim', 'Tiêu đề', 'Nội dung', 'Cập nhật lúc'];
+  const noteRows = notebook.map((n) => [
+    n.pinned ? 'Có' : '',
+    n.title,
+    n.content,
+    formatDateForExcel(n.updatedAt),
+  ]);
+  XLSX.utils.book_append_sheet(wb, createSheetFromAoA(noteHeaders, noteRows), 'Sổ tay');
+
+  return wb;
+}
+
+/**
+ * Xuất Excel thống kê kỳ đang xem (Tháng `YYYY-MM` hoặc Cả năm `YYYY`):
+ * - Sheet 1: `Tổng hợp` (KPI tài chính, Khách mới/quay lại, Phân tích Vai trò, Phân tích Nguồn khách)
+ * - Sheet 2: `Danh sách việc` (từng việc Đã xong trong kỳ — khớp 100% với thống kê)
+ */
+export function buildPeriodStatsWorkbook(params: {
+  mode: 'month' | 'year';
+  periodKey: string;
+  jobs: Job[];
+  apartments: Apartment[];
+  contacts: Contact[];
+  packages: ServicePackage[];
+}): XLSX.WorkBook {
+  const stats = computePeriodStats(params);
+  const aptById = new Map(params.apartments.filter((a) => !a.deleted).map((a) => [a.id, a]));
+  const contactById = new Map(params.contacts.filter((c) => !c.deleted).map((c) => [c.id, c]));
+  const pkgById = new Map(params.packages.filter((p) => !p.deleted).map((p) => [p.id, p]));
+
+  const wb = XLSX.utils.book_new();
+
+  // Sheet 1: Tổng hợp
+  const summaryRows: Array<Array<string | number>> = [
+    ['Kỳ thống kê', params.mode === 'month' ? `Tháng ${params.periodKey}` : `Năm ${params.periodKey}`, '', ''],
+    ['Số việc Đã xong', stats.jobCount, '', ''],
+    ['Doanh thu (đ)', stats.revenue, '', ''],
+    ['Vốn vật tư (đ)', stats.cost, '', ''],
+    ['Hoa hồng giới thiệu (đ)', stats.commission, '', ''],
+    ['Lợi nhuận (đ)', stats.profit, '', ''],
+    ['Khách mới (số việc)', stats.newCustomerJobs.length, '', ''],
+    ['Khách quay lại (số việc)', stats.returningCustomerJobs.length, '', ''],
+    ['', '', '', ''],
+    ['PHÂN TÍCH THEO VAI TRÒ', 'Số việc', 'Tỷ lệ thay toàn bộ (%)', 'Lợi nhuận TB (đ)'],
+    ...stats.byRole.map((r) => [
+      ROLE_LABELS[r.role],
+      r.jobCount,
+      r.fullSetRate,
+      r.avgProfit,
+    ]),
+    ['', '', '', ''],
+    ['PHÂN TÍCH THEO NGUỒN KHÁCH', 'Số việc', 'Doanh thu (đ)', 'Lợi nhuận (đ)'],
+    ...stats.bySource.map((s) => [
+      SOURCE_LABELS[s.source],
+      s.jobCount,
+      s.totalRevenue,
+      s.totalProfit,
+    ]),
+  ];
+  const summaryHeaders = ['Chỉ tiêu', 'Giá trị / SL', 'Phụ 1', 'Phụ 2'];
+  const summaryWs = createSheetFromAoA(summaryHeaders, summaryRows, []);
+  // Định dạng tiền cho các ô tiền cụ thể trên Sheet Tổng hợp
+  for (const rIdx of [3, 4, 5, 6]) {
+    const cell = summaryWs[XLSX.utils.encode_cell({ r: rIdx, c: 1 })];
+    if (cell && typeof cell.v === 'number') cell.z = '#,##0';
+  }
+  XLSX.utils.book_append_sheet(wb, summaryWs, 'Tổng hợp');
+
+  // Sheet 2: Danh sách việc
+  const jobHeaders = [
+    'STT',
+    'Ngày thi công',
+    'Ngày liên hệ',
+    'Mã căn',
+    'Dự án',
+    'Khách hàng',
+    'Vai trò',
+    'Nguồn khách',
+    'Loại dịch vụ',
+    'Thay toàn bộ',
+    'Giá thu (đ)',
+    'Giá vốn (đ)',
+    'Hoa hồng (đ)',
+    'Lợi nhuận (đ)',
+    'Ghi chú',
+  ];
+  const jobRows = stats.jobs.map((j) => {
+    const apt = aptById.get(j.apartmentId);
+    const ct = contactById.get(j.contactId);
+    const role = resolveJobEffectiveRole(j, aptById, contactById);
+    const source = resolveJobCustomerSource(j, contactById);
+    return [
+      j.stt ?? '',
+      formatDateForExcel(j.executionDate),
+      formatDateForExcel(j.contactDate),
+      apt?.normalizedUnitCode || apt?.unitCode || apt?.detailAddress || '',
+      apt?.project || '',
+      ct?.name || '',
+      ROLE_LABELS[role] || role,
+      SOURCE_LABELS[source] || source,
+      (j.serviceTypes ?? []).map((s) => SERVICE_LABELS[s] || s).join(', '),
+      isFullSetJob(j, pkgById) ? 'Có' : 'Không',
+      Number(j.collectedAmount) || 0,
+      Number(j.totalCost) || 0,
+      Number(j.commissionAmount) || 0,
+      Number(j.profit) || 0,
+      j.notes || '',
+    ];
+  });
+  XLSX.utils.book_append_sheet(
+    wb,
+    createSheetFromAoA(jobHeaders, jobRows, [10, 11, 12, 13]),
+    'Danh sách việc'
+  );
+
+  return wb;
+}
+
+/** Ghi WorkBook ra mảng byte `.xlsx` chuẩn UTF-8 (mở được bằng Excel và Google Sheets không lỗi font) */
+export function workbookToXlsxBytes(wb: XLSX.WorkBook): Uint8Array {
+  const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
+  return new Uint8Array(out);
+}
+
+/** Tải file `.xlsx` xuống điện thoại/máy tính */
+export function downloadWorkbookAsXlsx(wb: XLSX.WorkBook, filename: string): Uint8Array {
+  const bytes = workbookToXlsxBytes(wb);
+  const blob = new Blob([bytes.buffer as ArrayBuffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  return bytes;
+}

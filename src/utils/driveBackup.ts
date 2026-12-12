@@ -775,3 +775,115 @@ export async function restoreFromDriveBackupFile(fileId: string): Promise<{
   notifyLocalDataMutated('settings');
   return res;
 }
+
+/**
+ * Tải THỦ CÔNG file Excel (.xlsx) lên thư mục "May Loc Nuoc - Sao luu" trên Google Drive.
+ * - Chỉ chạy khi người dùng bấm tay (KHÔNG đưa vào sao lưu tự động hằng ngày).
+ * - Quy tắc dọn bản cũ chỉ xóa file `.json` tiền tố `sao-luu-`, tuyệt đối KHÔNG xóa file `.xlsx`.
+ */
+export async function uploadExcelBackupToDrive(params: {
+  filename: string;
+  bytes: Uint8Array;
+}): Promise<{
+  ok: boolean;
+  redirected?: boolean;
+  folderUrl?: string;
+  uploadedAt?: string;
+  message: string;
+}> {
+  const settings = await getSettingsSafe();
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { ok: false, message: 'Đang offline — file Excel đã tải về máy (chưa lên Drive).' };
+  }
+
+  const tokenRes = await ensureDriveFileToken(settings, { interactive: true });
+  if (tokenRes.redirected) {
+    return {
+      ok: true,
+      redirected: true,
+      message: 'Đang chuyển sang Google để cấp quyền lưu file Excel lên Drive...',
+    };
+  }
+  if (!tokenRes.accessToken) {
+    return {
+      ok: false,
+      message:
+        tokenRes.error?.friendlyMessage ||
+        'Chưa cấp quyền Google Drive — file Excel đã tải về máy.',
+    };
+  }
+
+  try {
+    const folderRes = await resolveOrCreateBackupFolder({
+      accessToken: tokenRes.accessToken,
+      settings,
+      interactive: true,
+    });
+    if (folderRes.cancelled || !folderRes.folderId) {
+      return { ok: false, message: 'Đã hủy tải file Excel lên Google Drive.' };
+    }
+
+    const boundary = `mln_xlsx_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+    const deviceName = settings.deviceName || getLocalDeviceName();
+    const metadata = {
+      name: params.filename,
+      parents: [folderRes.folderId],
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      description: `Xuất Excel app Quản Lý Máy Lọc Nước (${deviceName})`,
+      appProperties: {
+        app: 'app-may-loc-nuoc',
+        deviceName: deviceName.slice(0, 80),
+        format: 'xlsx',
+      },
+    };
+
+    const bodyBlob = new Blob([
+      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n`,
+      JSON.stringify(metadata),
+      `\r\n--${boundary}\r\nContent-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n\r\n`,
+      params.bytes.buffer as ArrayBuffer,
+      `\r\n--${boundary}--`,
+    ]);
+
+    const res = await fetch(
+      `${DRIVE_UPLOAD_API}?uploadType=multipart&fields=id,name,createdTime`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${tokenRes.accessToken}`,
+          'Content-Type': `multipart/related; boundary=${boundary}`,
+        },
+        body: bodyBlob,
+      }
+    );
+    if (!res.ok) {
+      const t = await res.text().catch(() => '');
+      throw new DriveApiError(res.status, t || `HTTP ${res.status}`, t);
+    }
+
+    const uploadedAt = new Date().toISOString();
+    if (!settings.driveBackupFolderId) {
+      await saveDriveBackupSettings({
+        driveBackupFolderId: folderRes.folderId,
+        driveBackupFolderName: folderRes.folderName || DRIVE_BACKUP_FOLDER_NAME,
+        syncShared: true,
+      });
+    }
+
+    return {
+      ok: true,
+      folderUrl: buildDriveFolderUrl(folderRes.folderId),
+      uploadedAt,
+      message: `Đã tải ${params.filename} lên thư mục "${folderRes.folderName || DRIVE_BACKUP_FOLDER_NAME}" trên Google Drive!`,
+    };
+  } catch (err) {
+    const info = formatGoogleAuthErrorVN(
+      err instanceof DriveApiError && err.status === 401 ? 'token_expired' : 'xlsx_upload_error',
+      err instanceof Error ? err.message : String(err)
+    );
+    return {
+      ok: false,
+      message: `Lỗi tải Excel lên Drive: ${info.friendlyMessage}`,
+    };
+  }
+}

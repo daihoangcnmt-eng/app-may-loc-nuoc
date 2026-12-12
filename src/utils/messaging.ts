@@ -126,6 +126,7 @@ export function renderTemplateString(
     ten?: string;
     ma_can?: string;
     du_an?: string;
+    dia_chi?: string;
     nhom_loi?: string;
     gia_goi?: string;
     gia_tham_khao?: string;
@@ -135,10 +136,17 @@ export function renderTemplateString(
     gio?: string;
   }
 ): string {
+  const fullAddr =
+    vars.dia_chi ||
+    [vars.ma_can, vars.du_an].filter((x) => x && x !== 'nhà mình' && x !== 'khu vực mình').join(', ') ||
+    vars.ma_can ||
+    'nhà mình';
+
   const rendered = templateBody
     .replace(/\{ten\}/g, vars.ten || 'anh/chị')
     .replace(/\{ma_can\}/g, vars.ma_can || 'nhà mình')
     .replace(/\{du_an\}/g, vars.du_an || 'khu vực mình')
+    .replace(/\{dia_chi\}/g, fullAddr)
     .replace(/\{nhom_loi\}/g, vars.nhom_loi || 'lõi lọc')
     .replace(/\{gia_goi\}/g, vars.gia_goi || '300.000đ')
     .replace(/\{gia_tham_khao\}/g, vars.gia_tham_khao || '—')
@@ -182,12 +190,17 @@ export function composeMessageForDueItem(params: {
   packages: ServicePackage[];
   materials: Material[];
   templateKey?: MessageTemplate['key'];
-}): { message: string; templateKey: MessageTemplate['key']; suggestedPkg?: ServicePackage } {
+  templateId?: string;
+}): { message: string; templateKey: MessageTemplate['key']; templateId?: string; suggestedPkg?: ServicePackage } {
   const { item, templates, packages, materials } = params;
+  const activeTemplates = templates.filter((t) => !t.deleted);
   const key = params.templateKey ?? pickDefaultTemplateKey(item);
   const tpl =
-    templates.find((t) => t.key === key) ??
-    templates[0] ?? {
+    (params.templateId ? activeTemplates.find((t) => t.id === params.templateId) : undefined) ??
+    activeTemplates.find((t) => t.key === key) ??
+    activeTemplates[0] ?? {
+      id: undefined,
+      key,
       body: 'Chào anh/chị {ten}, máy lọc nước căn {ma_can} ({du_an}) đã {qua_han} thay {nhom_loi}. Trọn gói {gia_goi} ạ.',
     };
 
@@ -201,11 +214,15 @@ export function composeMessageForDueItem(params: {
     'nhà mình';
   const formattedLocation = formatPlaceName(rawLocation);
   const formattedProject = formatPlaceName(item.apartment.project || '');
+  const formattedAddr = formatPlaceName(
+    [rawLocation, item.apartment.project].filter(Boolean).join(', ') || rawLocation
+  );
 
   let message = renderTemplateString(tpl.body, {
     ten: cleanMessageText(item.contact?.name || 'anh/chị'),
     ma_can: formattedLocation,
     du_an: formattedProject,
+    dia_chi: formattedAddr,
     nhom_loi: CORE_GROUP_LABELS[item.coreGroup],
     gia_goi: formatMoney(pkg?.price ?? 300000),
     gia_tham_khao: refPrice > 0 ? formatMoney(refPrice) : formatMoney(pkg?.price ?? 300000),
@@ -215,11 +232,11 @@ export function composeMessageForDueItem(params: {
       : `- Thay ${CORE_GROUP_LABELS[item.coreGroup]}`,
   });
 
-  if (!tpl.body.includes('{qua_han}') && item.overdueDays > 0) {
+  if (!tpl.body.includes('{qua_han}') && item.overdueDays > 0 && !tpl.isCustom) {
     message = cleanMessageText(message.replace('rồi ạ.', `(${overdueText}) rồi ạ.`));
   }
 
-  return { message, templateKey: key, suggestedPkg: pkg };
+  return { message, templateKey: tpl.key, templateId: tpl.id, suggestedPkg: pkg };
 }
 
 /**

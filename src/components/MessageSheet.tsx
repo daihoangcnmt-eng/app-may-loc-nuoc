@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Check,
@@ -29,10 +29,13 @@ import {
   composeMessageForDueItem,
   copyKeywordAndOpenZalo,
   copyToClipboard,
+  formatPlaceName,
   openZaloChatWithPhone,
   pickDefaultTemplateKey,
+  renderTemplateString,
   shareMessageNative,
 } from '../utils/messaging';
+import { sortMessageTemplates } from '../utils/templatesNotebookLogic';
 import {
   buildZaloAutoKeyword,
   normalizePhoneVN,
@@ -76,18 +79,22 @@ export function MessageSheet({
   const activeContact = liveContact ?? baseContact;
   const activeApartment = dueItem?.apartment ?? directApartment;
 
+  const sortedTemplates = useMemo(() => sortMessageTemplates(templates), [templates]);
   const defaultKey = dueItem ? pickDefaultTemplateKey(dueItem) : 'nhac_khach_thue';
+  const defaultTpl =
+    sortedTemplates.find((t) => t.key === defaultKey) ?? sortedTemplates[0];
 
-  const [tplKey, setTplKey] = useState<MessageTemplate['key']>(defaultKey);
+  const [selectedTplId, setSelectedTplId] = useState<string>(defaultTpl?.id ?? '');
   const [message, setMessage] = useState<string>(() => {
     if (initialMessage) return cleanMessageText(initialMessage);
     if (dueItem) {
       return composeMessageForDueItem({
         item: dueItem,
-        templates,
+        templates: sortedTemplates,
         packages,
         materials,
         templateKey: defaultKey,
+        templateId: defaultTpl?.id,
       }).message;
     }
     return cleanMessageText(
@@ -119,18 +126,31 @@ export function MessageSheet({
 
   const showAndroidSharePrimary = !hasPhone && canNativeShare();
 
-  function switchTemplate(nextKey: MessageTemplate['key']) {
-    setTplKey(nextKey);
+  function switchTemplate(tpl: MessageTemplate) {
+    setSelectedTplId(tpl.id);
     if (dueItem) {
       const next = composeMessageForDueItem({
         item: dueItem,
-        templates,
+        templates: sortedTemplates,
         packages,
         materials,
-        templateKey: nextKey,
+        templateKey: tpl.key,
+        templateId: tpl.id,
       });
       setMessage(next.message);
+      return;
     }
+    const rawLoc =
+      activeApartment?.normalizedUnitCode ||
+      activeApartment?.unitCode ||
+      activeApartment?.detailAddress ||
+      'nhà mình';
+    const rendered = renderTemplateString(tpl.body, {
+      ten: cleanMessageText(activeContact?.name || 'anh/chị'),
+      ma_can: formatPlaceName(rawLoc),
+      du_an: formatPlaceName(activeApartment?.project || ''),
+    });
+    setMessage(rendered);
   }
 
   function applyAutoZaloTemplate() {
@@ -214,13 +234,6 @@ export function MessageSheet({
       setBusy(false);
     }
   }
-
-  const quickTemplates: Array<{ key: MessageTemplate['key']; label: string }> = [
-    { key: 'nhac_chu_nha', label: 'Chủ nhà (trọn bộ)' },
-    { key: 'nhac_khach_thue', label: 'Khách thuê (3 thô)' },
-    { key: 'nhac_chu_nha_can_cho_thue', label: 'Báo chủ căn thuê' },
-    { key: 'bao_gia', label: 'Báo giá' },
-  ];
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 sm:items-center sm:p-3">
@@ -309,21 +322,21 @@ export function MessageSheet({
           )}
         </div>
 
-        {/* Chọn nhanh mẫu tin nhắn */}
-        {dueItem && (
+        {/* Chọn nhanh mẫu tin nhắn (hiển thị toàn bộ mẫu đã sửa & mẫu tự tạo theo thứ tự) */}
+        {sortedTemplates.length > 0 && (
           <div className="mt-3 flex gap-1.5 overflow-x-auto pb-1">
-            {quickTemplates.map((qt) => (
+            {sortedTemplates.map((tpl) => (
               <button
-                key={qt.key}
+                key={tpl.id}
                 type="button"
-                onClick={() => switchTemplate(qt.key)}
+                onClick={() => switchTemplate(tpl)}
                 className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold ${
-                  tplKey === qt.key
+                  selectedTplId === tpl.id
                     ? 'bg-sky-600 text-white'
                     : 'border border-slate-200 bg-white text-slate-600'
                 }`}
               >
-                {qt.label}
+                {tpl.title}
               </button>
             ))}
           </div>

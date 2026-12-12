@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertTriangle,
+  BookOpen,
   CalendarClock,
   CheckCircle2,
   ChevronDown,
@@ -15,6 +16,7 @@ import {
   FolderOpen,
   Image as ImageIcon,
   MessageCircle,
+  MessageSquareText,
   Package,
   RefreshCw,
   Share2,
@@ -43,6 +45,7 @@ import type { StorageProtectionStatus } from '../utils/storage';
 import { requestPersistentStorage } from '../utils/storage';
 import { performBackupNow, type BackupNowResult } from '../utils/driveBackup';
 import { buildDriveFolderUrl, DRIVE_BACKUP_FOLDER_NAME } from '../utils/driveBackupLogic';
+import { exportFullDataToExcel } from '../utils/excelExportRunner';
 import {
   ALL_DAYS_ORDER,
   DAY_OF_WEEK_LABELS,
@@ -94,6 +97,8 @@ interface SettingsViewProps {
   onStorageStatusChange: (status: StorageProtectionStatus) => void;
   onOpenReview: () => void;
   onOpenReferrers: () => void;
+  onOpenTemplates: () => void;
+  onOpenNotebook: () => void;
   onOpenCatalog: (section: 'materials' | 'packages') => void;
   onOpenExcelImport: () => void;
   onNotify: (msg: string) => void;
@@ -105,6 +110,8 @@ export function SettingsView({
   onStorageStatusChange,
   onOpenReview,
   onOpenReferrers,
+  onOpenTemplates,
+  onOpenNotebook,
   onOpenCatalog,
   onOpenExcelImport,
   onNotify,
@@ -116,6 +123,10 @@ export function SettingsView({
     useLiveQuery(() => db.packages.filter((x) => !x.deleted).count(), []) ?? 0;
   const jobCount =
     useLiveQuery(() => db.jobs.filter((x) => !x.deleted).count(), []) ?? 0;
+  const templateCount =
+    useLiveQuery(() => db.templates.filter((x) => !x.deleted).count(), []) ?? 0;
+  const notebookCount =
+    useLiveQuery(() => db.notebook.filter((x) => !x.deleted).count(), []) ?? 0;
   const referrerSummaryMini = useLiveQuery(async () => {
     const [refs, allJobs] = await Promise.all([
       db.referrers.filter((x) => !x.deleted).count(),
@@ -435,6 +446,18 @@ export function SettingsView({
     }
   }
 
+  async function handleExportExcel(alsoUploadToDrive: boolean) {
+    setBusy(true);
+    try {
+      const res = await exportFullDataToExcel({ alsoUploadToDrive });
+      onNotify(res.message);
+    } catch {
+      onNotify('Không thể xuất file Excel. Vui lòng thử lại.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleRunGoogleTest(mode: 'popup' | 'redirect' | 'silent' | 'drive_ping') {
     if (googleTestBusy) return;
     const clientId = (settings.googleClientId || DEFAULT_GOOGLE_CLIENT_ID).trim();
@@ -721,6 +744,30 @@ export function SettingsView({
           )}
         </div>
 
+        {/* Nút Xuất Excel (.xlsx) toàn bộ dữ liệu + tùy chọn tải lên Drive */}
+        <div className="mt-2 flex gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleExportExcel(false)}
+            className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 text-xs font-extrabold text-emerald-900 active:bg-emerald-100 disabled:opacity-60"
+          >
+            <FileSpreadsheet className="h-4 w-4 shrink-0 text-emerald-700" />
+            Xuất Excel (.xlsx)
+          </button>
+          {settings.syncEnabled && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleExportExcel(true)}
+              className="flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-extrabold text-white active:bg-emerald-700 disabled:opacity-60"
+            >
+              <CloudUpload className="h-4 w-4 shrink-0" />
+              Xuất & lên Drive
+            </button>
+          )}
+        </div>
+
         {/* Hướng dẫn thao tác cần tránh để không mất dữ liệu */}
         <button
           type="button"
@@ -822,6 +869,44 @@ export function SettingsView({
                 {referrerSummaryMini.count > 0
                   ? `${referrerSummaryMini.count} người trong danh bạ • Theo dõi trả hoa hồng`
                   : 'Danh bạ người giới thiệu, mức hoa hồng & thanh toán'}
+              </div>
+            </div>
+          </div>
+          <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenTemplates}
+          className="flex min-h-[64px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-sky-100 text-sky-700">
+              <MessageSquareText className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="font-bold text-slate-900">Tin nhắn mẫu</div>
+              <div className="text-xs text-slate-500 truncate">
+                Đang có {templateCount} mẫu • Sửa, chèn biến, xem trước & sắp xếp
+              </div>
+            </div>
+          </div>
+          <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenNotebook}
+          className="flex min-h-[64px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-violet-100 text-violet-700">
+              <BookOpen className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="font-bold text-slate-900">Sổ tay</div>
+              <div className="text-xs text-slate-500 truncate">
+                Đang có {notebookCount} ghi chú • Tìm không dấu & ghim lên đầu
               </div>
             </div>
           </div>
