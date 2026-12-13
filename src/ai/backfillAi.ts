@@ -9,12 +9,11 @@ import type {
 import { todayISO } from '../utils/format';
 import { newUUID } from '../utils/uuid';
 import { normalizePhoneVN } from '../utils/zalo';
+import { callAiStructuredJSON } from './aiActions';
 import { appendAiCallLog } from './aiLogs';
 import { buildDomainDictionarySlice } from './domainDictionary';
 import { parseVietnameseMoney } from './moneyParserVN';
 import {
-  AiFriendlyError,
-  defaultAiProvider,
   type AiInlineMediaPart,
   type AIProvider,
 } from './provider';
@@ -84,14 +83,6 @@ export async function runBackfillPhotoGroupAI(params: {
   images: AiInlineMediaPart[];
   provider?: AIProvider;
 }): Promise<BackfillPhotoAiAnalysis> {
-  const provider = params.provider ?? defaultAiProvider;
-  const settings = (await db.settings.get('main')) ?? DEFAULT_SETTINGS;
-  const apiKey = (settings.apiKey || '').trim();
-  if (!apiKey) {
-    throw new AiFriendlyError('missing_api_key', 'Chưa nhập khóa API Gemini trong Trợ lý AI.');
-  }
-  const model = settings.aiModel || 'gemini-2.5-flash';
-
   const prompt = [
     'Bạn là trợ lý cho thợ dịch vụ máy lọc nước tại nhà ở Việt Nam.',
     'Hãy quan sát các ảnh hiện trường của CÙNG 1 ca thi công máy lọc nước và trích xuất ĐÚNG những gì nhìn thấy rõ (KHÔNG bịa):',
@@ -103,13 +94,12 @@ export async function runBackfillPhotoGroupAI(params: {
     '- note: mô tả ngắn 1 câu tình trạng thực tế trong ảnh.',
   ].join('\n');
 
-  const res = await provider.generateStructuredJSON({
-    apiKey,
-    model,
+  const { result: res } = await callAiStructuredJSON({
     prompt,
     media: params.images.slice(0, 4),
     responseSchema: BACKFILL_PHOTO_SCHEMA,
     temperature: 0.1,
+    provider: params.provider,
   });
 
   const parsed = validateBackfillPhotoAiJSON(res.json);
@@ -199,13 +189,7 @@ export async function runBackfillZaloScreenshotAI(params: {
   image: AiInlineMediaPart;
   provider?: AIProvider;
 }): Promise<ZaloBatchExtractedItem> {
-  const provider = params.provider ?? defaultAiProvider;
   const settings = (await db.settings.get('main')) ?? DEFAULT_SETTINGS;
-  const apiKey = (settings.apiKey || '').trim();
-  if (!apiKey) {
-    throw new AiFriendlyError('missing_api_key', 'Chưa nhập khóa API Gemini trong Trợ lý AI.');
-  }
-  const model = settings.aiModel || 'gemini-2.5-flash';
 
   const [contacts, apartments, materials, packages] = await Promise.all([
     db.contacts.filter((x) => !x.deleted).toArray(),
@@ -236,13 +220,12 @@ export async function runBackfillZaloScreenshotAI(params: {
     domainContext,
   ].join('\n');
 
-  const res = await provider.generateStructuredJSON({
-    apiKey,
-    model,
+  const { result: res } = await callAiStructuredJSON({
     prompt,
     media: [params.image],
     responseSchema: BACKFILL_ZALO_SCHEMA,
     temperature: 0.1,
+    provider: params.provider,
   });
 
   const parsed = validateBackfillZaloAiJSON(res.json);
@@ -320,13 +303,6 @@ export async function runBackfillBankScreenshotAI(params: {
   image: AiInlineMediaPart;
   provider?: AIProvider;
 }): Promise<BackfillBankTransaction[]> {
-  const provider = params.provider ?? defaultAiProvider;
-  const settings = (await db.settings.get('main')) ?? DEFAULT_SETTINGS;
-  const apiKey = (settings.apiKey || '').trim();
-  if (!apiKey) {
-    throw new AiFriendlyError('missing_api_key', 'Chưa nhập khóa API Gemini trong Trợ lý AI.');
-  }
-  const model = settings.aiModel || 'gemini-2.5-flash';
   const today = todayISO();
 
   const prompt = [
@@ -335,13 +311,12 @@ export async function runBackfillBankScreenshotAI(params: {
     'Mỗi giao dịch trả về: dateISO (YYYY-MM-DD), amount (số nguyên VNĐ dương), content (nội dung chuyển khoản), senderName (tên người chuyển nếu thấy), referenceCode (mã GD nếu thấy).',
   ].join('\n');
 
-  const res = await provider.generateStructuredJSON({
-    apiKey,
-    model,
+  const { result: res } = await callAiStructuredJSON({
     prompt,
     media: [params.image],
     responseSchema: BACKFILL_BANK_SCREENSHOT_SCHEMA,
     temperature: 0.1,
+    provider: params.provider,
   });
 
   const txs = validateBackfillBankScreenshotJSON(res.json);

@@ -189,8 +189,8 @@ export function AiQuickHubModal({
       setErrorMsg(availVoice.reason || 'Chưa sẵn sàng dùng AI.');
       return;
     }
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setErrorMsg('Trình duyệt không hỗ trợ ghi âm micro — bạn có thể gõ hoặc dùng bàn phím giọng nói bên dưới.');
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setErrorMsg('Lỗi micro: Trình duyệt không hỗ trợ ghi âm — bạn vẫn có thể gõ chữ vào ô bên dưới để hỏi AI bình thường.');
       return;
     }
     setErrorMsg(null);
@@ -213,7 +213,7 @@ export function AiQuickHubModal({
           type: recorder.mimeType || 'audio/webm',
         });
         if (blob.size < 400) {
-          setErrorMsg('Ghi âm quá ngắn — hãy giữ nút và nói rõ hơn nhé!');
+          setErrorMsg('Lỗi micro: Ghi âm quá ngắn — hãy giữ nút và nói rõ hơn, hoặc gõ chữ vào ô bên dưới.');
           return;
         }
         setBusy(true);
@@ -229,7 +229,7 @@ export function AiQuickHubModal({
           setVoiceDraft({ ...res });
           setVoiceTextInput(res.transcript);
         } catch (err) {
-          setErrorMsg(err instanceof Error ? err.message : 'Lỗi phân tích giọng nói.');
+          setErrorMsg(`Lỗi gọi AI: ${err instanceof Error ? err.message : 'Không phân tích được giọng nói.'}`);
         } finally {
           setBusy(false);
         }
@@ -238,7 +238,7 @@ export function AiQuickHubModal({
       recorder.start();
       setRecording(true);
     } catch {
-      setErrorMsg('Chưa được cấp quyền Micro trên trình duyệt. Cho phép Micro hoặc gõ nhanh bên dưới.');
+      setErrorMsg('Lỗi micro: Chưa được cấp quyền Micro trên trình duyệt. Bạn vẫn có thể gõ chữ bên dưới để dùng AI bình thường.');
     }
   }
 

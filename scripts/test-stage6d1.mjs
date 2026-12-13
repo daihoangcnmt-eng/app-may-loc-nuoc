@@ -15,6 +15,10 @@ import {
 } from '../src/data/defaultCatalog.ts';
 import { parseExcelWorkbook } from '../src/utils/excelImporter.ts';
 import {
+  GeminiProvider,
+  mapHttpErrorToFriendly,
+} from '../src/ai/provider.ts';
+import {
   buildServiceReceiptModel,
   buildServiceReceiptSummaryText,
 } from '../src/utils/serviceReceiptRenderer.ts';
@@ -479,6 +483,103 @@ console.log('\n=== LỖI 1: Phiếu dịch vụ không lộ giá nhập/sai vậ
     'Bộ kiểm tra giá trả lời khách (findUnverifiedPricesInReply) PHẢI chặn giá nhập 123.457đ (không coi giá nhập là giá hợp lệ)',
     unverifiedImport.includes(SENTINEL_IMPORT),
     `unverified=${JSON.stringify(unverifiedImport)}`
+  );
+}
+
+// =========================================================================
+// LỖI 2 (KHẨN) – TOÀN BỘ AI LỖI 404: GOM 1 CẤU HÌNH MODEL, TỰ PHỤC HỒI 404 QUA models.list
+// =========================================================================
+console.log('\n=== LỖI 2: AI tự phục hồi 404 qua models.list, gom 1 cấu hình model, báo lỗi TV dễ hiểu ===');
+{
+  const makeJsonRes = (status, body) => ({
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+    text: async () => (typeof body === 'string' ? body : JSON.stringify(body)),
+  });
+
+  // 2.1: Khi gặp 404 -> tự gọi models.list -> chọn model khả dụng -> báo callback lưu -> gọi lại 1 lần và thành công
+  const calls = [];
+  let recoveredInfo = null;
+  const recoveringProvider = new GeminiProvider({
+    retryDelayMs: 5,
+    fetchImpl: async (url) => {
+      calls.push(String(url));
+      if (String(url).includes('/models?key=')) {
+        return makeJsonRes(200, {
+          models: [
+            {
+              name: 'models/gemini-flash-latest',
+              displayName: 'Gemini Flash Latest',
+              supportedGenerationMethods: ['generateContent'],
+            },
+            {
+              name: 'models/gemini-pro-latest',
+              displayName: 'Gemini Pro Latest',
+              supportedGenerationMethods: ['generateContent'],
+            },
+          ],
+        });
+      }
+      if (String(url).includes('/models/gemini-old-retired:generateContent')) {
+        return makeJsonRes(404, {
+          error: { code: 404, message: 'models/gemini-old-retired is not found for API version v1beta' },
+        });
+      }
+      if (String(url).includes('/models/gemini-flash-latest:generateContent')) {
+        return makeJsonRes(200, {
+          candidates: [{ content: { parts: [{ text: '{"ok": true}' }] } }],
+        });
+      }
+      return makeJsonRes(500, { error: { message: 'unexpected url' } });
+    },
+  });
+
+  let recoveryOk = false;
+  let recoveryDetail = '';
+  try {
+    const res = await recoveringProvider.generateStructuredJSON({
+      apiKey: 'FAKE_KEY_FOR_UNIT_TEST',
+      model: 'gemini-old-retired',
+      prompt: 'Ping',
+      onModelRecovered: (info) => {
+        recoveredInfo = info;
+      },
+    });
+    recoveryOk =
+      res.modelUsed === 'gemini-flash-latest' &&
+      res.json?.ok === true &&
+      recoveredInfo?.newModel === 'gemini-flash-latest' &&
+      calls.some((u) => u.includes('/models?key=')) &&
+      calls.length === 3;
+    recoveryDetail = `modelUsed=${res.modelUsed}, calls=${calls.length}, recovered=${recoveredInfo?.newModel}`;
+  } catch (err) {
+    recoveryDetail = err instanceof Error ? err.message : String(err);
+  }
+  check(
+    'Gặp 404 model cũ -> tự gọi models.list, chọn model mới, callback lưu lại, gọi lại đúng 1 lần và thành công',
+    recoveryOk,
+    recoveryDetail
+  );
+
+  // 2.2: Báo lỗi 404 bằng tiếng Việt dễ hiểu (KHÔNG chứa chữ "404" thô) & mã lỗi model_not_found
+  const err404 = mapHttpErrorToFriendly(404, '{"error":{"message":"model not found"}}');
+  check(
+    'Lỗi 404 trả mã model_not_found và câu tiếng Việt dễ hiểu (không hiện "404")',
+    err404.code === 'model_not_found' && !err404.message.includes('404'),
+    `code=${err404.code}, message="${err404.message}"`
+  );
+
+  // 2.3: Gom tên model mặc định về 1 chỗ duy nhất (provider.ts) — các file caller không hardcode gemini-*
+  const callerFiles = ['src/ai/aiActions.ts', 'src/ai/backfillAi.ts', 'src/ai/socialPostAi.ts'];
+  const hardcodedCallers = callerFiles.filter((rel) => {
+    const src = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+    return /['"]gemini-[0-9a-z.-]+['"]/i.test(src);
+  });
+  check(
+    'Toàn bộ caller AI (aiActions, backfillAi, socialPostAi) dùng chung 1 cấu hình model, không hardcode tên model rải rác',
+    hardcodedCallers.length === 0,
+    hardcodedCallers.length ? `Còn hardcode ở: ${hardcodedCallers.join(', ')}` : ''
   );
 }
 

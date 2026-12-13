@@ -19,8 +19,9 @@ import {
   SOCIAL_PROPOSAL_PERIODIC_FEATURE,
 } from '../utils/socialPostEngine';
 import { getLocalDeviceId } from '../utils/uuid';
+import { callAiStructuredJSON } from './aiActions';
 import { appendAiCallLog } from './aiLogs';
-import { defaultAiProvider, type AiInlineMediaPart, type AIProvider } from './provider';
+import { type AiInlineMediaPart, type AIProvider } from './provider';
 import {
   buildSocialProposalAiPrompt,
   SOCIAL_PROPOSAL_AI_SCHEMA,
@@ -172,15 +173,12 @@ export async function runSocialPostProposalWithAiFallback(options?: {
       hasPhotoAttached: Boolean(photoMedia),
     });
 
-    const provider = options?.provider ?? defaultAiProvider;
-    const model = settings.aiModel || 'gemini-2.5-flash';
-    const aiRes = await provider.generateStructuredJSON({
-      apiKey,
-      model,
+    const { result: aiRes } = await callAiStructuredJSON({
       prompt,
       media: photoMedia,
       responseSchema: SOCIAL_PROPOSAL_AI_SCHEMA,
       temperature: 0.45,
+      provider: options?.provider,
     });
 
     appendAiCallLog({

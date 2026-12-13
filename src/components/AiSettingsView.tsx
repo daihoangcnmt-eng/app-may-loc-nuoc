@@ -26,6 +26,7 @@ import {
   DEFAULT_AI_FEATURES,
   fetchAndCacheAiModels,
   getEffectiveAiFeatures,
+  testAiConnection,
 } from '../ai/aiActions';
 import { AI_FEATURE_LABELS, getCurrentMonthAiUsage } from '../ai/aiLogs';
 import { getLocalDeviceId } from '../utils/uuid';
@@ -72,6 +73,7 @@ export function AiSettingsView({ onBack, onNotify }: AiSettingsViewProps) {
   const [syncApiKey, setSyncApiKey] = useState(Boolean(settings.syncApiKeyEnabled));
   const [toggles, setToggles] = useState<AiFeatureToggles>(() => getEffectiveAiFeatures(settings));
   const [testingKey, setTestingKey] = useState(false);
+  const [testingConnection, setTestingConnection] = useState(false);
   const [testBanner, setTestBanner] = useState<{ ok: boolean; text: string } | null>(null);
   const [showGuide, setShowGuide] = useState(!settings.apiKey);
 
@@ -146,19 +148,47 @@ export function AiSettingsView({ onBack, onNotify }: AiSettingsViewProps) {
     setTestBanner(null);
     try {
       const res = await fetchAndCacheAiModels(key);
-      setSelectedModel((prev) => prev || res.recommendedFast);
-      setSelectedProModel((prev) => prev || res.recommendedPro);
+      setSelectedModel(res.recommendedFast);
+      setSelectedProModel(res.recommendedPro);
       setTestBanner({
         ok: true,
-        text: `Khóa hợp lệ! Đã tải ${res.models.length} model • Mặc định nhanh: ${res.recommendedFast}`,
+        text: `Khóa hợp lệ! Đã tải ${res.models.length} model • Đang chọn: ${res.recommendedFast}`,
       });
-      onNotify(`Đã kiểm tra khóa & tải ${res.models.length} model Gemini!`);
+      onNotify(`Đã tải ${res.models.length} model Gemini!`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Không kết nối được Gemini API.';
       setTestBanner({ ok: false, text: msg });
       onNotify(msg);
     } finally {
       setTestingKey(false);
+    }
+  }
+
+  async function handleTestAiConnection() {
+    const key = apiKeyInput.trim();
+    if (!key) {
+      onNotify('Hãy dán khóa API Gemini trước khi bấm Kiểm tra kết nối AI.');
+      return;
+    }
+    setTestingConnection(true);
+    setTestBanner(null);
+    try {
+      const res = await testAiConnection({
+        apiKeyOverride: key,
+        modelOverride: selectedModel || undefined,
+      });
+      setSelectedModel(res.modelUsed);
+      const text = res.recoveredFrom
+        ? `OK ✓ Kết nối AI thành công! Đã tự đổi từ model cũ (${res.recoveredFrom}) sang: ${res.modelUsed} (${res.durationMs}ms)`
+        : `OK ✓ Kết nối AI thành công! Model đang dùng: ${res.modelUsed} (${res.durationMs}ms)`;
+      setTestBanner({ ok: true, text });
+      onNotify(`Kết nối AI OK • Model: ${res.modelUsed}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Không kết nối được AI Gemini.';
+      setTestBanner({ ok: false, text: `Lỗi kết nối AI: ${msg}` });
+      onNotify(msg);
+    } finally {
+      setTestingConnection(false);
     }
   }
 
@@ -343,22 +373,31 @@ export function AiSettingsView({ onBack, onNotify }: AiSettingsViewProps) {
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
+              disabled={testingConnection}
+              onClick={() => void handleTestAiConnection()}
+              className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-violet-600 px-2 text-xs font-extrabold text-white active:bg-violet-700 disabled:opacity-60"
+            >
+              <Sparkles className={`h-4 w-4 ${testingConnection ? 'animate-pulse' : ''}`} />
+              {testingConnection ? 'Đang thử AI...' : 'Kiểm tra kết nối AI'}
+            </button>
+            <button
+              type="button"
               disabled={testingKey}
               onClick={() => void handleCheckAndLoadModels()}
               className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-sky-600 px-2 text-xs font-extrabold text-white active:bg-sky-700 disabled:opacity-60"
             >
               <RefreshCw className={`h-4 w-4 ${testingKey ? 'animate-spin' : ''}`} />
-              {testingKey ? 'Đang kiểm tra...' : 'Kiểm tra & Tải model'}
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleSaveAiConfig()}
-              className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 text-xs font-extrabold text-emerald-900 active:bg-emerald-100"
-            >
-              <CheckCircle2 className="h-4 w-4 text-emerald-700" />
-              Lưu cài đặt AI
+              {testingKey ? 'Đang tải...' : 'Tải danh sách model'}
             </button>
           </div>
+          <button
+            type="button"
+            onClick={() => void handleSaveAiConfig()}
+            className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 text-xs font-extrabold text-emerald-900 active:bg-emerald-100"
+          >
+            <CheckCircle2 className="h-4 w-4 text-emerald-700" />
+            Lưu cài đặt AI
+          </button>
         </div>
 
         {testBanner && (

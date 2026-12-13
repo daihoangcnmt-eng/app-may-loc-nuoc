@@ -50,10 +50,14 @@ import {
 } from './prompts';
 import {
   AiFriendlyError,
+  DEFAULT_FAST_MODEL,
+  DEFAULT_PRO_MODEL,
   defaultAiProvider,
   pickRecommendedFastModel,
   pickRecommendedProModel,
+  type AiGenerateResult,
   type AiInlineMediaPart,
+  type AiModelRecoveryInfo,
   type AIProvider,
 } from './provider';
 import {
@@ -148,7 +152,7 @@ export function getAiAvailability(
   return { available: true };
 }
 
-async function getAiRuntimeConfig(usePro = false): Promise<{
+export async function getAiRuntimeConfig(usePro = false): Promise<{
   settings: AppSettings;
   apiKey: string;
   model: string;
@@ -162,9 +166,139 @@ async function getAiRuntimeConfig(usePro = false): Promise<{
     );
   }
   const model = usePro
-    ? settings.aiProModel || settings.aiModel || 'gemini-2.5-pro'
-    : settings.aiModel || 'gemini-2.5-flash';
+    ? settings.aiProModel || settings.aiModel || DEFAULT_PRO_MODEL
+    : settings.aiModel || DEFAULT_FAST_MODEL;
   return { settings, apiKey, model };
+}
+
+async function persistRecoveredAiModel(info: AiModelRecoveryInfo): Promise<void> {
+  const current = (await db.settings.get('main')) ?? DEFAULT_SETTINGS;
+  const modelIds = new Set(info.models.map((m) => m.id));
+  const nextFast = info.usePro
+    ? current.aiModel && modelIds.has(current.aiModel)
+      ? current.aiModel
+      : pickRecommendedFastModel(info.models)
+    : info.newModel;
+  const nextPro = info.usePro
+    ? info.newModel
+    : current.aiProModel && modelIds.has(current.aiProModel)
+      ? current.aiProModel
+      : pickRecommendedProModel(info.models, nextFast);
+
+  await db.settings.put({
+    ...DEFAULT_SETTINGS,
+    ...current,
+    id: 'main',
+    aiAvailableModels: info.models,
+    aiModel: nextFast,
+    aiProModel: nextPro,
+    sharedSettingsUpdatedAt: new Date().toISOString(),
+    sharedSettingsDeviceId: getLocalDeviceId(),
+  });
+  notifyLocalDataMutated('settings');
+}
+
+/**
+ * Cổng gọi AI duy nhất dùng chung cho MỌI tính năng (aiActions, backfillAi, socialPostAi):
+ * - Lấy 1 nguồn cấu hình model duy nhất (`getAiRuntimeConfig`)
+ * - Tự phục hồi khi gặp 404/model không tồn tại qua `models.list` và lưu lại model mới vào Cài đặt
+ */
+export async function callAiStructuredJSON(params: {
+  prompt: string;
+  media?: AiInlineMediaPart[];
+  responseSchema?: Record<string, unknown>;
+  temperature?: number;
+  timeoutMs?: number;
+  usePro?: boolean;
+  apiKeyOverride?: string;
+  modelOverride?: string;
+  provider?: AIProvider;
+}): Promise<{ result: AiGenerateResult; settings: AppSettings; recoveredFrom?: string }> {
+  const provider = params.provider ?? defaultAiProvider;
+  const settings = (await db.settings.get('main')) ?? DEFAULT_SETTINGS;
+  const apiKey = (params.apiKeyOverride ?? settings.apiKey ?? '').trim();
+  if (!apiKey) {
+    throw new AiFriendlyError(
+      'missing_api_key',
+      'Chưa nhập khóa API Gemini. Vào Thêm → Trợ lý AI để nhập khóa miễn phí từ Google AI Studio.'
+    );
+  }
+  const usePro = Boolean(params.usePro);
+  const model =
+    params.modelOverride?.trim() ||
+    (usePro
+      ? settings.aiProModel || settings.aiModel || DEFAULT_PRO_MODEL
+      : settings.aiModel || DEFAULT_FAST_MODEL);
+
+  let recoveredFrom: string | undefined;
+  const result = await provider.generateStructuredJSON({
+    apiKey,
+    model,
+    prompt: params.prompt,
+    media: params.media,
+    responseSchema: params.responseSchema,
+    temperature: params.temperature,
+    timeoutMs: params.timeoutMs,
+    usePro,
+    onModelRecovered: async (info) => {
+      recoveredFrom = info.oldModel;
+      await persistRecoveredAiModel(info);
+    },
+  });
+  return { result, settings, recoveredFrom };
+}
+
+/** Kiểm tra kết nối AI thực tế (gọi thử 1 lệnh nhẹ tới Gemini + tự phục hồi 404 nếu model cũ chết) */
+export async function testAiConnection(params?: {
+  apiKeyOverride?: string;
+  modelOverride?: string;
+  provider?: AIProvider;
+}): Promise<{ ok: true; modelUsed: string; recoveredFrom?: string; durationMs: number }> {
+  const startedAt = Date.now();
+  try {
+    const { result, recoveredFrom } = await callAiStructuredJSON({
+      prompt: 'Trả về JSON {"ok": true} để xác nhận kết nối hoạt động.',
+      responseSchema: {
+        type: 'OBJECT',
+        properties: { ok: { type: 'BOOLEAN' } },
+        required: ['ok'],
+      },
+      temperature: 0,
+      timeoutMs: 20_000,
+      apiKeyOverride: params?.apiKeyOverride,
+      modelOverride: params?.modelOverride,
+      provider: params?.provider,
+    });
+    appendAiCallLog({
+      feature: 'test_key',
+      model: result.modelUsed,
+      ok: true,
+      durationMs: result.durationMs,
+      summary: recoveredFrom
+        ? `Kiểm tra kết nối OK (tự đổi ${recoveredFrom} → ${result.modelUsed})`
+        : `Kiểm tra kết nối AI OK (${result.modelUsed})`,
+    });
+    return {
+      ok: true,
+      modelUsed: result.modelUsed,
+      recoveredFrom,
+      durationMs: result.durationMs,
+    };
+  } catch (err) {
+    const friendly =
+      err instanceof AiFriendlyError
+        ? err
+        : new AiFriendlyError('unknown_error', err instanceof Error ? err.message : String(err));
+    appendAiCallLog({
+      feature: 'test_key',
+      model: params?.modelOverride || DEFAULT_FAST_MODEL,
+      ok: false,
+      durationMs: Date.now() - startedAt,
+      summary: friendly.message,
+      errorCode: friendly.code,
+    });
+    throw friendly;
+  }
 }
 
 /** Tải danh sách model từ Gemini API, tự chọn model nhanh mặc định + model Pro và lưu vào Cài đặt */
@@ -179,6 +313,14 @@ export async function fetchAndCacheAiModels(
     const models = await provider.listModels(apiKey);
     const recommendedFast = pickRecommendedFastModel(models);
     const recommendedPro = pickRecommendedProModel(models, recommendedFast);
+    const availableIds = new Set(models.map((m) => m.id));
+    // Nếu model cũ đã bị Google gỡ khỏi danh sách -> tự thay bằng model khuyến nghị mới!
+    const validFast =
+      settings.aiModel && availableIds.has(settings.aiModel) ? settings.aiModel : recommendedFast;
+    const validPro =
+      settings.aiProModel && availableIds.has(settings.aiProModel)
+        ? settings.aiProModel
+        : recommendedPro;
 
     await db.settings.put({
       ...DEFAULT_SETTINGS,
@@ -186,8 +328,8 @@ export async function fetchAndCacheAiModels(
       id: 'main',
       apiKey,
       aiAvailableModels: models,
-      aiModel: settings.aiModel || recommendedFast,
-      aiProModel: settings.aiProModel || recommendedPro,
+      aiModel: validFast,
+      aiProModel: validPro,
       sharedSettingsUpdatedAt: new Date().toISOString(),
       sharedSettingsDeviceId: getLocalDeviceId(),
     });
@@ -195,12 +337,12 @@ export async function fetchAndCacheAiModels(
 
     appendAiCallLog({
       feature: 'test_key',
-      model: recommendedFast,
+      model: validFast,
       ok: true,
       durationMs: Date.now() - startedAt,
       summary: `Kiểm tra khóa thành công (${models.length} model khả dụng)`,
     });
-    return { models, recommendedFast, recommendedPro };
+    return { models, recommendedFast: validFast, recommendedPro: validPro };
   } catch (err) {
     const friendly =
       err instanceof AiFriendlyError
@@ -281,6 +423,7 @@ export async function runVoiceQuickEntryAI(params: {
       media: params.audioMedia ? [params.audioMedia] : undefined,
       responseSchema: VOICE_QUICK_ENTRY_SCHEMA,
       temperature: 0.1,
+      onModelRecovered: persistRecoveredAiModel,
     });
     const parsed = validateVoiceQuickEntryJSON(res.json);
     appendAiCallLog({
@@ -341,6 +484,8 @@ export async function runBillScannerAI(params: {
       media: params.images,
       responseSchema: BILL_SCANNER_SCHEMA,
       temperature: 0.1,
+      usePro: Boolean(params.useProModel),
+      onModelRecovered: persistRecoveredAiModel,
     });
     const scanned = validateBillScannerJSON(res.json);
     const preview = buildBillReconciliationPreview({
@@ -501,6 +646,7 @@ export async function runMachineLabelScannerAI(params: {
       media: [params.image],
       responseSchema: MACHINE_LABEL_SCHEMA,
       temperature: 0.1,
+      onModelRecovered: persistRecoveredAiModel,
     });
     const parsed = validateAndEnrichMachineLabelJSON(res.json, {
       machineProducts,
@@ -564,6 +710,7 @@ export async function runMessageRewriteAI(params: {
       prompt,
       responseSchema: MESSAGE_REWRITE_SCHEMA,
       temperature: 0.35,
+      onModelRecovered: persistRecoveredAiModel,
     });
     const parsed = validateMessageRewriteJSON(res.json);
     // Luôn đi qua textClean (đã bảo vệ URL https://)
@@ -641,6 +788,7 @@ export async function runCustomerChatReaderAI(params: {
       media: params.screenshots,
       responseSchema: CUSTOMER_CHAT_SCHEMA,
       temperature: 0.2,
+      onModelRecovered: persistRecoveredAiModel,
     });
     const parsed = validateAndEnrichCustomerChatJSON(res.json, {
       contacts,
@@ -705,6 +853,7 @@ export async function runBankTransferReaderAI(params: {
       media: [params.image],
       responseSchema: BANK_TRANSFER_SCHEMA,
       temperature: 0.1,
+      onModelRecovered: persistRecoveredAiModel,
     });
     const parsed = validateBankTransferJSON(res.json);
     appendAiCallLog({
@@ -752,6 +901,7 @@ export async function runTdsReaderAI(params: {
       media: [params.image],
       responseSchema: TDS_READER_SCHEMA,
       temperature: 0.1,
+      onModelRecovered: persistRecoveredAiModel,
     });
     const parsed = validateTdsPhotoJSON(res.json);
     appendAiCallLog({
@@ -819,6 +969,7 @@ export async function runReceiptCommentAI(params: {
       prompt,
       responseSchema: RECEIPT_COMMENT_SCHEMA,
       temperature: 0.3,
+      onModelRecovered: persistRecoveredAiModel,
     });
     const parsed = validateReceiptCommentJSON(res.json);
     parsed.comment = sanitizeReceiptAiComment(cleanMessageText(parsed.comment), {
@@ -929,6 +1080,7 @@ export async function runTroubleshooterAI(params: {
       prompt,
       responseSchema: TROUBLESHOOTER_SCHEMA,
       temperature: 0.2,
+      onModelRecovered: persistRecoveredAiModel,
     });
     const parsed = validateAndFilterTroubleshooterJSON(res.json, {
       materials: activeMats,
@@ -1009,6 +1161,7 @@ export async function runMorningBriefingPriorityAI(params: {
       prompt: buildMorningBriefingPriorityPrompt({ todayISO: b.todayISO, summaryLines }),
       responseSchema: MORNING_PRIORITY_SCHEMA,
       temperature: 0.3,
+      onModelRecovered: persistRecoveredAiModel,
     });
     const parsed = validateMorningPriorityJSON(res.json);
     const cleanText = cleanMessageText(parsed.priorityMessage);
@@ -1082,6 +1235,7 @@ export async function runCareMessageComposerAI(params: {
       prompt,
       responseSchema: CARE_MESSAGE_SCHEMA,
       temperature: 0.35,
+      onModelRecovered: persistRecoveredAiModel,
     });
     const parsed = validateCareMessageJSON(res.json);
     const cleaned = cleanMessageText(parsed.message);
@@ -1157,6 +1311,7 @@ export async function runCustomerTagBatchAI(params?: {
       prompt: buildCustomerTagBatchPrompt({ items: batchInput }),
       responseSchema: CUSTOMER_TAG_BATCH_SCHEMA,
       temperature: 0.1,
+      onModelRecovered: persistRecoveredAiModel,
     });
     const parsed = validateCustomerTagBatchJSON(res.json);
     let taggedCount = 0;
@@ -1214,6 +1369,7 @@ export async function runStatsVoiceQueryAI(params: {
       media: params.audio ? [params.audio] : undefined,
       responseSchema: STATS_VOICE_QUERY_SCHEMA,
       temperature: 0.1,
+      onModelRecovered: persistRecoveredAiModel,
     });
     const query = validateStatsVoiceQueryJSON(res.json);
 
@@ -1336,6 +1492,7 @@ export async function runKnowledgeQaAI(params: {
       prompt: buildKnowledgeQaPrompt({ question: params.question, snippetsText }),
       responseSchema: KNOWLEDGE_QA_SCHEMA,
       temperature: 0.1,
+      onModelRecovered: persistRecoveredAiModel,
     });
     const qa = validateKnowledgeQaJSON(res.json, allowedKeys);
     qa.answer = cleanMessageText(qa.answer);
@@ -1384,6 +1541,7 @@ export async function runReportCommentaryAI(params: {
       prompt: buildReportCommentaryPrompt(params),
       responseSchema: REPORT_COMMENTARY_SCHEMA,
       temperature: 0.3,
+      onModelRecovered: persistRecoveredAiModel,
     });
     const parsed = validateReportCommentaryJSON(res.json);
     appendAiCallLog({

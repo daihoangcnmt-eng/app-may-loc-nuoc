@@ -122,6 +122,8 @@ export function StatsView({ onOpenQuickJob, onOpenApartment, onNotify }: StatsVi
   const [voiceQuestion, setVoiceQuestion] = useState('');
   const [qaBusy, setQaBusy] = useState(false);
   const [qaResult, setQaResult] = useState<StatsQueryExecutionResult | null>(null);
+  const [qaMicError, setQaMicError] = useState<string | null>(null);
+  const [qaAiError, setQaAiError] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   const mediaRecRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -244,8 +246,12 @@ export function StatsView({ onOpenQuickJob, onOpenApartment, onNotify }: StatsVi
     const q = (qOverride ?? voiceQuestion).trim();
     if (!q) return;
     if (qOverride) setVoiceQuestion(qOverride);
+    setQaMicError(null);
+    setQaAiError(null);
     if (!qaAiAvail.available) {
-      onNotify(qaAiAvail.reason || 'Chưa cấu hình AI.');
+      const msg = qaAiAvail.reason || 'Chưa cấu hình AI.';
+      setQaAiError(msg);
+      onNotify(msg);
       return;
     }
     setQaBusy(true);
@@ -254,7 +260,9 @@ export function StatsView({ onOpenQuickJob, onOpenApartment, onNotify }: StatsVi
       const res = await runStatsVoiceQueryAI({ question: q });
       setQaResult(res);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Không tra cứu được số liệu.');
+      const msg = err instanceof Error ? err.message : 'Không gọi được AI tra cứu số liệu.';
+      setQaAiError(`Lỗi gọi AI: ${msg}`);
+      onNotify(`Lỗi gọi AI: ${msg}`);
     } finally {
       setQaBusy(false);
     }
@@ -266,8 +274,22 @@ export function StatsView({ onOpenQuickJob, onOpenApartment, onNotify }: StatsVi
       setRecording(false);
       return;
     }
+    setQaMicError(null);
+    setQaAiError(null);
     if (!qaAiAvail.available) {
-      onNotify(qaAiAvail.reason || 'Chưa cấu hình AI.');
+      const msg = qaAiAvail.reason || 'Chưa cấu hình AI.';
+      setQaAiError(msg);
+      onNotify(msg);
+      return;
+    }
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      const msg = 'Lỗi micro: Trình duyệt không hỗ trợ ghi âm. Bạn vẫn có thể gõ câu hỏi vào ô bên cạnh để hỏi AI bình thường.';
+      setQaMicError(msg);
+      onNotify(msg);
       return;
     }
     try {
@@ -277,10 +299,20 @@ export function StatsView({ onOpenQuickJob, onOpenApartment, onNotify }: StatsVi
       rec.ondataavailable = (ev) => {
         if (ev.data.size > 0) chunksRef.current.push(ev.data);
       };
+      rec.onerror = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        setRecording(false);
+        const msg = 'Lỗi micro: Không ghi được âm thanh. Bạn hãy gõ câu hỏi vào ô bên cạnh nhé.';
+        setQaMicError(msg);
+        onNotify(msg);
+      };
       rec.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
         const blob = new Blob(chunksRef.current, { type: rec.mimeType || 'audio/webm' });
-        if (blob.size < 400) return;
+        if (blob.size < 400) {
+          setQaMicError('Lỗi micro: Đoạn ghi âm quá ngắn — hãy nói rõ hơn hoặc gõ chữ vào ô bên cạnh.');
+          return;
+        }
         setQaBusy(true);
         setQaResult(null);
         try {
@@ -290,7 +322,9 @@ export function StatsView({ onOpenQuickJob, onOpenApartment, onNotify }: StatsVi
           });
           setQaResult(res);
         } catch (err) {
-          onNotify(err instanceof Error ? err.message : 'Không nghe rõ câu hỏi.');
+          const msg = err instanceof Error ? err.message : 'Không gọi được AI để xử lý câu hỏi.';
+          setQaAiError(`Lỗi gọi AI: ${msg}`);
+          onNotify(`Lỗi gọi AI: ${msg}`);
         } finally {
           setQaBusy(false);
         }
@@ -299,7 +333,9 @@ export function StatsView({ onOpenQuickJob, onOpenApartment, onNotify }: StatsVi
       rec.start();
       setRecording(true);
     } catch {
-      onNotify('Không mở được micro — bạn có thể gõ câu hỏi vào ô bên cạnh nhé.');
+      const msg = 'Lỗi micro: Không mở được micro (chưa cấp quyền). Bạn vẫn gõ câu hỏi vào ô bên cạnh để hỏi AI bình thường nhé!';
+      setQaMicError(msg);
+      onNotify(msg);
     }
   }
 
@@ -506,6 +542,17 @@ export function StatsView({ onOpenQuickJob, onOpenApartment, onNotify }: StatsVi
             </button>
           ))}
         </div>
+
+        {qaMicError && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-bold text-amber-900">
+            {qaMicError}
+          </div>
+        )}
+        {qaAiError && (
+          <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-bold text-rose-800">
+            {qaAiError}
+          </div>
+        )}
 
         {qaResult && (
           <div
