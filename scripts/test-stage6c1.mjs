@@ -24,6 +24,7 @@ import {
   PAYMENT_STATUS_LABELS,
 } from '../src/utils/paymentEngine.ts';
 import { CURRENT_SYNC_SCHEMA_VERSION } from '../src/utils/syncMerge.ts';
+import { SCHEMA_FIXTURE } from './fixtures/schemaFixture.mjs';
 import {
   buildApartmentTimeline,
   buildCustomerViewModel,
@@ -678,16 +679,17 @@ console.log('\n=== 5. Xác nhận nguyên tắc CHỈ ĐỌC (không đổi sche
 {
   const dbSource = fs.readFileSync(path.resolve(process.cwd(), 'src/db/database.ts'), 'utf8');
   const hasVersion12 = dbSource.includes('this.version(12).stores(');
-  const hasVersion13 = dbSource.includes('this.version(13)');
   const syncedTableMatches = dbSource.match(/export const SYNCED_TABLE_NAMES = \[([\s\S]*?)\] as const;/);
-  const syncedTableCount = syncedTableMatches
-    ? (syncedTableMatches[1].match(/'[^']+'/g) ?? []).length
-    : 0;
+  const syncedTables = syncedTableMatches
+    ? Array.from(syncedTableMatches[1].matchAll(/'([^']+)'/g)).map((m) => m[1])
+    : [];
 
   check(
-    '6C.1 giữ nguyên lịch sử Dexie v12, bảng đồng bộ >= 22 (6C.3 thêm stockAudits thành 23) & CURRENT_SYNC_SCHEMA_VERSION >= 3',
-    hasVersion12 && syncedTableCount >= 22 && CURRENT_SYNC_SCHEMA_VERSION >= 3,
-    `v12=${hasVersion12}, v13=${hasVersion13}, syncedTables=${syncedTableCount}, syncSchema=${CURRENT_SYNC_SCHEMA_VERSION}`
+    `6C.1 giữ nguyên lịch sử Dexie v12; danh sách bảng đồng bộ (${SCHEMA_FIXTURE.syncedTables.length}) & CURRENT_SYNC_SCHEMA_VERSION (${SCHEMA_FIXTURE.syncSchemaVersion}) khớp chính xác fixture chuẩn`,
+    hasVersion12 &&
+      JSON.stringify(syncedTables) === JSON.stringify(SCHEMA_FIXTURE.syncedTables) &&
+      CURRENT_SYNC_SCHEMA_VERSION === SCHEMA_FIXTURE.syncSchemaVersion,
+    `v12=${hasVersion12}, syncedTables=${syncedTables.length}/${SCHEMA_FIXTURE.syncedTables.length}, syncSchema=${CURRENT_SYNC_SCHEMA_VERSION}`
   );
 }
 

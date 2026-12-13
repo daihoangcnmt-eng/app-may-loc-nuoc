@@ -34,6 +34,7 @@ import {
   CURRENT_SYNC_SCHEMA_VERSION,
   mergeAllRemoteSnapshots,
 } from '../src/utils/syncMerge.ts';
+import { SCHEMA_FIXTURE } from './fixtures/schemaFixture.mjs';
 
 let passed = 0;
 let failed = 0;
@@ -463,12 +464,12 @@ check(
 const dbSrc = fs.readFileSync(path.resolve('src/db/database.ts'), 'utf8');
 const syncedBlock = dbSrc.match(/export const SYNCED_TABLE_NAMES = \[([\s\S]*?)\] as const;/)?.[1] || '';
 check(
-  'Dexie v15 có 5 bảng 6D đồng bộ, socialProposals cục bộ KHÔNG đồng bộ, CURRENT_SYNC_SCHEMA_VERSION = 6',
-  dbSrc.includes('this.version(15).stores') &&
+  `Dexie v${SCHEMA_FIXTURE.dexieVersion} có 5 bảng 6D đồng bộ, socialProposals cục bộ KHÔNG đồng bộ, CURRENT_SYNC_SCHEMA_VERSION === ${SCHEMA_FIXTURE.syncSchemaVersion}`,
+  dbSrc.includes(`this.version(${SCHEMA_FIXTURE.dexieVersion}).stores`) &&
     syncedBlock.includes("'socialGroups'") &&
     syncedBlock.includes("'socialPostHistory'") &&
     !syncedBlock.includes('socialProposals') &&
-    CURRENT_SYNC_SCHEMA_VERSION === 6,
+    CURRENT_SYNC_SCHEMA_VERSION === SCHEMA_FIXTURE.syncSchemaVersion,
   `schemaVer=${CURRENT_SYNC_SCHEMA_VERSION}`
 );
 

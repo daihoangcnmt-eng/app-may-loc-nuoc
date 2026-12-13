@@ -13,6 +13,7 @@ import {
   hasDailyBackupForDate,
 } from '../src/utils/driveBackupLogic.ts';
 import { parseExcelWorkbook } from '../src/utils/excelImporter.ts';
+import { SCHEMA_FIXTURE } from './fixtures/schemaFixture.mjs';
 import {
   buildExcelBackupFilename,
   buildFullExportWorkbook,
@@ -221,23 +222,8 @@ test('5. Xuất Excel toàn bộ (8 trang tính, tiếng Việt, ngày dd/mm/yyy
     notebook: parsed.notebook,
   });
 
-  // Đủ 14 trang tính tiếng Việt (Chặng 4C + Kho & Sổ nhập xuất 5 + Máy bán 5b + Sổ tay sự cố 6B + Kiểm kho 6C.3 + Bài đăng nhóm 6D)
-  assert.deepEqual(fullWb.SheetNames, [
-    'Căn hộ',
-    'Chủ nhà & Khách thuê',
-    'Máy lọc nước',
-    'Công việc',
-    'Người giới thiệu & HH',
-    'Vật tư & Gói',
-    'Tin nhắn mẫu',
-    'Sổ tay',
-    'Kho',
-    'Sổ nhập xuất',
-    'Máy bán',
-    'Sổ tay sự cố',
-    'Kiểm kho',
-    'Bài đăng nhóm',
-  ]);
+  // Đủ trang tính tiếng Việt khớp chính xác với fixture chuẩn duy nhất
+  assert.deepEqual(fullWb.SheetNames, SCHEMA_FIXTURE.excelFullSheets);
 
   // Ghi ra binary .xlsx rồi đọc lại bằng SheetJS (đảm bảo mở tốt bằng Excel / Google Sheets)
   const bytes = workbookToXlsxBytes(fullWb);

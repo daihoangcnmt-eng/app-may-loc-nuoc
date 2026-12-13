@@ -33,6 +33,7 @@ import {
   CURRENT_SYNC_SCHEMA_VERSION,
   mergeAllRemoteSnapshots,
 } from '../src/utils/syncMerge.ts';
+import { SCHEMA_FIXTURE } from './fixtures/schemaFixture.mjs';
 import { buildServiceReceiptModel } from '../src/utils/serviceReceiptRenderer.ts';
 import { buildFullExportWorkbook } from '../src/utils/excelExporter.ts';
 import { computeMorningBriefing } from '../src/utils/morningBriefingEngine.ts';
@@ -186,9 +187,9 @@ console.log('\n=== 1. Migration dữ liệu TDS 6B.1 -> 3 ô (đủ 4 trường 
 console.log('\n=== 2. Merge với máy chưa migrate & máy schema 2 bị chặn đẩy ===');
 {
   check(
-    'CURRENT_SYNC_SCHEMA_VERSION đã nâng từ 2 lên >= 3 (6B.2 = 3, 6C.2 = 4)',
-    CURRENT_SYNC_SCHEMA_VERSION >= 3,
-    `actual=${CURRENT_SYNC_SCHEMA_VERSION}`
+    `CURRENT_SYNC_SCHEMA_VERSION khớp chính xác fixture chuẩn (${SCHEMA_FIXTURE.syncSchemaVersion})`,
+    CURRENT_SYNC_SCHEMA_VERSION === SCHEMA_FIXTURE.syncSchemaVersion,
+    `actual=${CURRENT_SYNC_SCHEMA_VERSION}, expected=${SCHEMA_FIXTURE.syncSchemaVersion}`
   );
 
   // Máy đang ở bản 6B.1 (schemaVersion = 2) gặp file trên Drive của máy 6B.2 (schemaVersion = 3) -> CHẶN ĐẨY!

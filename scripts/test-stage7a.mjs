@@ -3,6 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { formatDriveHttpErrorVN, formatFriendlyErrorVN } from '../src/utils/friendlyError.ts';
 import { mapHttpErrorToFriendly } from '../src/ai/provider.ts';
+import { CURRENT_SYNC_SCHEMA_VERSION } from '../src/utils/syncMerge.ts';
+import { buildFullExportWorkbook } from '../src/utils/excelExporter.ts';
+import { SCHEMA_FIXTURE } from './fixtures/schemaFixture.mjs';
 
 let passed = 0;
 let failed = 0;
@@ -57,6 +60,49 @@ console.log('=== MỤC 2: ErrorBoundary chống trắng màn & Việt hóa lỗi
       !errAi429.message.includes('429') &&
       !errAi418.message.includes('418'),
     `fetch="${errFetch}", ai429="${errAi429.message}", ai418="${errAi418.message}"`
+  );
+}
+
+console.log('\n=== MỤC 3: Siết test bằng fixture schema chuẩn duy nhất ===');
+{
+  const dbSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/db/database.ts'), 'utf8');
+  const versions = Array.from(dbSrc.matchAll(/this\.version\((\d+)\)\.stores\(/g)).map((m) => Number(m[1]));
+  const latestDexieVersion = Math.max(...versions);
+  const syncedBlock = dbSrc.match(/export const SYNCED_TABLE_NAMES = \[([\s\S]*?)\] as const;/)?.[1] || '';
+  const actualSyncedTables = Array.from(syncedBlock.matchAll(/'([^']+)'/g)).map((m) => m[1]);
+
+  check(
+    `Phiên bản Dexie mới nhất khớp chính xác fixture (${SCHEMA_FIXTURE.dexieVersion})`,
+    latestDexieVersion === SCHEMA_FIXTURE.dexieVersion,
+    `actual=${latestDexieVersion}`
+  );
+  check(
+    `CURRENT_SYNC_SCHEMA_VERSION khớp chính xác fixture (${SCHEMA_FIXTURE.syncSchemaVersion})`,
+    CURRENT_SYNC_SCHEMA_VERSION === SCHEMA_FIXTURE.syncSchemaVersion,
+    `actual=${CURRENT_SYNC_SCHEMA_VERSION}`
+  );
+  check(
+    `Danh sách SYNCED_TABLE_NAMES (${SCHEMA_FIXTURE.syncedTables.length} bảng) khớp chính xác fixture & không chứa bảng cục bộ`,
+    JSON.stringify(actualSyncedTables) === JSON.stringify(SCHEMA_FIXTURE.syncedTables) &&
+      SCHEMA_FIXTURE.localOnlyTables.every((t) => !actualSyncedTables.includes(t) && dbSrc.includes(`${t}:`)),
+    `actualCount=${actualSyncedTables.length}`
+  );
+
+  const emptyWb = buildFullExportWorkbook({
+    apartments: [],
+    contacts: [],
+    machines: [],
+    jobs: [],
+    referrers: [],
+    materials: [],
+    packages: [],
+    templates: [],
+    notebook: [],
+  });
+  check(
+    `Danh sách ${SCHEMA_FIXTURE.excelFullSheets.length} sheet Excel xuất toàn bộ khớp chính xác fixture`,
+    JSON.stringify(emptyWb.SheetNames) === JSON.stringify(SCHEMA_FIXTURE.excelFullSheets),
+    `actual=${emptyWb.SheetNames.join(', ')}`
   );
 }
 

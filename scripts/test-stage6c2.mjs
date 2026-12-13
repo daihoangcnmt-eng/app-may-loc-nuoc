@@ -43,6 +43,7 @@ import {
   getJobRemainingDebt,
 } from '../src/utils/paymentEngine.ts';
 import { CURRENT_SYNC_SCHEMA_VERSION } from '../src/utils/syncMerge.ts';
+import { SCHEMA_FIXTURE } from './fixtures/schemaFixture.mjs';
 
 let passed = 0;
 let failed = 0;
@@ -620,8 +621,8 @@ console.log('\n=== 5. Schema Dexie v13 / Sync v4 & Bảo toàn Excel cũ 92 vi�
   const backfillNotSynced = !syncedBlock.includes('backfillDrafts');
 
   check(
-    'Đã nâng Dexie v13 (bảng backfillDrafts cục bộ KHÔNG đồng bộ) và nâng CURRENT_SYNC_SCHEMA_VERSION >= 4 (6C.2 = 4, 6C.3 = 5)',
-    hasV13 && backfillNotSynced && CURRENT_SYNC_SCHEMA_VERSION >= 4
+    `Đã giữ lịch sử Dexie v13 (backfillDrafts cục bộ KHÔNG đồng bộ) & CURRENT_SYNC_SCHEMA_VERSION === ${SCHEMA_FIXTURE.syncSchemaVersion}`,
+    hasV13 && backfillNotSynced && CURRENT_SYNC_SCHEMA_VERSION === SCHEMA_FIXTURE.syncSchemaVersion
   );
 
   const xlsxPath = path.resolve(process.cwd(), 'QUẢN LÝ CÔNG VIỆC KINH DOANH MÁY LỌC NƯỚC.xlsx');

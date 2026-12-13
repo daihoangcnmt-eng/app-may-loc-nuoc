@@ -23,6 +23,7 @@ import {
   CURRENT_SYNC_SCHEMA_VERSION,
   mergeAllRemoteSnapshots,
 } from '../src/utils/syncMerge.ts';
+import { SCHEMA_FIXTURE } from './fixtures/schemaFixture.mjs';
 import { parseExcelWorkbook } from '../src/utils/excelImporter.ts';
 
 let passed = 0;
@@ -671,15 +672,15 @@ check(
   `audits=${mergeIntoB.mergedDataset.stockAudits?.length}, pulledAgain=${mergeIntoBAgain.totalPulled}`
 );
 
-// Kiểm tra schema Dexie v14 & CURRENT_SYNC_SCHEMA_VERSION = 5
+// Kiểm tra schema Dexie v14 & CURRENT_SYNC_SCHEMA_VERSION khớp chính xác fixture chuẩn
 const dbSrc = fs.readFileSync(path.resolve('src/db/database.ts'), 'utf8');
 const syncedBlock = dbSrc.match(/export const SYNCED_TABLE_NAMES = \[([\s\S]*?)\] as const;/)?.[1] || '';
 check(
-  'Dexie v14 có stockAudits (đồng bộ), stockAuditDrafts (KHÔNG đồng bộ), CURRENT_SYNC_SCHEMA_VERSION >= 5',
+  `Dexie v14 có stockAudits (đồng bộ), stockAuditDrafts (KHÔNG đồng bộ), CURRENT_SYNC_SCHEMA_VERSION === ${SCHEMA_FIXTURE.syncSchemaVersion}`,
   dbSrc.includes('this.version(14).stores') &&
     syncedBlock.includes("'stockAudits'") &&
     !syncedBlock.includes('stockAuditDrafts') &&
-    CURRENT_SYNC_SCHEMA_VERSION >= 5,
+    CURRENT_SYNC_SCHEMA_VERSION === SCHEMA_FIXTURE.syncSchemaVersion,
   `schemaVer=${CURRENT_SYNC_SCHEMA_VERSION}`
 );
 
