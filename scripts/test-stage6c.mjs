@@ -213,10 +213,10 @@ console.log('\n=== 2. Danh sách chăm sóc (tối đa 2 lần, tin cảm ơn 1�
     { id: 'c2', name: 'Chị Mai', role: 'chu_nha', source: 'zalo_tu_nhan' },
   ];
   const macs = [
-    // Máy 1: quá hạn lõi thô, chưa nhắc lần nào -> PHẢI có trong danh sách
-    { id: 'm1', apartmentId: 'a1', brand: 'Karofi', model: 'U95', externalLastReplaced: { loi_tho: { isoDate: '2025-01-01', precision: 'exact' } } },
-    // Máy 2: quá hạn lõi thô, nhưng ĐÃ NHẮC ĐỦ 2 LẦN -> KHÔNG được nhắc thêm!
-    { id: 'm2', apartmentId: 'a2', brand: 'Kangaroo', model: 'KG116', externalLastReplaced: { loi_tho: { isoDate: '2025-01-01', precision: 'exact' } } },
+    // Máy 1: quá hạn lõi thô (~7 tháng), chưa nhắc lần nào -> PHẢI có trong danh sách
+    { id: 'm1', apartmentId: 'a1', brand: 'Karofi', model: 'U95', externalLastReplaced: { loi_tho: { isoDate: '2025-08-01', precision: 'exact' } } },
+    // Máy 2: quá hạn lõi thô (~7 tháng), nhưng ĐÃ NHẮC ĐỦ 2 LẦN -> KHÔNG được nhắc thêm!
+    { id: 'm2', apartmentId: 'a2', brand: 'Kangaroo', model: 'KG116', externalLastReplaced: { loi_tho: { isoDate: '2025-08-01', precision: 'exact' } } },
   ];
   const cycles = [
     {
@@ -224,7 +224,7 @@ console.log('\n=== 2. Danh sách chăm sóc (tối đa 2 lần, tin cảm ơn 1�
       machineId: 'm2',
       apartmentId: 'a2',
       coreGroup: 'loi_tho',
-      forDueDate: '2025-10-01',
+      forDueDate: '2026-05-01',
       remindCount: 2,
       firstRemindedAt: '2026-12-01',
       lastRemindedAt: '2026-12-05',

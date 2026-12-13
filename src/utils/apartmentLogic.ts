@@ -14,6 +14,7 @@ import {
   diffDaysISO,
   evaluateMachineCoreDue,
   formatOverdueLabel,
+  isLongOverdueItem,
   makeReminderCycleId,
   type CoreDueEvaluation,
   type DueBucket,
@@ -35,6 +36,7 @@ export interface ApartmentContactBundle {
 export interface ApartmentCoreSummary {
   worstBucket: DueBucket;
   isDue: boolean;
+  isLongOverdue?: boolean;
   label: string;
   mostUrgentEval?: CoreDueEvaluation;
   evaluationsByMachine: Map<string, CoreDueEvaluation[]>;
@@ -114,6 +116,7 @@ export function evaluateApartmentCores(params: {
   let worstBucket: DueBucket = 'thieu_moc';
   let mostUrgentEval: CoreDueEvaluation | undefined;
   let missingMilestoneCount = 0;
+  let hasActiveDue = false;
 
   for (const machine of machines) {
     const mJobs = jobsByMachine.get(machine.id) ?? [];
@@ -133,6 +136,14 @@ export function evaluateApartmentCores(params: {
 
       if (ev.bucket === 'thieu_moc') {
         missingMilestoneCount++;
+      }
+
+      if (
+        ev.bucket === 'trong_7_ngay' ||
+        ev.bucket === 'trong_30_ngay' ||
+        (ev.bucket === 'qua_han' && !isLongOverdueItem(ev, settings))
+      ) {
+        hasActiveDue = true;
       }
 
       const curPrio = BUCKET_PRIORITY[ev.bucket];
@@ -170,14 +181,16 @@ export function evaluateApartmentCores(params: {
     label = 'Chưa có máy';
   }
 
-  const isDue =
-    worstBucket === 'qua_han' ||
-    worstBucket === 'trong_7_ngay' ||
-    worstBucket === 'trong_30_ngay';
+  const isLongOverdue =
+    !hasActiveDue &&
+    worstBucket === 'qua_han' &&
+    Boolean(mostUrgentEval && isLongOverdueItem(mostUrgentEval, settings));
+  const isDue = hasActiveDue;
 
   return {
     worstBucket,
     isDue,
+    isLongOverdue,
     label,
     mostUrgentEval,
     evaluationsByMachine,

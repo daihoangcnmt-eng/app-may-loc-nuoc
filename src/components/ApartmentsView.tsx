@@ -550,12 +550,20 @@ export function ApartmentsView({
                 {/* Dòng dưới: Tình trạng lõi gần nhất (màu) + badge phụ */}
                 <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-100 pt-2">
                   <span
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold ${BUCKET_STYLES[coreSummary.worstBucket]}`}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold ${
+                      coreSummary.isLongOverdue
+                        ? 'bg-slate-100 text-slate-600 border-slate-200'
+                        : BUCKET_STYLES[coreSummary.worstBucket]
+                    }`}
                   >
                     <span
-                      className={`h-2 w-2 rounded-full ${BUCKET_DOT[coreSummary.worstBucket]}`}
+                      className={`h-2 w-2 rounded-full ${
+                        coreSummary.isLongOverdue
+                          ? 'bg-slate-400'
+                          : BUCKET_DOT[coreSummary.worstBucket]
+                      }`}
                     />
-                    {coreSummary.label}
+                    {coreSummary.isLongOverdue ? 'Lâu không liên lạc' : coreSummary.label}
                   </span>
 
                   <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">

@@ -54,6 +54,7 @@ export interface SharedAppSettings {
   tdsJumpThreshold?: number;
   tdsMinRejectionPercent?: number;
   tdsFunctionalMinThreshold?: number;
+  longOverdueMonths?: number;
   tdsFunctionalChangeThreshold?: number;
   defaultCoreMaterials?: AppSettings['defaultCoreMaterials'];
   thankYouFollowUpEnabled?: boolean;
@@ -222,6 +223,7 @@ export function extractSharedSettings(
     tdsJumpThreshold: settings.tdsJumpThreshold,
     tdsMinRejectionPercent: settings.tdsMinRejectionPercent,
     tdsFunctionalMinThreshold: settings.tdsFunctionalMinThreshold,
+    longOverdueMonths: settings.longOverdueMonths,
     tdsFunctionalChangeThreshold: settings.tdsFunctionalChangeThreshold,
     defaultCoreMaterials: settings.defaultCoreMaterials
       ? { ...settings.defaultCoreMaterials }
@@ -306,6 +308,8 @@ export function mergeSharedSettings(
       tdsMinRejectionPercent: remote.tdsMinRejectionPercent ?? local.tdsMinRejectionPercent,
       tdsFunctionalMinThreshold:
         remote.tdsFunctionalMinThreshold ?? local.tdsFunctionalMinThreshold,
+      longOverdueMonths:
+        remote.longOverdueMonths ?? local.longOverdueMonths,
       tdsFunctionalChangeThreshold:
         remote.tdsFunctionalChangeThreshold ?? local.tdsFunctionalChangeThreshold,
       defaultCoreMaterials: remote.defaultCoreMaterials ?? local.defaultCoreMaterials,

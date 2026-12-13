@@ -212,6 +212,7 @@ export function TodayView({
   const [visibleLimit, setVisibleLimit] = useState(20);
   const [snoozeTargetId, setSnoozeTargetId] = useState<string | null>(null);
   const [showOtherScheduled, setShowOtherScheduled] = useState(false);
+  const [showLongOverdue, setShowLongOverdue] = useState(false);
   const [showStoppedModal, setShowStoppedModal] = useState(false);
   const [showBatchModal, setShowBatchModal] = useState(false);
   const [googleSigningIn, setGoogleSigningIn] = useState(false);
@@ -237,6 +238,10 @@ export function TodayView({
   const groupedDue30Items = useMemo(
     () => groupDueItemsByApartment(dashboard.due30Items),
     [dashboard.due30Items]
+  );
+  const groupedLongOverdueItems = useMemo(
+    () => groupDueItemsByApartment(dashboard.longOverdueItems),
+    [dashboard.longOverdueItems]
   );
   const groupedNeedOwnerItems = useMemo(
     () => groupDueItemsByApartment(dashboard.needOwnerContactItems),
@@ -1534,6 +1539,27 @@ export function TodayView({
               >
                 Xem thêm ({currentDueList.length - visibleLimit} mục còn lại)
               </button>
+            )}
+          </div>
+        )}
+
+        {/* Nhóm "Lâu không liên lạc" (> 12 tháng, thu gọn mặc định ở cuối danh sách nhắc, không tính vào số Đến hạn/Quá hạn) */}
+        {groupedLongOverdueItems.length > 0 && (
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={() => setShowLongOverdue((v) => !v)}
+              className="flex min-h-11 w-full items-center justify-between rounded-2xl border border-slate-200 bg-slate-100/80 px-3.5 py-2.5 text-xs font-bold text-slate-700 active:bg-slate-200/70"
+            >
+              <span>Lâu không liên lạc ({groupedLongOverdueItems.length} căn)</span>
+              <ChevronDown
+                className={`h-4 w-4 text-slate-500 transition-transform ${showLongOverdue ? 'rotate-180' : ''}`}
+              />
+            </button>
+            {showLongOverdue && (
+              <div className="mt-2.5 space-y-2.5">
+                {groupedLongOverdueItems.map((item) => renderDueCard(item, 'default'))}
+              </div>
             )}
           </div>
         )}

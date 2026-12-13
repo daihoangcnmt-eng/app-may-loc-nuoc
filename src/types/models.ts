@@ -965,6 +965,8 @@ export interface AppSettings {
   tdsMinRejectionPercent?: number;
   /** Ngưỡng tối thiểu TDS Nước sau cụm lõi chức năng (< ngưỡng này cảnh báo lõi khoáng có thể đã hết, mặc định 10 ppm) */
   tdsFunctionalMinThreshold?: number;
+  /** Số tháng quá hạn để gom vào nhóm "Lâu không liên lạc" (mặc định 12 tháng, 0 = tắt) */
+  longOverdueMonths?: number;
   /** Ngưỡng lệch ±ppm của ô Nước sau cụm lõi chức năng để hiện ghi chú nhẹ "Lõi chức năng thay đổi bất thường" (mặc định 40) */
   tdsFunctionalChangeThreshold?: number;
   /** Vật tư mặc định theo loại thay lõi (Thay 3 lõi thô / Thay lõi RO — đồng bộ 2 máy) */

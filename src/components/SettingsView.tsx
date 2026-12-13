@@ -465,6 +465,9 @@ export function SettingsView({
   const [roMonths, setRoMonths] = useState(String(settings.coreMonths.loi_ro));
   const [followUpDays, setFollowUpDays] = useState(String(settings.reminderFollowUpDays));
   const [stopDays, setStopDays] = useState(String(settings.reminderStopDays));
+  const [longOverdueMonths, setLongOverdueMonths] = useState(
+    String(settings.longOverdueMonths ?? 12)
+  );
   const [commMode, setCommMode] = useState<'fixed' | 'percent'>(settings.commissionMode);
   const [commFixed, setCommFixed] = useState(String(settings.commissionFixedDefault));
   const [commPercent, setCommPercent] = useState(String(settings.commissionPercentDefault));
@@ -606,6 +609,7 @@ export function SettingsView({
     setRoMonths(String(settings.coreMonths.loi_ro));
     setFollowUpDays(String(settings.reminderFollowUpDays));
     setStopDays(String(settings.reminderStopDays));
+    setLongOverdueMonths(String(settings.longOverdueMonths ?? 12));
     setCommMode(settings.commissionMode);
     setCommFixed(String(settings.commissionFixedDefault));
     setCommPercent(String(settings.commissionPercentDefault));
@@ -633,6 +637,7 @@ export function SettingsView({
       },
       reminderFollowUpDays: Math.max(1, Number(followUpDays) || 3),
       reminderStopDays: Math.max(2, Number(stopDays) || 7),
+      longOverdueMonths: Math.max(0, Math.round(Number(longOverdueMonths) || 12)),
       commissionMode: commMode,
       commissionFixedDefault: Math.max(0, Number(commFixed) || 45000),
       commissionPercentDefault: Math.max(0, Math.min(100, Number(commPercent) || 15)),
@@ -1577,6 +1582,24 @@ export function SettingsView({
                   Mặc định ngày 1 hàng tháng (1–28), đồng bộ 2 máy.
                 </p>
               </div>
+            </div>
+
+            <div>
+              <div className="mb-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">
+                Khách quá hạn lâu năm (tháng)
+              </div>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                value={longOverdueMonths}
+                onChange={(e) => setLongOverdueMonths(e.target.value)}
+                placeholder="12"
+                className="h-11 w-full rounded-xl border border-slate-300 px-3.5 font-bold"
+              />
+              <p className="mt-1 text-[11px] text-slate-500">
+                Quá hạn lâu hơn số tháng này (mặc định 12 tháng) sẽ gom vào nhóm "Lâu không liên lạc", không tính vào số Đến hạn / Quá hạn.
+              </p>
             </div>
 
             <div>

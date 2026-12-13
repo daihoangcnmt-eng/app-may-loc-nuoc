@@ -5,6 +5,7 @@ import { DEFAULT_MATERIALS, DEFAULT_SETTINGS } from '../src/data/defaultCatalog.
 import { parseExcelWorkbook } from '../src/utils/excelImporter.ts';
 import { evaluateApartmentTags } from '../src/utils/customerTagEngine.ts';
 import * as dueEngineMod from '../src/utils/dueEngine.ts';
+import { evaluateApartmentCores } from '../src/utils/apartmentLogic.ts';
 
 let passed = 0;
 let failed = 0;
@@ -154,7 +155,11 @@ console.log('\n=== MỤC 2: Gộp thẻ trùng theo căn (1 căn = 1 thẻ, lý 
       apartmentId: 'apt-b0305',
       brand: 'Karofi',
       model: 'K9IQ',
-      purchaseDate: { isoDate: '2022-01-01', precision: 'day' },
+      externalLastReplaced: {
+        loi_tho: { isoDate: '2025-08-01', precision: 'exact' },
+        cum_chuc_nang: { isoDate: '2024-11-01', precision: 'exact' },
+        loi_ro: { isoDate: '2024-05-01', precision: 'exact' },
+      },
       coreCycles: {
         loi_tho: { months: 9 },
         loi_chuc_nang: { months: 18 },
@@ -216,6 +221,109 @@ console.log('\n=== MỤC 2: Gộp thẻ trùng theo căn (1 căn = 1 thẻ, lý 
       dueReason.includes('Lõi RO') &&
       dueReason.includes('Cụm 5-10'),
     `hasFn=${hasGroupFn}, count=${groupedDueCount}, reason="${dueReason}"`
+  );
+}
+
+// =========================================================================
+// MỤC 3 – KHÁCH QUÁ HẠN LÂU NĂM (> 12 THÁNG) VÀO "LÂU KHÔNG LIÊN LẠC"
+// =========================================================================
+console.log('\n=== MỤC 3: Quá hạn > 12 tháng vào "Lâu không liên lạc", KHÔNG tính vào Đến hạn / Quá hạn ===');
+{
+  const realDash = dueEngineMod.computeTodayDashboard({
+    apartments: realData.apartments,
+    machines: realData.machines,
+    contacts: realData.contacts,
+    jobs: realData.jobs,
+    reminderCycles: [],
+    settings: DEFAULT_SETTINGS,
+    today: TODAY,
+  });
+  const jobsByMachine = new Map();
+  for (const j of realData.jobs) {
+    if (!j.machineId) continue;
+    const arr = jobsByMachine.get(j.machineId) ?? [];
+    arr.push(j);
+    jobsByMachine.set(j.machineId, arr);
+  }
+  const realDueAptCount = realData.apartments.filter((apt) => {
+    const ms = realData.machines.filter((m) => m.apartmentId === apt.id);
+    return evaluateApartmentCores({
+      machines: ms,
+      jobsByMachine,
+      cycleById: new Map(),
+      settings: DEFAULT_SETTINGS,
+      today: TODAY,
+    }).isDue;
+  }).length;
+  console.log(
+    `  [INFO] Dữ liệu Excel thật: Đến hạn=${realDueAptCount} căn, Quá hạn=${realDash.overdueItems.length} nhóm lõi (${realDash.summary.overdueMachineCount} máy), Lâu không liên lạc=${realDash.longOverdueItems?.length ?? 0}`
+  );
+
+  // Ca tái hiện: căn quá hạn 15 tháng (450 ngày) vs căn quá hạn 2 tháng (60 ngày)
+  const aptOld = {
+    id: 'apt-old-15m',
+    project: 'Rivana',
+    unitCode: 'A1.09.01',
+    normalizedUnitCode: 'A1.09.01',
+    detailAddress: 'A1.09.01 Rivana',
+    ownerContactId: 'ct-old-15m',
+    occupancyHistory: [{ contactId: 'ct-old-15m', role: 'chu_nha', isCurrent: true }],
+    createdAt: '2023-01-01T00:00:00Z',
+    updatedAt: '2023-01-01T00:00:00Z',
+  };
+  const macOld = {
+    id: 'mac-old-15m',
+    apartmentId: 'apt-old-15m',
+    brand: 'Karofi',
+    purchaseDate: { isoDate: '2023-06-01', precision: 'day' },
+    coreCycles: { loi_tho: { months: 9 }, loi_chuc_nang: { months: 18 }, loi_ro: { months: 24 } },
+    createdAt: '2023-06-01T00:00:00Z',
+    updatedAt: '2023-06-01T00:00:00Z',
+  };
+  const ctOld = { id: 'ct-old-15m', name: 'Anh Cũ', phone: '0909000111', source: 'zalo_tu_nhan', role: 'chu_nha', createdAt: '2023-01-01T00:00:00Z', updatedAt: '2023-01-01T00:00:00Z' };
+  const dashOld = dueEngineMod.computeTodayDashboard({
+    apartments: [aptOld],
+    machines: [macOld],
+    contacts: [ctOld],
+    jobs: [],
+    reminderCycles: [],
+    settings: DEFAULT_SETTINGS,
+    today: TODAY,
+  });
+  const oldAptSummary = evaluateApartmentCores({
+    machines: [macOld],
+    jobsByMachine: new Map(),
+    cycleById: new Map(),
+    settings: DEFAULT_SETTINGS,
+    today: TODAY,
+  });
+
+  // Nếu chỉnh Cài đặt longOverdueMonths = 36 tháng -> căn quá hạn ~27 tháng quay lại Quá hạn & Đến hạn
+  const dash36 = dueEngineMod.computeTodayDashboard({
+    apartments: [aptOld],
+    machines: [macOld],
+    contacts: [ctOld],
+    jobs: [],
+    reminderCycles: [],
+    settings: { ...DEFAULT_SETTINGS, longOverdueMonths: 36 },
+    today: TODAY,
+  });
+
+  check(
+    'Căn quá hạn > 12 tháng vào longOverdueItems, KHÔNG tính vào overdueItems / overdueMachineCount / isDue',
+    Array.isArray(dashOld.longOverdueItems) &&
+      dashOld.longOverdueItems.length >= 1 &&
+      dashOld.overdueItems.length === 0 &&
+      dashOld.summary.overdueMachineCount === 0 &&
+      oldAptSummary.isDue === false,
+    `long=${dashOld.longOverdueItems?.length}, overdue=${dashOld.overdueItems.length}, isDue=${oldAptSummary.isDue}`
+  );
+  check(
+    'Ngưỡng longOverdueMonths chỉnh được trong Cài đặt (36 tháng -> không đưa vào Lâu không liên lạc)',
+    Array.isArray(dash36.longOverdueItems) &&
+      dash36.longOverdueItems.length === 0 &&
+      dash36.overdueItems.length >= 1,
+    `long36=${dash36.longOverdueItems?.length}, overdue36=${dash36.overdueItems.length}`
   );
 }
 

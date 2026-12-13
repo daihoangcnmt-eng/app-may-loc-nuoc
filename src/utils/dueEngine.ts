@@ -57,6 +57,7 @@ export interface TodayDashboardData {
   scheduledTomorrow: Job[];
   scheduledOther: Job[];
   overdueItems: EnrichedDueItem[];
+  longOverdueItems: EnrichedDueItem[];
   due7Items: EnrichedDueItem[];
   due30Items: EnrichedDueItem[];
   needOwnerContactItems: EnrichedDueItem[];
@@ -66,6 +67,7 @@ export interface TodayDashboardData {
   missingMilestoneMachineIds: string[];
   summary: {
     overdueMachineCount: number;
+    longOverdueMachineCount: number;
     due7MachineCount: number;
     due30MachineCount: number;
     needOwnerMachineCount: number;
@@ -382,6 +384,7 @@ export function computeTodayDashboard(params: {
 
   // 2 & 3. Đánh giá tất cả máy × 3 nhóm lõi
   const overdueItems: EnrichedDueItem[] = [];
+  const longOverdueItems: EnrichedDueItem[] = [];
   const due7Items: EnrichedDueItem[] = [];
   const due30Items: EnrichedDueItem[] = [];
   const needOwnerContactItems: EnrichedDueItem[] = [];
@@ -452,7 +455,9 @@ export function computeTodayDashboard(params: {
       }
 
       // stage === 'chua_nhac' || stage === 'can_nhac_2' -> hiện trên màn hình Hôm nay!
-      if (isNeedOwnerContact) {
+      if (isLongOverdueItem(evaluation, settings)) {
+        longOverdueItems.push(enriched);
+      } else if (isNeedOwnerContact) {
         needOwnerContactItems.push(enriched);
       } else if (evaluation.bucket === 'qua_han') {
         overdueItems.push(enriched);
@@ -473,6 +478,7 @@ export function computeTodayDashboard(params: {
   };
 
   overdueItems.sort(sortDue);
+  longOverdueItems.sort(sortDue);
   due7Items.sort(sortDue);
   due30Items.sort(sortDue);
   needOwnerContactItems.sort(sortDue);
@@ -488,6 +494,7 @@ export function computeTodayDashboard(params: {
     scheduledTomorrow,
     scheduledOther,
     overdueItems,
+    longOverdueItems,
     due7Items,
     due30Items,
     needOwnerContactItems,
@@ -497,12 +504,22 @@ export function computeTodayDashboard(params: {
     missingMilestoneMachineIds: Array.from(missingMilestoneMachineSet),
     summary: {
       overdueMachineCount: uniqueMachines(overdueItems),
+      longOverdueMachineCount: uniqueMachines(longOverdueItems),
       due7MachineCount: uniqueMachines(due7Items),
       due30MachineCount: uniqueMachines(due30Items),
       needOwnerMachineCount: uniqueMachines(needOwnerContactItems),
       missingMilestoneMachineCount: missingMilestoneMachineSet.size,
     },
   };
+}
+
+export function isLongOverdueItem(
+  evaluation: Pick<CoreDueEvaluation, 'bucket' | 'overdueDays'>,
+  settings: Pick<AppSettings, 'longOverdueMonths'>
+): boolean {
+  const months = settings.longOverdueMonths ?? 12;
+  if (months <= 0) return false;
+  return evaluation.bucket === 'qua_han' && evaluation.overdueDays > months * 30;
 }
 
 export function formatOverdueLabel(item: Pick<CoreDueEvaluation, 'daysUntilDue' | 'overdueDays'>): string {
