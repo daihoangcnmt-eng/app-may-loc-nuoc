@@ -466,10 +466,16 @@ export function SettingsView({
   const [commPercent, setCommPercent] = useState(String(settings.commissionPercentDefault));
   const [defaultMinStock, setDefaultMinStock] = useState(String(settings.defaultMinStock ?? 2));
   const [auditRemindDay, setAuditRemindDay] = useState(String(settings.auditRemindDay ?? 1));
+  const [tdsRoAlwaysPass, setTdsRoAlwaysPass] = useState(
+    String(settings.tdsRoAlwaysPassThreshold ?? 20)
+  );
   const [tdsMaxThreshold, setTdsMaxThreshold] = useState(String(settings.tdsMaxThreshold ?? 50));
   const [tdsJumpThreshold, setTdsJumpThreshold] = useState(String(settings.tdsJumpThreshold ?? 20));
   const [tdsMinRejection, setTdsMinRejection] = useState(
     String(settings.tdsMinRejectionPercent ?? 90)
+  );
+  const [tdsFunctionalMin, setTdsFunctionalMin] = useState(
+    String(settings.tdsFunctionalMinThreshold ?? 10)
   );
   const [tdsFunctionalThreshold, setTdsFunctionalThreshold] = useState(
     String(settings.tdsFunctionalChangeThreshold ?? 40)
@@ -578,9 +584,11 @@ export function SettingsView({
     setCommPercent(String(settings.commissionPercentDefault));
     setDefaultMinStock(String(settings.defaultMinStock ?? 2));
     setAuditRemindDay(String(settings.auditRemindDay ?? 1));
+    setTdsRoAlwaysPass(String(settings.tdsRoAlwaysPassThreshold ?? 20));
     setTdsMaxThreshold(String(settings.tdsMaxThreshold ?? 50));
     setTdsJumpThreshold(String(settings.tdsJumpThreshold ?? 20));
     setTdsMinRejection(String(settings.tdsMinRejectionPercent ?? 90));
+    setTdsFunctionalMin(String(settings.tdsFunctionalMinThreshold ?? 10));
     setTdsFunctionalThreshold(String(settings.tdsFunctionalChangeThreshold ?? 40));
     setShowPrivateTagsDefault(Boolean(settings.showPrivateTagsDefault));
     setDailyBatchLimit(String(settings.dailyBatchMessageLimit ?? 20));
@@ -603,9 +611,11 @@ export function SettingsView({
       commissionPercentDefault: Math.max(0, Math.min(100, Number(commPercent) || 15)),
       defaultMinStock: Math.max(0, Math.round(Number(defaultMinStock) || 0)),
       auditRemindDay: Math.max(1, Math.min(28, Math.round(Number(auditRemindDay) || 1))),
+      tdsRoAlwaysPassThreshold: Math.max(0, Math.round(Number(tdsRoAlwaysPass) || 20)),
       tdsMaxThreshold: Math.max(10, Math.round(Number(tdsMaxThreshold) || 50)),
       tdsJumpThreshold: Math.max(5, Math.round(Number(tdsJumpThreshold) || 20)),
       tdsMinRejectionPercent: Math.max(50, Math.min(99, Math.round(Number(tdsMinRejection) || 90))),
+      tdsFunctionalMinThreshold: Math.max(0, Math.round(Number(tdsFunctionalMin) || 10)),
       tdsFunctionalChangeThreshold: Math.max(
         10,
         Math.round(Number(tdsFunctionalThreshold) || 40)
@@ -1548,6 +1558,16 @@ export function SettingsView({
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
+                  <label className="mb-1 block text-[11px] text-slate-600">Sau RO luôn đạt ≤ (ppm)</label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    value={tdsRoAlwaysPass}
+                    onChange={(e) => setTdsRoAlwaysPass(e.target.value)}
+                    className="h-11 w-full rounded-xl border border-slate-300 px-2 text-center font-bold"
+                  />
+                </div>
+                <div>
                   <label className="mb-1 block text-[11px] text-slate-600">Sau RO vượt (ppm)</label>
                   <input
                     type="number"
@@ -1578,6 +1598,16 @@ export function SettingsView({
                   />
                 </div>
                 <div>
+                  <label className="mb-1 block text-[11px] text-slate-600">Lõi chức năng thấp &lt; (ppm)</label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    value={tdsFunctionalMin}
+                    onChange={(e) => setTdsFunctionalMin(e.target.value)}
+                    className="h-11 w-full rounded-xl border border-slate-300 px-2 text-center font-bold"
+                  />
+                </div>
+                <div>
                   <label className="mb-1 block text-[11px] text-slate-600">Lõi chức năng lệch (±ppm)</label>
                   <input
                     type="number"
@@ -1589,7 +1619,7 @@ export function SettingsView({
                 </div>
               </div>
               <p className="mt-1 text-[11px] text-slate-500">
-                Cảnh báo "Nên kiểm tra màng RO" CHỈ dựa vào ô Nước sau lõi RO. Ô Nước sau cụm lõi chức năng chỉ hiện ghi chú nhẹ khi lệch quá ±{tdsFunctionalThreshold || 40} ppm so với mốc nền của chính máy đó.
+                Nước sau lõi RO ≤ {tdsRoAlwaysPass || 20} ppm luôn ĐẠT (không cảnh báo màng RO dù tỷ lệ loại bỏ thấp). Nước sau cụm lõi chức năng &lt; {tdsFunctionalMin || 10} ppm cảnh báo lõi chức năng (khoáng) có thể đã hết; lệch quá ±{tdsFunctionalThreshold || 40} ppm hiện ghi chú nhẹ.
               </p>
             </div>
 

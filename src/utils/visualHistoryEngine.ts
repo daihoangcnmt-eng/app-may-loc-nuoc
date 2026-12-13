@@ -829,6 +829,13 @@ export function buildCustomerViewPlainText(model: CustomerViewModel): string {
       if (m.tdsHealth.needsRoCheck && m.tdsHealth.warningLabel) {
         lines.push(`Lưu ý TDS: ${m.tdsHealth.warningLabel}`);
       }
+      if (m.tdsHealth.functionalAbnormal) {
+        const customerFuncNote =
+          m.tdsHealth.functionalCustomerNote || m.tdsHealth.functionalNote;
+        if (customerFuncNote) {
+          lines.push(`Lưu ý TDS: ${customerFuncNote}`);
+        }
+      }
     }
   }
 

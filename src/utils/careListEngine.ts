@@ -26,7 +26,10 @@ import {
   composePaymentReminderMessage,
   computeReceivablesSummary,
 } from './paymentEngine.ts';
-import { getMachinesNeedingRoCheck } from './tdsEngine.ts';
+import {
+  getMachinesNeedingFunctionalCheck,
+  getMachinesNeedingRoCheck,
+} from './tdsEngine.ts';
 
 export type CareItemCategory =
   | 'cam_on_sau_lam'
@@ -34,6 +37,7 @@ export type CareItemCategory =
   | 'qua_han_lau'
   | 'sap_den_han_hen'
   | 'kiem_tra_mang_ro'
+  | 'kiem_tra_loi_khoang'
   | 'chua_thanh_toan';
 
 export const CARE_CATEGORY_LABELS: Record<CareItemCategory, string> = {
@@ -42,6 +46,7 @@ export const CARE_CATEGORY_LABELS: Record<CareItemCategory, string> = {
   qua_han_lau: 'Quá hạn thay lõi',
   sap_den_han_hen: 'Sắp đến hạn / Sắp đến hẹn',
   kiem_tra_mang_ro: 'Cần kiểm tra màng RO (TDS)',
+  kiem_tra_loi_khoang: 'Lõi chức năng hết khoáng (TDS)',
   chua_thanh_toan: 'Chưa thanh toán',
 };
 
@@ -302,6 +307,35 @@ export function buildCareList(params: {
         `Chào anh/chị ${ten}, đợt kiểm tra gần nhất chỉ số TDS nước sau lõi RO máy căn ${unitLabel} là ${al.health.latestRo?.tdsAfterRo ?? ''} ppm (cao hơn mức chuẩn). Em nhắn để anh/chị lưu ý sắp xếp kiểm tra lại màng lọc RO giúp nước luôn sạch ngọt và đảm bảo sức khỏe nhé!`
       ),
       aiContextSummary: `Máy ${al.machine.brand} ${al.machine.model} căn ${unitLabel} có cảnh báo TDS (${al.health.warningDetail}). Nhắn khách nhẹ nhàng tư vấn kiểm tra màng RO.`,
+    });
+  }
+
+  // 5b. Máy có Nước sau cụm lõi chức năng quá thấp (< ngưỡng khoáng) -> cảnh báo kiểm tra/thay lõi chức năng
+  const funcLowAlerts = getMachinesNeedingFunctionalCheck({
+    machines: activeMachines,
+    apartments: activeApts,
+    contacts: activeContacts,
+    jobs: activeJobs,
+    settings,
+  });
+  for (const al of funcLowAlerts) {
+    const unitLabel =
+      al.apartment?.normalizedUnitCode || al.apartment?.unitCode || al.apartment?.project || 'nhà mình';
+    const ten = al.contact?.name?.trim() || 'anh/chị';
+    items.push({
+      id: `func_low__${al.machine.id}`,
+      category: 'kiem_tra_loi_khoang',
+      priority: 5,
+      title: `${unitLabel} — ${ten}`,
+      subtitle: `Nước sau cụm chức năng ${al.health.latestFunctional?.tdsAfterFunctional ?? '?'} ppm • ${al.health.functionalNote}`,
+      apartment: al.apartment,
+      contact: al.contact,
+      machine: al.machine,
+      effectiveRole: resolveRole(al.apartment, al.contact),
+      defaultMessage: cleanMessageText(
+        `Chào anh/chị ${ten}, đợt kiểm tra gần nhất chỉ số TDS nước sau cụm lõi chức năng căn ${unitLabel} chỉ còn ${al.health.latestFunctional?.tdsAfterFunctional ?? ''} ppm. Lõi bổ sung khoáng cần thay để nước uống ngon và đủ khoáng hơn, anh/chị cần em sắp lịch qua kiểm tra/thay lõi nhắn em nhé!`
+      ),
+      aiContextSummary: `Máy ${al.machine.brand} ${al.machine.model} căn ${unitLabel} có chỉ số sau cụm lõi chức năng rất thấp (${al.health.latestFunctional?.tdsAfterFunctional ?? '?'} ppm). Nhắn khách nhẹ nhàng: lõi bổ sung khoáng cần thay.`,
     });
   }
 

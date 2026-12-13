@@ -72,7 +72,8 @@ export type CustomerTag =
   | 'hay_gioi_thieu'
   | 'cham_thanh_toan'
   | 'tiem_nang_mua_may'
-  | 'may_can_thay_mang';
+  | 'may_can_thay_mang'
+  | 'loi_khoang_het';
 
 export interface Apartment extends SyncMeta {
   id: string;
@@ -954,12 +955,16 @@ export interface AppSettings {
   ignoredBankSenders?: string[];
   /** Tài khoản ngân hàng nhận tiền VietQR (đồng bộ qua sharedSettings) */
   bankAccount?: BankAccountConfig;
+  /** Ngưỡng TDS Nước sau lõi RO luôn ĐẠT (<= ngưỡng này KHÔNG cảnh báo màng RO dù tỷ lệ loại bỏ < 90%, mặc định 20 ppm) */
+  tdsRoAlwaysPassThreshold?: number;
   /** Ngưỡng TDS Nước sau lõi RO cảnh báo kiểm tra màng RO (ppm, mặc định 50) */
   tdsMaxThreshold?: number;
   /** Ngưỡng tăng đột biến TDS Nước sau lõi RO so với mốc trung bình máy (ppm, mặc định 20) */
   tdsJumpThreshold?: number;
-  /** Tỷ lệ loại bỏ tối thiểu (1 - SauRO/NướcCấp) (%, mặc định 90) */
+  /** Tỷ lệ loại bỏ tối thiểu (1 - SauRO/NướcCấp) (%, mặc định 90 — chỉ áp dụng khi Sau RO > tdsRoAlwaysPassThreshold) */
   tdsMinRejectionPercent?: number;
+  /** Ngưỡng tối thiểu TDS Nước sau cụm lõi chức năng (< ngưỡng này cảnh báo lõi khoáng có thể đã hết, mặc định 10 ppm) */
+  tdsFunctionalMinThreshold?: number;
   /** Ngưỡng lệch ±ppm của ô Nước sau cụm lõi chức năng để hiện ghi chú nhẹ "Lõi chức năng thay đổi bất thường" (mặc định 40) */
   tdsFunctionalChangeThreshold?: number;
   /** Vật tư mặc định theo loại thay lõi (Thay 3 lõi thô / Thay lõi RO — đồng bộ 2 máy) */

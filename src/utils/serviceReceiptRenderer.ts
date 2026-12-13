@@ -268,8 +268,10 @@ export interface ServiceReceiptModel {
   /** 3 ô đo TDS theo đúng thứ tự (Nước cấp -> Nước sau lõi RO -> Nước sau cụm lõi chức năng), bỏ qua ô trống */
   tdsLines: ReceiptTdsLine[];
   tdsNeedsRoCheck?: boolean;
+  tdsFunctionalTooLow?: boolean;
   tdsFunctionalAbnormal?: boolean;
   tdsFunctionalNote?: string;
+  tdsFunctionalCustomerNote?: string;
   tdsAssessmentSummary?: string;
   aiComment?: string;
   notes?: string;
@@ -430,8 +432,10 @@ export function buildServiceReceiptModel(params: {
       : {}),
     tdsLines: tdsAssessment.lines,
     tdsNeedsRoCheck: tdsAssessment.needsRoCheck,
+    tdsFunctionalTooLow: tdsAssessment.functionalTooLow,
     tdsFunctionalAbnormal: tdsAssessment.functionalAbnormal,
     tdsFunctionalNote: tdsAssessment.functionalNote,
+    tdsFunctionalCustomerNote: tdsAssessment.functionalCustomerNote,
     tdsAssessmentSummary: tdsAssessment.summaryLine,
     aiComment:
       sanitizeReceiptAiComment(params.aiComment, {
@@ -465,8 +469,10 @@ export function buildServiceReceiptSummaryText(model: ServiceReceiptModel): stri
     }
     if (model.tdsNeedsRoCheck) {
       lines.push('  • Lưu ý: Nên kiểm tra màng RO');
-    } else if (model.tdsFunctionalNote) {
-      lines.push(`  • Ghi chú: ${model.tdsFunctionalNote}`);
+    }
+    const customerFuncNote = model.tdsFunctionalCustomerNote || model.tdsFunctionalNote;
+    if (customerFuncNote) {
+      lines.push(`  • Lưu ý: ${customerFuncNote}`);
     }
   }
   if (model.nextDueLines.length > 0) {
@@ -753,11 +759,22 @@ export async function renderServiceReceiptImageBlob(params: {
     // TDS 3 điểm đo theo đúng thứ tự chuẩn (ô trống thì bỏ dòng đó)
     if (model.tdsLines.length > 0) {
       cy += 6;
-      const extraStatus = model.tdsNeedsRoCheck || Boolean(model.tdsFunctionalNote);
-      const boxH = 32 + model.tdsLines.length * 26 + (extraStatus ? 24 : 0);
-      ctx.fillStyle = model.tdsNeedsRoCheck ? '#fff1f2' : '#ecfeff';
+      const customerFuncNote = model.tdsFunctionalCustomerNote || model.tdsFunctionalNote;
+      const warnLines: string[] = [];
+      if (model.tdsNeedsRoCheck) warnLines.push('Lưu ý: Nên kiểm tra màng RO');
+      if (customerFuncNote) warnLines.push(`Lưu ý: ${customerFuncNote}`);
+      const boxH = 32 + model.tdsLines.length * 26 + warnLines.length * 24;
+      ctx.fillStyle = model.tdsNeedsRoCheck
+        ? '#fff1f2'
+        : model.tdsFunctionalAbnormal
+          ? '#fffbeb'
+          : '#ecfeff';
       ctx.fillRect(PAD + 18, cy - 22, CONTENT_W - 36, boxH);
-      ctx.fillStyle = model.tdsNeedsRoCheck ? '#be123c' : '#0e7490';
+      ctx.fillStyle = model.tdsNeedsRoCheck
+        ? '#be123c'
+        : model.tdsFunctionalAbnormal
+          ? '#b45309'
+          : '#0e7490';
       ctx.font = 'bold 18px system-ui, -apple-system, sans-serif';
       ctx.fillText('Chỉ số chất lượng nước (TDS):', PAD + 30, cy + 2);
       let ty = cy + 28;
@@ -770,13 +787,11 @@ export async function renderServiceReceiptImageBlob(params: {
         );
         ty += 26;
       }
-      if (model.tdsNeedsRoCheck) {
+      for (const wl of warnLines) {
+        ctx.fillStyle = model.tdsNeedsRoCheck ? '#be123c' : '#92400e';
         ctx.font = 'bold 16px system-ui, -apple-system, sans-serif';
-        ctx.fillText('Lưu ý: Nên kiểm tra màng RO', PAD + 38, ty);
-      } else if (model.tdsFunctionalNote) {
-        ctx.fillStyle = '#92400e';
-        ctx.font = '600 16px system-ui, -apple-system, sans-serif';
-        ctx.fillText(`Ghi chú: ${model.tdsFunctionalNote}`, PAD + 38, ty);
+        ctx.fillText(wl, PAD + 38, ty);
+        ty += 24;
       }
       cy += boxH - 8;
     }

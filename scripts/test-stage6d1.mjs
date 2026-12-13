@@ -44,6 +44,13 @@ import { buildCareList } from '../src/utils/careListEngine.ts';
 import { buildReferrerCommissionStatement } from '../src/utils/commissionStatement.ts';
 import { buildDefaultTransferNote, buildVietQRPayload } from '../src/utils/vietqr.ts';
 import { computeTodayDashboard } from '../src/utils/dueEngine.ts';
+import {
+  evaluateMachineTdsHealth,
+  evaluateSingleTdsPreview,
+  getMachinesNeedingRoCheck,
+} from '../src/utils/tdsEngine.ts';
+import { computeMorningBriefing } from '../src/utils/morningBriefingEngine.ts';
+import { evaluateApartmentTags } from '../src/utils/customerTagEngine.ts';
 
 let passed = 0;
 let failed = 0;
@@ -580,6 +587,241 @@ console.log('\n=== LỖI 2: AI tự phục hồi 404 qua models.list, gom 1 cấ
     'Toàn bộ caller AI (aiActions, backfillAi, socialPostAi) dùng chung 1 cấu hình model, không hardcode tên model rải rác',
     hardcodedCallers.length === 0,
     hardcodedCallers.length ? `Còn hardcode ở: ${hardcodedCallers.join(', ')}` : ''
+  );
+}
+
+// =========================================================================
+// LỖI 3 – QUY TẮC TDS (tdsEngine LÀ NGUỒN DUY NHẤT)
+// =========================================================================
+console.log('\n=== LỖI 3: Quy tắc TDS mới (Sau RO <= 20 luôn đạt; Sau chức năng < 10 cảnh báo lõi khoáng) ===');
+{
+  const apt = {
+    id: 'apt-tds-6d1',
+    project: 'Rivana',
+    unitCode: 'B1.08.02',
+    normalizedUnitCode: 'B1.08.02',
+    detailAddress: 'B1.08.02 Rivana',
+    ownerContactId: 'ct-tds-6d1',
+    occupancyHistory: [{ contactId: 'ct-tds-6d1', role: 'chu_nha', isCurrent: true }],
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z',
+  };
+  const ct = {
+    id: 'ct-tds-6d1',
+    name: 'Chị Lan',
+    phone: '0909333444',
+    source: 'zalo_tu_nhan',
+    role: 'chu_nha',
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z',
+  };
+  const macLowRo = {
+    id: 'mac-tds-ro5',
+    apartmentId: apt.id,
+    brand: 'Karofi',
+    model: 'KAQ-U95',
+    purchaseDate: { isoDate: '2026-01-01', precision: 'exact' },
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z',
+  };
+  // Ca tái hiện 3.1: Nước cấp thấp 30 ppm, Sau RO = 5 ppm (tỷ lệ loại bỏ 83.3% < 90%, nhưng Sau RO <= 20) -> KHÔNG báo màng RO!
+  const jobRo5 = {
+    id: 'job-ro5',
+    apartmentId: apt.id,
+    machineId: macLowRo.id,
+    contactId: ct.id,
+    executionDate: '2026-12-10',
+    serviceTypes: ['thay_loi'],
+    items: [],
+    totalCost: 0,
+    totalRefPrice: 0,
+    collectedAmount: 300000,
+    commissionAmount: 0,
+    profit: 300000,
+    status: 'da_xong',
+    coreGroupsReplaced: ['loi_tho'],
+    tdsFeed: 30,
+    tdsAfterRo: 5,
+    tdsAfterFunctional: 35,
+    createdAt: '2026-12-10T08:00:00Z',
+    updatedAt: '2026-12-10T08:00:00Z',
+  };
+
+  const healthRo5 = evaluateMachineTdsHealth({
+    machineId: macLowRo.id,
+    jobs: [jobRo5],
+    settings: DEFAULT_SETTINGS,
+  });
+  const previewRo5 = evaluateSingleTdsPreview({
+    machineId: macLowRo.id,
+    draftTdsFeed: 30,
+    draftTdsAfterRo: 5,
+    draftTdsAfterFunctional: 35,
+    jobs: [],
+    settings: DEFAULT_SETTINGS,
+  });
+  const roAlertsRo5 = getMachinesNeedingRoCheck({
+    machines: [macLowRo],
+    apartments: [apt],
+    contacts: [ct],
+    jobs: [jobRo5],
+    settings: DEFAULT_SETTINGS,
+  });
+  const tagsRo5 = evaluateApartmentTags({
+    apartment: apt,
+    allApartments: [apt],
+    machines: [macLowRo],
+    contacts: [ct],
+    jobs: [jobRo5],
+    referrers: [],
+    settings: DEFAULT_SETTINGS,
+    todayISO: '2026-12-12',
+  });
+  check(
+    'Ca tái hiện: Nước cấp 30, Sau RO = 5 (<= 20 ppm) -> KHÔNG cảnh báo màng RO dù tỷ lệ loại bỏ 83.3% < 90%',
+    healthRo5.needsRoCheck === false &&
+      healthRo5.lowRejection === false &&
+      previewRo5.needsRoCheck === false &&
+      roAlertsRo5.length === 0 &&
+      !tagsRo5.effectiveTags.includes('may_can_thay_mang'),
+    `needsRoCheck=${healthRo5.needsRoCheck}, lowRejection=${healthRo5.lowRejection}, detail=${healthRo5.warningDetail}`
+  );
+
+  // Ca tái hiện 3.2: Quy tắc tỷ lệ loại bỏ < 90% vẫn áp dụng khi Sau RO > ngưỡng (mặc định 20, chỉnh được trong Cài đặt)
+  const previewRo25 = evaluateSingleTdsPreview({
+    draftTdsFeed: 200,
+    draftTdsAfterRo: 25,
+    jobs: [],
+    settings: DEFAULT_SETTINGS,
+  });
+  const previewCustom10 = evaluateSingleTdsPreview({
+    draftTdsFeed: 100,
+    draftTdsAfterRo: 15,
+    jobs: [],
+    settings: { ...DEFAULT_SETTINGS, tdsRoAlwaysPassThreshold: 10 },
+  });
+  check(
+    'Sau RO > 20 (25/200 = 87.5%) vẫn cảnh báo RO & ngưỡng "Sau RO luôn đạt" chỉnh được trong Cài đặt (10 ppm -> 15/100 cảnh báo)',
+    previewRo25.needsRoCheck === true &&
+      previewRo25.lowRejection === true &&
+      previewCustom10.needsRoCheck === true &&
+      previewCustom10.lowRejection === true,
+    `ro25=${previewRo25.needsRoCheck}, custom10=${previewCustom10.needsRoCheck}`
+  );
+
+  // Ca tái hiện 3.3: Sau RO = 3, Sau chức năng = 1 (< 10 ppm) -> KHÔNG báo RO, PHẢI CẢNH BÁO lõi chức năng hết khoáng ở mọi nơi!
+  const macFunc1 = {
+    id: 'mac-tds-func1',
+    apartmentId: apt.id,
+    brand: 'Karofi',
+    model: 'KAQ-U95',
+    purchaseDate: { isoDate: '2026-01-01', precision: 'exact' },
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z',
+  };
+  const jobFunc1 = {
+    ...jobRo5,
+    id: 'job-func1',
+    machineId: macFunc1.id,
+    tdsFeed: 25,
+    tdsAfterRo: 3,
+    tdsAfterFunctional: 1,
+  };
+  const healthFunc1 = evaluateMachineTdsHealth({
+    machineId: macFunc1.id,
+    jobs: [jobFunc1],
+    settings: DEFAULT_SETTINGS,
+  });
+  const previewFunc1 = evaluateSingleTdsPreview({
+    draftTdsFeed: 25,
+    draftTdsAfterRo: 3,
+    draftTdsAfterFunctional: 1,
+    jobs: [],
+    settings: DEFAULT_SETTINGS,
+  });
+  const briefingFunc1 = computeMorningBriefing({
+    todayISO: '2026-12-12',
+    apartments: [apt],
+    machines: [macFunc1],
+    contacts: [ct],
+    jobs: [jobFunc1],
+    materials: realMaterials,
+    packages: DEFAULT_PACKAGES,
+    stockMovements: [],
+    inventory: [],
+    referrers: [],
+    reminderCycles: [],
+    settings: DEFAULT_SETTINGS,
+  });
+  const careFunc1 = buildCareList({
+    todayISO: '2026-12-12',
+    apartments: [apt],
+    machines: [macFunc1],
+    contacts: [ct],
+    jobs: [jobFunc1],
+    reminderCycles: [],
+    templates: DEFAULT_TEMPLATES,
+    packages: DEFAULT_PACKAGES,
+    materials: realMaterials,
+    settings: DEFAULT_SETTINGS,
+  });
+  const tagsFunc1 = evaluateApartmentTags({
+    apartment: apt,
+    allApartments: [apt],
+    machines: [macFunc1],
+    contacts: [ct],
+    jobs: [jobFunc1],
+    referrers: [],
+    settings: DEFAULT_SETTINGS,
+    todayISO: '2026-12-12',
+  });
+  const receiptFunc1 = buildServiceReceiptModel({
+    job: jobFunc1,
+    apartment: apt,
+    machine: macFunc1,
+    ownerContact: ct,
+    allJobs: [jobFunc1],
+    settings: DEFAULT_SETTINGS,
+    recipientMode: 'chu_nha',
+    hidePrice: false,
+    todayISO: '2026-12-12',
+  });
+  const receiptTextFunc1 = buildServiceReceiptSummaryText(receiptFunc1);
+  const custViewFunc1 = buildCustomerViewModel({
+    apartment: apt,
+    machines: [macFunc1],
+    jobs: [jobFunc1],
+    photos: [],
+    settings: DEFAULT_SETTINGS,
+    today: '2026-12-12',
+  });
+  const custTextFunc1 = buildCustomerViewPlainText(custViewFunc1);
+
+  check(
+    'Ca tái hiện: Sau RO = 3, Sau chức năng = 1 -> KHÔNG báo RO, PHẢI cảnh báo "Lõi chức năng (khoáng) có thể đã hết – nên kiểm tra/thay" ở Form & Engine',
+    healthFunc1.needsRoCheck === false &&
+      healthFunc1.functionalTooLow === true &&
+      healthFunc1.functionalAbnormal === true &&
+      healthFunc1.functionalNote === 'Lõi chức năng (khoáng) có thể đã hết – nên kiểm tra/thay' &&
+      previewFunc1.functionalTooLow === true &&
+      previewFunc1.functionalAbnormal === true,
+    `needsRo=${healthFunc1.needsRoCheck}, funcLow=${healthFunc1.functionalTooLow}, note="${healthFunc1.functionalNote}"`
+  );
+  check(
+    'Cảnh báo lõi khoáng quá thấp đồng bộ đủ: Bản tin sáng, Danh sách chăm sóc, Nhãn khách',
+    briefingFunc1.functionalLowCount === 1 &&
+      careFunc1.some((c) => c.category === 'kiem_tra_loi_khoang' && c.machine?.id === macFunc1.id) &&
+      tagsFunc1.effectiveTags.includes('loi_khoang_het'),
+    `briefing=${briefingFunc1.functionalLowCount}, care=${careFunc1.map((c) => c.category).join(',')}, tags=${tagsFunc1.effectiveTags.join(',')}`
+  );
+  check(
+    'Phiếu dịch vụ & Cho khách xem/Hồ sơ máy dùng lời dễ hiểu "Lõi bổ sung khoáng cần thay" (không ghi "Đạt" hay "Ổn định")',
+    receiptTextFunc1.includes('Lõi bổ sung khoáng cần thay') &&
+      !receiptTextFunc1.includes('Đạt') &&
+      !(receiptFunc1.tdsAssessmentSummary || '').includes('Ổn định') &&
+      custTextFunc1.includes('Lõi bổ sung khoáng cần thay') &&
+      !custTextFunc1.includes('Đạt'),
+    `receiptSummary="${receiptFunc1.tdsAssessmentSummary}", custHas=${custTextFunc1.includes('Lõi bổ sung khoáng cần thay')}`
   );
 }
 

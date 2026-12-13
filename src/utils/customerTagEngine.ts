@@ -23,6 +23,7 @@ export const PUBLIC_CUSTOMER_TAGS: CustomerTag[] = [
   'chu_nhieu_can',
   'hay_gioi_thieu',
   'may_can_thay_mang',
+  'loi_khoang_het',
 ];
 
 export const PRIVATE_CUSTOMER_TAGS: CustomerTag[] = [
@@ -74,6 +75,7 @@ export const ALL_CUSTOMER_TAGS: CustomerTag[] = [
   'cham_thanh_toan',
   'tiem_nang_mua_may',
   'may_can_thay_mang',
+  'loi_khoang_het',
 ];
 
 export const CUSTOMER_TAG_LABELS: Record<CustomerTag, string> = {
@@ -86,6 +88,7 @@ export const CUSTOMER_TAG_LABELS: Record<CustomerTag, string> = {
   cham_thanh_toan: 'Chậm thanh toán',
   tiem_nang_mua_may: 'Tiềm năng mua máy',
   may_can_thay_mang: 'Máy cần thay màng',
+  loi_khoang_het: 'Lõi chức năng hết khoáng',
 };
 
 export const CUSTOMER_TAG_COLORS: Record<CustomerTag, string> = {
@@ -98,6 +101,7 @@ export const CUSTOMER_TAG_COLORS: Record<CustomerTag, string> = {
   cham_thanh_toan: 'bg-rose-100 text-rose-800 border-rose-200',
   tiem_nang_mua_may: 'bg-orange-100 text-orange-900 border-orange-200',
   may_can_thay_mang: 'bg-cyan-100 text-cyan-900 border-cyan-200',
+  loi_khoang_het: 'bg-amber-100 text-amber-900 border-amber-300',
 };
 
 export interface ApartmentTagEvaluation {
@@ -242,13 +246,15 @@ export function evaluateApartmentTags(params: {
     autoSet.add('cham_thanh_toan');
   }
 
-  // 6. Máy cần thay màng (TDS RO cảnh báo HOẶC lõi RO quá hạn)
+  // 6. Máy cần thay màng (TDS RO cảnh báo HOẶC lõi RO quá hạn) & Lõi chức năng hết khoáng (TDS chức năng < 10 ppm)
   let needsMembrane = false;
+  let needsMineralCore = false;
   let oldMachine = false;
   for (const m of aptMachines) {
     const mJobs = aptJobs.filter((j) => j.machineId === m.id);
     const tds = evaluateMachineTdsHealth({ machineId: m.id, jobs: mJobs, settings });
     if (tds.needsRoCheck) needsMembrane = true;
+    if (tds.functionalTooLow) needsMineralCore = true;
     const roEval = evaluateMachineCoreDue({
       machine: m,
       coreGroup: 'loi_ro',
@@ -263,6 +269,9 @@ export function evaluateApartmentTags(params: {
   }
   if (needsMembrane) {
     autoSet.add('may_can_thay_mang');
+  }
+  if (needsMineralCore) {
+    autoSet.add('loi_khoang_het');
   }
 
   // 7. Quy tắc nhẹ từ ghi chú (khách so giá / tiềm năng mua máy — bổ trợ cùng AI lô)

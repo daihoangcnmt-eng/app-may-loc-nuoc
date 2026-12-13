@@ -49,9 +49,11 @@ export interface SharedAppSettings {
   /** CHỈ điền khi người dùng chủ động bật tùy chọn đồng bộ khóa sang máy 2 */
   sharedApiKey?: string;
   bankAccount?: AppSettings['bankAccount'];
+  tdsRoAlwaysPassThreshold?: number;
   tdsMaxThreshold?: number;
   tdsJumpThreshold?: number;
   tdsMinRejectionPercent?: number;
+  tdsFunctionalMinThreshold?: number;
   tdsFunctionalChangeThreshold?: number;
   defaultCoreMaterials?: AppSettings['defaultCoreMaterials'];
   thankYouFollowUpEnabled?: boolean;
@@ -215,9 +217,11 @@ export function extractSharedSettings(
     syncApiKeyEnabled: settings.syncApiKeyEnabled || undefined,
     ...(settings.syncApiKeyEnabled && settings.apiKey ? { sharedApiKey: settings.apiKey } : {}),
     bankAccount: settings.bankAccount ? { ...settings.bankAccount } : undefined,
+    tdsRoAlwaysPassThreshold: settings.tdsRoAlwaysPassThreshold,
     tdsMaxThreshold: settings.tdsMaxThreshold,
     tdsJumpThreshold: settings.tdsJumpThreshold,
     tdsMinRejectionPercent: settings.tdsMinRejectionPercent,
+    tdsFunctionalMinThreshold: settings.tdsFunctionalMinThreshold,
     tdsFunctionalChangeThreshold: settings.tdsFunctionalChangeThreshold,
     defaultCoreMaterials: settings.defaultCoreMaterials
       ? { ...settings.defaultCoreMaterials }
@@ -295,9 +299,13 @@ export function mergeSharedSettings(
         ? { apiKey: remote.sharedApiKey }
         : {}),
       bankAccount: remote.bankAccount ?? local.bankAccount,
+      tdsRoAlwaysPassThreshold:
+        remote.tdsRoAlwaysPassThreshold ?? local.tdsRoAlwaysPassThreshold,
       tdsMaxThreshold: remote.tdsMaxThreshold ?? local.tdsMaxThreshold,
       tdsJumpThreshold: remote.tdsJumpThreshold ?? local.tdsJumpThreshold,
       tdsMinRejectionPercent: remote.tdsMinRejectionPercent ?? local.tdsMinRejectionPercent,
+      tdsFunctionalMinThreshold:
+        remote.tdsFunctionalMinThreshold ?? local.tdsFunctionalMinThreshold,
       tdsFunctionalChangeThreshold:
         remote.tdsFunctionalChangeThreshold ?? local.tdsFunctionalChangeThreshold,
       defaultCoreMaterials: remote.defaultCoreMaterials ?? local.defaultCoreMaterials,

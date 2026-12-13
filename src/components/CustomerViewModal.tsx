@@ -373,6 +373,10 @@ export function CustomerViewModal({
                         <span className="rounded-full bg-rose-600 px-3 py-1 text-xs font-extrabold text-white">
                           {m.tdsHealth.warningLabel}
                         </span>
+                      ) : m.tdsHealth.functionalAbnormal ? (
+                        <span className="rounded-full bg-amber-500 px-3 py-1 text-xs font-extrabold text-white">
+                          {m.tdsHealth.functionalCustomerNote || m.tdsHealth.functionalNote}
+                        </span>
                       ) : (
                         <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-extrabold text-emerald-800">
                           Ổn định

@@ -284,10 +284,26 @@ export async function renderMachineProfileImageBlob(params: {
             );
           }
           if (tdsItems.length > 0) {
-            const boxH = 30 + tdsItems.length * 24 + (m.tdsHealth.needsRoCheck ? 24 : 0);
-            ctx.fillStyle = m.tdsHealth.needsRoCheck ? '#fff1f2' : '#ecfeff';
+            const warnLines: string[] = [];
+            if (m.tdsHealth.needsRoCheck && m.tdsHealth.warningLabel) {
+              warnLines.push(`Lưu ý: ${m.tdsHealth.warningLabel}`);
+            }
+            if (m.tdsHealth.functionalAbnormal) {
+              const cNote = m.tdsHealth.functionalCustomerNote || m.tdsHealth.functionalNote;
+              if (cNote) warnLines.push(`Lưu ý: ${cNote}`);
+            }
+            const boxH = 30 + tdsItems.length * 24 + warnLines.length * 24;
+            ctx.fillStyle = m.tdsHealth.needsRoCheck
+              ? '#fff1f2'
+              : m.tdsHealth.functionalAbnormal
+                ? '#fffbeb'
+                : '#ecfeff';
             ctx.fillRect(barX, cy - 8, barW, boxH);
-            ctx.fillStyle = m.tdsHealth.needsRoCheck ? '#be123c' : '#0e7490';
+            ctx.fillStyle = m.tdsHealth.needsRoCheck
+              ? '#be123c'
+              : m.tdsHealth.functionalAbnormal
+                ? '#b45309'
+                : '#0e7490';
             ctx.font = 'bold 17px system-ui, -apple-system, sans-serif';
             ctx.fillText(
               `Chỉ số nước TDS gần nhất (${formatDateVN(latest.date)}):`,
@@ -300,9 +316,11 @@ export async function renderMachineProfileImageBlob(params: {
               ctx.fillText(`• ${line}`, barX + 20, ty);
               ty += 24;
             }
-            if (m.tdsHealth.needsRoCheck && m.tdsHealth.warningLabel) {
+            for (const wl of warnLines) {
+              ctx.fillStyle = m.tdsHealth.needsRoCheck ? '#be123c' : '#92400e';
               ctx.font = 'bold 16px system-ui, -apple-system, sans-serif';
-              ctx.fillText(`Lưu ý: ${m.tdsHealth.warningLabel}`, barX + 20, ty);
+              ctx.fillText(wl, barX + 20, ty);
+              ty += 24;
             }
             cy += boxH + 8;
           }

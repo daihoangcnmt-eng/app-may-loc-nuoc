@@ -1149,6 +1149,7 @@ export async function runMorningBriefingPriorityAI(params: {
     `- Khách đến hạn/quá hạn thay lõi: ${b.dueCoreMachinesCount} máy (quá hạn: ${b.overdueMachinesCount})`,
     `- Tiền chưa thu: ${b.unpaidAmount.toLocaleString('vi-VN')}đ (${b.unpaidCount} việc)`,
     `- Máy TDS cao cần kiểm tra màng RO: ${b.roCheckCount}`,
+    `- Máy TDS sau lõi chức năng quá thấp (hết khoáng): ${b.functionalLowCount}`,
     `- Vật tư sắp hết/hết hàng: ${b.lowStockCount} loại`,
     `- Hôm qua: ${b.yesterdayJobsCount} việc, thu ${b.yesterdayRevenue.toLocaleString('vi-VN')}đ, lãi ${b.yesterdayProfit.toLocaleString('vi-VN')}đ`,
     `- Hoa hồng còn nợ: ${b.unpaidCommissionAmount.toLocaleString('vi-VN')}đ (${b.unpaidCommissionReferrersCount} người)`,

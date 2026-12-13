@@ -78,7 +78,10 @@ import { buildPurchaseListText, computeInventorySnapshot } from '../utils/invent
 import { snoozeMonthlyAuditReminderOneDay } from '../utils/inventoryActions';
 import { signInAndEnableSync } from '../utils/syncEngine';
 import { getAiAvailability } from '../ai/aiActions';
-import { getMachinesNeedingRoCheck } from '../utils/tdsEngine';
+import {
+  getMachinesNeedingFunctionalCheck,
+  getMachinesNeedingRoCheck,
+} from '../utils/tdsEngine';
 import { computeMorningBriefing } from '../utils/morningBriefingEngine';
 import { MorningBriefingCard } from './MorningBriefingCard';
 import { TodaySocialProposalCard } from './TodaySocialProposalCard';
@@ -254,6 +257,17 @@ export function TodayView({
   const tdsAlerts = useMemo(
     () =>
       getMachinesNeedingRoCheck({
+        machines,
+        apartments,
+        contacts,
+        jobs,
+        settings,
+      }),
+    [machines, apartments, contacts, jobs, settings]
+  );
+  const functionalLowAlerts = useMemo(
+    () =>
+      getMachinesNeedingFunctionalCheck({
         machines,
         apartments,
         contacts,
@@ -1131,7 +1145,7 @@ export function TodayView({
                 Nên kiểm tra màng RO ({tdsAlerts.length} máy)
               </h2>
               <p className="text-[11px] text-cyan-900">
-                Nước sau lõi RO vượt ngưỡng {settings.tdsMaxThreshold ?? 50} ppm, tỷ lệ loại bỏ dưới {settings.tdsMinRejectionPercent ?? 90}% hoặc tăng nhanh
+                Nước sau lõi RO (&gt; {settings.tdsRoAlwaysPassThreshold ?? 20} ppm) vượt ngưỡng {settings.tdsMaxThreshold ?? 50} ppm, tỷ lệ loại bỏ dưới {settings.tdsMinRejectionPercent ?? 90}% hoặc tăng nhanh
               </p>
             </div>
           </div>
@@ -1161,6 +1175,57 @@ export function TodayView({
                     })
                   }
                   className="shrink-0 rounded-xl bg-cyan-600 px-2.5 py-1.5 text-[11px] font-extrabold text-white active:bg-cyan-700"
+                >
+                  Tạo việc
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Cảnh báo Nước sau cụm lõi chức năng quá thấp (< 10 ppm) — Lõi chức năng (khoáng) có thể đã hết (Chặng 6D.1) */}
+      {!isEmptyDB && functionalLowAlerts.length > 0 && (
+        <section className="rounded-3xl border border-amber-300 bg-amber-50 p-4 shadow-xs space-y-2.5">
+          <div className="flex items-center gap-2">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white">
+              <Droplets className="h-5 w-5" />
+            </span>
+            <div>
+              <h2 className="text-sm font-extrabold text-amber-950">
+                Lõi chức năng (khoáng) có thể đã hết ({functionalLowAlerts.length} máy)
+              </h2>
+              <p className="text-[11px] text-amber-900">
+                Nước sau cụm lõi chức năng dưới {settings.tdsFunctionalMinThreshold ?? 10} ppm — nên kiểm tra/thay
+              </p>
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            {functionalLowAlerts.slice(0, 4).map((al) => (
+              <div
+                key={al.machine.id}
+                className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-white px-3 py-2"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-extrabold text-slate-900">
+                    {al.apartment?.normalizedUnitCode || al.apartment?.unitCode || 'Căn hộ'} •{' '}
+                    {[al.machine.brand, al.machine.model].filter(Boolean).join(' ') || 'Máy RO'}
+                  </p>
+                  <p className="text-[11px] text-amber-800">{al.health.functionalNoteDetail}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenQuickJob({
+                      apartmentId: al.machine.apartmentId,
+                      machineId: al.machine.id,
+                      contactId: al.contact?.id,
+                      serviceTypes: ['thay_loi'],
+                      coreGroups: ['cum_chuc_nang'],
+                      notes: `Kiểm tra/thay cụm lõi chức năng (TDS sau chức năng ${al.health.latestFunctional?.tdsAfterFunctional ?? '?'} ppm)`,
+                    })
+                  }
+                  className="shrink-0 rounded-xl bg-amber-500 px-2.5 py-1.5 text-[11px] font-extrabold text-white active:bg-amber-600"
                 >
                   Tạo việc
                 </button>

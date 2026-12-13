@@ -7,10 +7,16 @@ import type {
   TdsFieldKey,
 } from '../types/models.ts';
 
+export const DEFAULT_TDS_RO_ALWAYS_PASS_THRESHOLD = 20;
 export const DEFAULT_TDS_MAX_THRESHOLD = 50;
 export const DEFAULT_TDS_JUMP_THRESHOLD = 20;
 export const DEFAULT_TDS_MIN_REJECTION_PERCENT = 90;
+export const DEFAULT_TDS_FUNCTIONAL_MIN_THRESHOLD = 10;
 export const DEFAULT_TDS_FUNCTIONAL_CHANGE_THRESHOLD = 40;
+
+export const FUNCTIONAL_LOW_WARNING_LABEL =
+  'Lõi chức năng (khoáng) có thể đã hết – nên kiểm tra/thay';
+export const FUNCTIONAL_LOW_CUSTOMER_LABEL = 'Lõi bổ sung khoáng cần thay';
 
 /** Thứ tự cố định 3 ô đo TDS trên toàn bộ app (Chặng 6B.2) */
 export const TDS_FIELD_ORDER: readonly TdsFieldKey[] = [
@@ -75,9 +81,13 @@ export interface MachineTdsHealth {
   warningLabel?: string;
   warningDetail?: string;
   consultationSuggestion?: string;
-  /** Ghi chú nhẹ cho ô Nước sau cụm lõi chức năng (KHÔNG cảnh báo màng RO) */
+  /** Cảnh báo lõi chức năng (khoáng) quá thấp (< 10 ppm) */
+  functionalTooLow: boolean;
+  /** Ghi chú/cảnh báo cho ô Nước sau cụm lõi chức năng (KHÔNG cảnh báo màng RO) */
   functionalAbnormal: boolean;
   functionalNote?: string;
+  /** Lời dễ hiểu cho khách hàng (Phiếu dịch vụ, Cho khách xem, Ảnh hồ sơ máy) */
+  functionalCustomerNote?: string;
   functionalNoteDetail?: string;
 }
 
@@ -90,9 +100,11 @@ export interface MachineTdsAlertItem {
 
 export type TdsThresholdSettings = Pick<
   AppSettings,
+  | 'tdsRoAlwaysPassThreshold'
   | 'tdsMaxThreshold'
   | 'tdsJumpThreshold'
   | 'tdsMinRejectionPercent'
+  | 'tdsFunctionalMinThreshold'
   | 'tdsFunctionalChangeThreshold'
 >;
 
@@ -198,6 +210,11 @@ export function evaluateMachineTdsHealth(params: {
   jobs: Job[];
   settings?: TdsThresholdSettings;
 }): MachineTdsHealth {
+  const roAlwaysPassThreshold =
+    typeof params.settings?.tdsRoAlwaysPassThreshold === 'number' &&
+    params.settings.tdsRoAlwaysPassThreshold >= 0
+      ? params.settings.tdsRoAlwaysPassThreshold
+      : DEFAULT_TDS_RO_ALWAYS_PASS_THRESHOLD;
   const maxThreshold =
     typeof params.settings?.tdsMaxThreshold === 'number' && params.settings.tdsMaxThreshold > 0
       ? params.settings.tdsMaxThreshold
@@ -212,6 +229,11 @@ export function evaluateMachineTdsHealth(params: {
     params.settings.tdsMinRejectionPercent < 100
       ? params.settings.tdsMinRejectionPercent
       : DEFAULT_TDS_MIN_REJECTION_PERCENT;
+  const functionalMinThreshold =
+    typeof params.settings?.tdsFunctionalMinThreshold === 'number' &&
+    params.settings.tdsFunctionalMinThreshold >= 0
+      ? params.settings.tdsFunctionalMinThreshold
+      : DEFAULT_TDS_FUNCTIONAL_MIN_THRESHOLD;
   const functionalThreshold =
     typeof params.settings?.tdsFunctionalChangeThreshold === 'number' &&
     params.settings.tdsFunctionalChangeThreshold > 0
@@ -297,20 +319,28 @@ export function evaluateMachineTdsHealth(params: {
       ? Math.round((latestRo.tdsAfterRo - baselineRo) * 10) / 10
       : undefined;
 
-  // (a) Tỷ lệ loại bỏ = 1 - SauRO / NướcCấp < ngưỡng (mặc định 90%)
+  // Chặng 6D.1: Nước sau lõi RO rất thấp (<= roAlwaysPassThreshold, mặc định 20 ppm) -> LUÔN ĐẠT, KHÔNG cảnh báo màng RO!
+  const roAlwaysPass =
+    latestRo !== undefined &&
+    typeof latestRo.tdsAfterRo === 'number' &&
+    latestRo.tdsAfterRo <= roAlwaysPassThreshold;
+
+  // (a) Tỷ lệ loại bỏ = 1 - SauRO / NướcCấp < ngưỡng (mặc định 90%) — CHỈ áp dụng khi Sau RO > roAlwaysPassThreshold!
   const lowRejection =
+    !roAlwaysPass &&
     typeof latestRo?.rejectionRatePercent === 'number' &&
     latestRo.rejectionRatePercent < minRejectionPercent;
 
-  // (b) Ngưỡng tuyệt đối (mặc định 50 ppm) — KHÔNG áp dụng nếu có cờ dữ liệu cũ không chắc điểm đo!
+  // (b) Ngưỡng tuyệt đối (mặc định 50 ppm) — KHÔNG áp dụng nếu Sau RO <= roAlwaysPassThreshold hoặc cờ dữ liệu cũ!
   const exceedsThreshold =
+    !roAlwaysPass &&
     latestRo !== undefined &&
     !latestRo.tdsLegacyUncertainPoint &&
     typeof latestRo.tdsAfterRo === 'number' &&
     latestRo.tdsAfterRo > maxThreshold;
 
-  // (c) Tăng hơn mốc của chính máy đó (TB 2 lần gần nhất của ô Sau RO) quá ngưỡng (+20 ppm)
-  const rapidIncrease = typeof deltaRo === 'number' && deltaRo > jumpThreshold;
+  // (c) Tăng hơn mốc của chính máy đó (TB 2 lần gần nhất của ô Sau RO) quá ngưỡng (+20 ppm) — KHÔNG áp dụng nếu Sau RO <= roAlwaysPassThreshold!
+  const rapidIncrease = !roAlwaysPass && typeof deltaRo === 'number' && deltaRo > jumpThreshold;
 
   const needsRoCheck = lowRejection || exceedsThreshold || rapidIncrease;
 
@@ -349,18 +379,35 @@ export function evaluateMachineTdsHealth(params: {
       ? Math.round((latestFunctional.tdsAfterFunctional - baselineFunctional) * 10) / 10
       : undefined;
 
-  const functionalAbnormal =
+  // Chặng 6D.1: Nước sau cụm lõi chức năng QUÁ THẤP (< functionalMinThreshold, mặc định 10 ppm) -> cảnh báo lõi khoáng có thể đã hết
+  const functionalTooLow =
+    latestFunctional !== undefined &&
+    typeof latestFunctional.tdsAfterFunctional === 'number' &&
+    latestFunctional.tdsAfterFunctional < functionalMinThreshold;
+  const functionalDeltaAbnormal =
     typeof deltaFunctional === 'number' && Math.abs(deltaFunctional) > functionalThreshold;
-  const functionalNote = functionalAbnormal ? 'Lõi chức năng thay đổi bất thường' : undefined;
-  const functionalNoteDetail =
-    functionalAbnormal &&
-    latestFunctional?.tdsAfterFunctional !== undefined &&
-    baselineFunctional !== undefined &&
-    deltaFunctional !== undefined
-      ? `Nước sau cụm lõi chức năng ${latestFunctional.tdsAfterFunctional} ppm (lệch ${
-          deltaFunctional > 0 ? '+' : ''
-        }${deltaFunctional} ppm so với mốc ${baselineFunctional} ppm, ngưỡng ±${functionalThreshold} ppm).`
+  const functionalAbnormal = functionalTooLow || functionalDeltaAbnormal;
+  const functionalNote = functionalTooLow
+    ? FUNCTIONAL_LOW_WARNING_LABEL
+    : functionalDeltaAbnormal
+      ? 'Lõi chức năng thay đổi bất thường'
       : undefined;
+  const functionalCustomerNote = functionalTooLow
+    ? FUNCTIONAL_LOW_CUSTOMER_LABEL
+    : functionalDeltaAbnormal
+      ? 'Lõi chức năng thay đổi bất thường'
+      : undefined;
+  const functionalNoteDetail =
+    functionalTooLow && latestFunctional?.tdsAfterFunctional !== undefined
+      ? `Nước sau cụm lõi chức năng chỉ đạt ${latestFunctional.tdsAfterFunctional} ppm (dưới ngưỡng ${functionalMinThreshold} ppm) — lõi chức năng (khoáng) có thể đã hết, nên kiểm tra/thay.`
+      : functionalDeltaAbnormal &&
+          latestFunctional?.tdsAfterFunctional !== undefined &&
+          baselineFunctional !== undefined &&
+          deltaFunctional !== undefined
+        ? `Nước sau cụm lõi chức năng ${latestFunctional.tdsAfterFunctional} ppm (lệch ${
+            deltaFunctional > 0 ? '+' : ''
+          }${deltaFunctional} ppm so với mốc ${baselineFunctional} ppm, ngưỡng ±${functionalThreshold} ppm).`
+        : undefined;
 
   return {
     machineId: params.machineId,
@@ -382,8 +429,10 @@ export function evaluateMachineTdsHealth(params: {
     consultationSuggestion: needsRoCheck
       ? 'Gợi ý: Kiểm tra màng RO (xả rửa hoặc thay màng RO mới) và kiểm tra cốc màng / van 1 chiều.'
       : undefined,
+    functionalTooLow,
     functionalAbnormal,
     functionalNote,
+    functionalCustomerNote,
     functionalNoteDetail,
   };
 }
@@ -468,8 +517,10 @@ export function formatTdsAssessmentForReceipt(params: {
   lines: ReceiptTdsLine[];
   needsRoCheck: boolean;
   warningDetail?: string;
+  functionalTooLow: boolean;
   functionalAbnormal: boolean;
   functionalNote?: string;
+  functionalCustomerNote?: string;
   summaryLine?: string;
 } {
   const vals = resolveJobTdsValues(params.job);
@@ -500,7 +551,7 @@ export function formatTdsAssessmentForReceipt(params: {
   }
 
   if (lines.length === 0) {
-    return { lines: [], needsRoCheck: false, functionalAbnormal: false };
+    return { lines: [], needsRoCheck: false, functionalTooLow: false, functionalAbnormal: false };
   }
 
   const jobsWithCurrent = params.allJobs.some((j) => j.id === params.job.id)
@@ -550,18 +601,61 @@ export function formatTdsAssessmentForReceipt(params: {
     .join(' | ');
   const statusText = health.needsRoCheck
     ? 'Nên kiểm tra màng RO'
-    : health.functionalAbnormal
-      ? 'Màng RO ổn định • Lõi chức năng thay đổi bất thường'
-      : 'Ổn định';
+    : health.functionalTooLow
+      ? FUNCTIONAL_LOW_CUSTOMER_LABEL
+      : health.functionalAbnormal
+        ? 'Màng RO ổn định • Lõi chức năng thay đổi bất thường'
+        : 'Ổn định';
 
   return {
     lines,
     needsRoCheck: health.needsRoCheck,
     warningDetail: health.warningDetail,
+    functionalTooLow: health.functionalTooLow,
     functionalAbnormal: health.functionalAbnormal,
     functionalNote: health.functionalNote,
+    functionalCustomerNote: health.functionalCustomerNote,
     summaryLine: `${valueSummary} — ${statusText}`,
   };
+}
+
+/** Danh sách các máy có Nước sau cụm lõi chức năng quá thấp (< ngưỡng khoáng) cần kiểm tra/thay lõi chức năng */
+export function getMachinesNeedingFunctionalCheck(params: {
+  machines: Machine[];
+  apartments: Apartment[];
+  contacts: Contact[];
+  jobs: Job[];
+  settings?: TdsThresholdSettings;
+}): MachineTdsAlertItem[] {
+  const aptMap = new Map(params.apartments.filter((a) => !a.deleted).map((a) => [a.id, a]));
+  const ctMap = new Map(params.contacts.filter((c) => !c.deleted).map((c) => [c.id, c]));
+
+  const alerts: MachineTdsAlertItem[] = [];
+  for (const m of params.machines) {
+    if (m.deleted) continue;
+    const health = evaluateMachineTdsHealth({
+      machineId: m.id,
+      jobs: params.jobs,
+      settings: params.settings,
+    });
+    if (!health.functionalTooLow) continue;
+
+    const apt = aptMap.get(m.apartmentId);
+    const contactId = apt?.ownerContactId || apt?.currentTenantContactId;
+    alerts.push({
+      machine: m,
+      apartment: apt,
+      contact: contactId ? ctMap.get(contactId) : undefined,
+      health,
+    });
+  }
+
+  alerts.sort(
+    (a, b) =>
+      (a.health.latestFunctional?.tdsAfterFunctional ?? 0) -
+      (b.health.latestFunctional?.tdsAfterFunctional ?? 0)
+  );
+  return alerts;
 }
 
 /** Danh sách các máy đang có cảnh báo "Nên kiểm tra màng RO" (NGUỒN TÍNH DUY NHẤT — chỉ dựa vào Nước sau lõi RO) */

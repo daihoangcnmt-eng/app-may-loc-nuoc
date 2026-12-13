@@ -238,6 +238,22 @@ export function MorningBriefingCard({
               </button>
             )}
 
+            {briefing.functionalLowCount > 0 && (
+              <button
+                type="button"
+                onClick={onOpenCareList}
+                className="flex items-center justify-between rounded-xl bg-amber-50 px-3 py-2 border border-amber-200 active:bg-amber-100"
+              >
+                <span className="flex items-center gap-2 font-bold text-amber-900">
+                  <Droplets className="h-4 w-4 text-amber-600" />
+                  Lõi chức năng (khoáng) có thể đã hết
+                </span>
+                <span className="font-extrabold text-amber-800">
+                  {briefing.functionalLowCount} máy
+                </span>
+              </button>
+            )}
+
             {briefing.auditReminder?.show && (
               <div className="rounded-xl border border-violet-300 bg-violet-50 px-3 py-2 space-y-1.5">
                 <div className="flex items-start justify-between gap-2">

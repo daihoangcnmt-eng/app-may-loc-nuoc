@@ -23,7 +23,10 @@ import {
 import { computeDailyPackingList } from './packingEngine.ts';
 import { computeReceivablesSummary } from './paymentEngine.ts';
 import { summarizeReferrers } from './statsEngine.ts';
-import { getMachinesNeedingRoCheck } from './tdsEngine.ts';
+import {
+  getMachinesNeedingFunctionalCheck,
+  getMachinesNeedingRoCheck,
+} from './tdsEngine.ts';
 
 export const MORNING_BRIEFING_FEATURE = 'morning_briefing';
 
@@ -39,6 +42,8 @@ export interface MorningBriefingData {
   unpaidCount: number;
   unpaidAmount: number;
   roCheckCount: number;
+  /** Số máy có Nước sau cụm lõi chức năng quá thấp (< ngưỡng khoáng) */
+  functionalLowCount: number;
   lowStockCount: number;
   yesterdayJobsCount: number;
   yesterdayRevenue: number;
@@ -116,6 +121,14 @@ export function computeMorningBriefing(params: {
     settings: params.settings,
   });
 
+  const functionalLowAlerts = getMachinesNeedingFunctionalCheck({
+    machines: params.machines,
+    apartments: params.apartments,
+    contacts: params.contacts,
+    jobs: params.jobs,
+    settings: params.settings,
+  });
+
   const invSnap = computeInventorySnapshot({
     materials: params.materials,
     stockMovements: params.stockMovements,
@@ -178,6 +191,7 @@ export function computeMorningBriefing(params: {
     unpaidCount: receivables.totalJobs,
     unpaidAmount: receivables.totalUnpaidAmount,
     roCheckCount: roAlerts.length,
+    functionalLowCount: functionalLowAlerts.length,
     lowStockCount: invSnap.lowOrOutItems.length,
     yesterdayJobsCount: yesterdayDoneJobs.length,
     yesterdayRevenue,
