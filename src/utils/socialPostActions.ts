@@ -14,11 +14,7 @@ import type {
 } from '../types/models';
 import { todayISO } from './format';
 import { computeInventorySnapshot } from './inventoryEngine';
-import {
-  prepareSocialImageStripExifAndBlur,
-  renderSocialAdCardBlob,
-  type BlurRectNormalized,
-} from './socialCardRenderer';
+import type { BlurRectNormalized } from './socialCardRenderer';
 import {
   buildOfflineSocialProposal,
   detectPlatformFromGroupUrl,
@@ -144,6 +140,7 @@ export async function saveSocialAssetFromFile(params: {
   if (params.sourceJobPhotoId && !params.privacyBlurredConfirmed) {
     throw new Error('Ảnh lấy từ việc khách bắt buộc phải bấm xác nhận "Đã che thông tin riêng".');
   }
+  const { prepareSocialImageStripExifAndBlur } = await import('./socialCardRenderer');
   const processed = await prepareSocialImageStripExifAndBlur({
     fileOrBlob: params.file,
     blurRegions: params.blurRegions,
@@ -300,6 +297,7 @@ export async function generateAndStoreOfflineProposal(options?: {
   for (const item of proposal.items) {
     let cardBlob: Blob | undefined;
     try {
+      const { renderSocialAdCardBlob } = await import('./socialCardRenderer');
       cardBlob = await renderSocialAdCardBlob({
         theme: item.theme,
         cardTitle: item.cardTitle,
@@ -374,6 +372,7 @@ export async function updateProposalItemAndRerenderCard(params: {
     if (needRerender) {
       const firstAsset = (merged.extraAssetIds ?? []).map((id) => assetMap.get(id)).find((a) => a?.blob);
       try {
+        const { renderSocialAdCardBlob } = await import('./socialCardRenderer');
         merged.cardBlob = await renderSocialAdCardBlob({
           theme: merged.theme,
           cardTitle: merged.cardTitle,

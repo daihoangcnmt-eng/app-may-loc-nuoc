@@ -16,10 +16,9 @@ import {
   Wrench,
 } from 'lucide-react';
 import type { AppSettings } from '../types/models';
-import { getAiAvailability, runMorningBriefingPriorityAI } from '../ai/aiActions';
 import { formatDateVN, formatMoney } from '../utils/format';
 import type { MorningBriefingData } from '../utils/morningBriefingEngine';
-import { useSyncEngineState } from '../utils/syncEngine';
+import { useSyncEngineState } from '../utils/syncStore';
 
 interface MorningBriefingCardProps {
   briefing: MorningBriefingData;
@@ -63,13 +62,25 @@ export function MorningBriefingCard({
     }
   }, [briefing.existingAiRun?.resultText]);
 
-  const aiAvail = getAiAvailability(settings, 'morning_briefing');
+  const aiAvail = (() => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return { available: false, reason: 'Đang mất mạng — AI cần Internet' };
+    }
+    if (!settings?.apiKey?.trim()) {
+      return { available: false, reason: 'Chưa nhập khóa API Gemini (vào Thêm → Trợ lý AI)' };
+    }
+    if (settings.aiFeatures?.morning_briefing === false) {
+      return { available: false, reason: 'Tính năng AI này đang tắt trong Cài đặt AI' };
+    }
+    return { available: true };
+  })();
   const syncDone = !syncState.enabled || (syncState.status === 'synced' && Boolean(syncState.lastSyncedAt));
 
   async function handleGeneratePriority() {
     if (!aiAvail.available || aiBusy) return;
     setAiBusy(true);
     try {
+      const { runMorningBriefingPriorityAI } = await import('../ai/aiActions');
       const res = await runMorningBriefingPriorityAI({
         briefing,
         syncCompletedAfterOpen: syncDone,

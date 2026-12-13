@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { AlertTriangle, CheckCircle2, X } from 'lucide-react';
 import { db } from '../db/database';
 import type { Apartment, Contact, ContactRole, Machine } from '../types/models';
-import { normalizeUnitCode } from '../utils/excelImporter';
+import { normalizeUnitCode } from '../utils/unitCode';
 import { ROLE_LABELS, todayISO } from '../utils/format';
 import { slugText } from '../utils/reviewEngine';
 import { newUUID } from '../utils/uuid';

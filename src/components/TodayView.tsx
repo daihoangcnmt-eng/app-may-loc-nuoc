@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertCircle,
@@ -58,27 +58,15 @@ import {
   composeMessageForDueItem,
   copyToClipboard,
 } from '../utils/messaging';
-import { buildCalendarEventFromJob, launchAddToCalendar } from '../utils/calendar';
 import {
   findUpcomingAppointmentsWithinHours,
   formatCountdownVN,
   getApartmentShortLabel,
 } from '../utils/scheduler';
 import { normalizePhoneVN } from '../utils/zalo';
-import {
-  markReminderSent,
-  reopenStoppedReminder,
-  snoozeReminder,
-  stopReminderNoNeed,
-} from '../utils/reminderActions';
-import { MessageSheet } from './MessageSheet';
-import { BatchReminderModal } from './BatchReminderModal';
-import { performBackupNow, type BackupNowResult } from '../utils/driveBackup';
+import type { BackupNowResult } from '../utils/driveBackup';
 import { isBackupReminderDue } from '../utils/driveBackupLogic';
 import { buildPurchaseListText, computeInventorySnapshot } from '../utils/inventoryEngine';
-import { snoozeMonthlyAuditReminderOneDay } from '../utils/inventoryActions';
-import { signInAndEnableSync } from '../utils/syncEngine';
-import { getAiAvailability } from '../ai/aiActions';
 import {
   getMachinesNeedingFunctionalCheck,
   getMachinesNeedingRoCheck,
@@ -86,7 +74,16 @@ import {
 import { getRecentlyCompletedJobs } from '../utils/apartmentLogic';
 import { computeMorningBriefing } from '../utils/morningBriefingEngine';
 import { MorningBriefingCard } from './MorningBriefingCard';
-import { TodaySocialProposalCard } from './TodaySocialProposalCard';
+
+const MessageSheet = lazy(() =>
+  import('./MessageSheet').then((m) => ({ default: m.MessageSheet }))
+);
+const BatchReminderModal = lazy(() =>
+  import('./BatchReminderModal').then((m) => ({ default: m.BatchReminderModal }))
+);
+const TodaySocialProposalCard = lazy(() =>
+  import('./TodaySocialProposalCard').then((m) => ({ default: m.TodaySocialProposalCard }))
+);
 
 export interface QuickJobPrefill {
   jobId?: string;
@@ -194,7 +191,8 @@ export function TodayView({
     [jobs, settings.calendarRemindHoursPrimary]
   );
 
-  function handleAddToCalendar(job: Job) {
+  async function handleAddToCalendar(job: Job) {
+    const { buildCalendarEventFromJob, launchAddToCalendar } = await import('../utils/calendar');
     const apt = aptMap.get(job.apartmentId);
     const contact = contactMap.get(job.contactId);
     const pkgName = job.packageId ? pkgMap.get(job.packageId)?.name : undefined;
@@ -318,6 +316,7 @@ export function TodayView({
   const showMonthlyAuditReminder = !isEmptyDB && morningBriefing.auditReminder.show;
 
   async function handleSnoozeAuditReminder() {
+    const { snoozeMonthlyAuditReminderOneDay } = await import('../utils/inventoryActions');
     const until = await snoozeMonthlyAuditReminderOneDay(today);
     onNotify(`Đã hoãn nhắc kiểm kho đến ngày ${formatDateVN(until)}.`);
   }
@@ -333,6 +332,7 @@ export function TodayView({
     if (googleSigningIn) return;
     setGoogleSigningIn(true);
     try {
+      const { signInAndEnableSync } = await import('../utils/syncEngine');
       const res = await signInAndEnableSync({ forceRedirect });
       if (res.redirected) {
         onNotify('Đang chuyển sang trang đăng nhập Google...');
@@ -350,6 +350,7 @@ export function TodayView({
     if (backupBusy) return;
     setBackupBusy(true);
     try {
+      const { performBackupNow } = await import('../utils/driveBackup');
       const res = await performBackupNow({ includePhotos: false });
       if (res.mode !== 'cancelled' && res.mode !== 'redirected') {
         setTodayBackupResult(res);
@@ -372,6 +373,7 @@ export function TodayView({
   }
 
   async function handleMarkReminded(item: EnrichedDueItem) {
+    const { markReminderSent } = await import('../utils/reminderActions');
     const count = await markReminderSent(item, today);
     onNotify(
       count >= 2
@@ -381,6 +383,7 @@ export function TodayView({
   }
 
   async function handleSnooze(item: EnrichedDueItem, days: number) {
+    const { snoozeReminder } = await import('../utils/reminderActions');
     const until = await snoozeReminder(item, days, today);
     setSnoozeTargetId(null);
     onNotify(`Đã hoãn nhắc đến ${formatDateVN(until)}.`);
@@ -391,11 +394,13 @@ export function TodayView({
       `Dừng nhắc đợt này cho ${item.apartment.normalizedUnitCode || item.apartment.detailAddress || item.contact?.name || 'máy này'} (${CORE_GROUP_LABELS[item.coreGroup]})?`
     );
     if (!ok) return;
+    const { stopReminderNoNeed } = await import('../utils/reminderActions');
     await stopReminderNoNeed(item, today);
     onNotify('Đã chuyển vào danh sách "Đã dừng nhắc".');
   }
 
   async function handleReopen(cycleId: string) {
+    const { reopenStoppedReminder } = await import('../utils/reminderActions');
     await reopenStoppedReminder(cycleId);
     onNotify('Đã mở lại nhắc cho đợt này.');
   }
@@ -879,10 +884,12 @@ export function TodayView({
 
       {/* Thẻ "📣 Đề xuất đăng bài hôm nay" ngay dưới Bản tin buổi sáng (Chặng 6D) */}
       {!isEmptyDB && onOpenSocialGroups && (
-        <TodaySocialProposalCard
-          onOpenSocialGroups={onOpenSocialGroups}
-          onNotify={onNotify}
-        />
+        <Suspense fallback={null}>
+          <TodaySocialProposalCard
+            onOpenSocialGroups={onOpenSocialGroups}
+            onNotify={onNotify}
+          />
+        </Suspense>
       )}
 
       {/* Nếu chưa có dữ liệu khách nào -> ưu tiên Đăng nhập Google để tải dữ liệu từ Drive */}
@@ -1682,35 +1689,44 @@ export function TodayView({
 
       {/* Bottom sheet Nhắn 2 chạm */}
       {messageTarget && (
-        <MessageSheet
-          dueItem={messageTarget.dueItem}
-          contact={messageTarget.contact}
-          apartment={messageTarget.apartment}
-          titleSubtitle={messageTarget.subtitle}
-          initialMessage={messageTarget.initialMessage}
-          templates={templates}
-          packages={packages}
-          materials={materials}
-          onClose={() => setMessageTarget(null)}
-          onMarkedReminded={messageTarget.dueItem ? handleMarkReminded : undefined}
-          onNotify={onNotify}
-        />
+        <Suspense fallback={null}>
+          <MessageSheet
+            dueItem={messageTarget.dueItem}
+            contact={messageTarget.contact}
+            apartment={messageTarget.apartment}
+            titleSubtitle={messageTarget.subtitle}
+            initialMessage={messageTarget.initialMessage}
+            templates={templates}
+            packages={packages}
+            materials={materials}
+            onClose={() => setMessageTarget(null)}
+            onMarkedReminded={messageTarget.dueItem ? handleMarkReminded : undefined}
+            onNotify={onNotify}
+          />
+        </Suspense>
       )}
 
       {/* Modal Nhắc hàng loạt */}
       {showBatchModal && (
-        <BatchReminderModal
-          queue={batchQueue}
-          templates={templates}
-          packages={packages}
-          materials={materials}
-          onClose={() => setShowBatchModal(false)}
-          onNotify={onNotify}
-        />
+        <Suspense fallback={null}>
+          <BatchReminderModal
+            queue={batchQueue}
+            templates={templates}
+            packages={packages}
+            materials={materials}
+            onClose={() => setShowBatchModal(false)}
+            onNotify={onNotify}
+          />
+        </Suspense>
       )}
       {/* Nút AI nổi "Nói / Chụp / Dán" to, dễ bấm 1 tay trên màn Hôm nay (Chặng 6A) */}
       {(() => {
-        const aiAvail = getAiAvailability(settings);
+        const aiAvail =
+          typeof navigator !== 'undefined' && navigator.onLine === false
+            ? { available: false, reason: 'Đang mất mạng — AI cần Internet' }
+            : !settings?.apiKey?.trim()
+              ? { available: false, reason: 'Chưa nhập khóa API Gemini (vào Thêm → Trợ lý AI)' }
+              : { available: true };
         return (
           <button
             type="button"

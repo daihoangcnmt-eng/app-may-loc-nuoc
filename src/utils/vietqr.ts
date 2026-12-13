@@ -1,4 +1,3 @@
-import QRCode from 'qrcode';
 import type { BankAccountConfig } from '../types/models.ts';
 import { formatMoney } from './format.ts';
 
@@ -164,6 +163,7 @@ export function isBankAccountConfigured(bank?: BankAccountConfig): boolean {
 
 /** Tạo DataURL hình ảnh mã QR thuần 100% offline */
 export async function generateQrDataUrlOffline(payload: string, width = 420): Promise<string> {
+  const { default: QRCode } = await import('qrcode');
   return QRCode.toDataURL(payload, {
     errorCorrectionLevel: 'M',
     margin: 2,
@@ -192,6 +192,7 @@ export async function renderVietQRCardBlob(params: {
     description: params.description,
   });
 
+  const { default: QRCode } = await import('qrcode');
   const qrCanvas = document.createElement('canvas');
   await QRCode.toCanvas(qrCanvas, payload, {
     errorCorrectionLevel: 'M',

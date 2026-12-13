@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertTriangle,
@@ -57,8 +57,11 @@ import { stripVietnameseAccents } from '../utils/templatesNotebookLogic';
 import { getAiAvailability, runReportCommentaryAI } from '../ai/aiActions';
 import { formatDefaultCoreMaterialsForPrompt } from '../utils/defaultCoreMaterials';
 import type { ReportCommentaryResult } from '../ai/schemas';
-import { StockAuditPanel } from './StockAuditPanel';
 import type { QuickJobPrefill } from './TodayView';
+
+const StockAuditPanel = lazy(() =>
+  import('./StockAuditPanel').then((m) => ({ default: m.StockAuditPanel }))
+);
 
 export type InventorySubTab = 'stock' | 'purchase' | 'audit' | 'report';
 
@@ -1252,15 +1255,23 @@ export function InventoryView({
       {/* TAB 3: KIỂM KHO HÀNG THÁNG & LỊCH SỬ KIỂM KHO (Chặng 6C.3)          */}
       {/* =================================================================== */}
       {subTab === 'audit' && (
-        <StockAuditPanel
-          key={auditSubMode}
-          snapshot={snapshot}
-          stockMovements={stockMovements}
-          stockAudits={stockAudits}
-          settings={settings}
-          initialSubMode={auditSubMode}
-          onNotify={onNotify}
-        />
+        <Suspense
+          fallback={
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-xs font-semibold text-slate-500">
+              Đang mở màn Kiểm kho...
+            </div>
+          }
+        >
+          <StockAuditPanel
+            key={auditSubMode}
+            snapshot={snapshot}
+            stockMovements={stockMovements}
+            stockAudits={stockAudits}
+            settings={settings}
+            initialSubMode={auditSubMode}
+            onNotify={onNotify}
+          />
+        </Suspense>
       )}
 
       {/* =================================================================== */}

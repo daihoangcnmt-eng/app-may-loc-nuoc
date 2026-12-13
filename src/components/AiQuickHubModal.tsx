@@ -55,7 +55,7 @@ import {
   type VoiceQuickIntent,
 } from '../ai/schemas';
 import { MACHINE_TYPE_LABEL_MAP } from '../data/machinePresets';
-import { normalizeUnitCode } from '../utils/excelImporter';
+import { normalizeUnitCode } from '../utils/unitCode';
 import {
   formatMoney,
   MATERIAL_GROUP_LABELS,

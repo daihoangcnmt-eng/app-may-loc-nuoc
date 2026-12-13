@@ -7,10 +7,6 @@ import type {
 } from '../types/models';
 import { todayISO } from '../utils/format';
 import { computeInventorySnapshot } from '../utils/inventoryEngine';
-import {
-  prepareSocialImageStripExifAndBlur,
-  renderSocialAdCardBlob,
-} from '../utils/socialCardRenderer';
 import { generateAndStoreOfflineProposal } from '../utils/socialPostActions';
 import {
   computeSocialGroupPerformance,
@@ -83,6 +79,7 @@ export async function runSocialPostProposalWithAiFallback(options?: {
   let customHeroBlob: Blob | undefined;
   let photoMedia: AiInlineMediaPart[] | undefined;
   if (options?.photoFile) {
+    const { prepareSocialImageStripExifAndBlur } = await import('../utils/socialCardRenderer');
     const stripped = await prepareSocialImageStripExifAndBlur({
       fileOrBlob: options.photoFile,
       maxLongEdge: 1080,
@@ -219,6 +216,7 @@ export async function runSocialPostProposalWithAiFallback(options?: {
     for (const item of proposal.items) {
       let cardBlob: Blob | undefined;
       try {
+        const { renderSocialAdCardBlob } = await import('../utils/socialCardRenderer');
         cardBlob = await renderSocialAdCardBlob({
           theme: item.theme,
           cardTitle: item.cardTitle,

@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import * as XLSX from 'xlsx';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -67,8 +66,7 @@ import {
   type BulkSaveEligibilitySummary,
   type RawPhotoForGrouping,
 } from '../utils/backfillEngine';
-import { readPhotoTimestampFromFile } from '../utils/exifReader';
-import { normalizeUnitCode } from '../utils/excelImporter';
+import { normalizeUnitCode } from '../utils/unitCode';
 import {
   CORE_GROUP_LABELS,
   formatDateVN,
@@ -272,6 +270,7 @@ export function BackfillQueueView({
     try {
       const prepared: RawPhotoForGrouping[] = [];
       let uncertainCount = 0;
+      const { readPhotoTimestampFromFile } = await import('../utils/exifReader');
       for (let i = 0; i < files.length; i++) {
         const f = files[i];
         const ts = await readPhotoTimestampFromFile(f);
@@ -337,6 +336,7 @@ export function BackfillQueueView({
     if (!file) return;
     setBusyLabel('Đang đọc file sao kê ngân hàng trên máy (không gửi AI)...');
     try {
+      const XLSX = await import('xlsx');
       const buf = await file.arrayBuffer();
       const wb = XLSX.read(buf, { type: 'array' });
       const parsed = parseBankStatementWorkbook(wb, XLSX, {

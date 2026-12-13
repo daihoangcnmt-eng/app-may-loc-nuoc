@@ -46,7 +46,7 @@ import type {
   ServiceType,
   TdsFieldKey,
 } from '../types/models';
-import { normalizeUnitCode } from '../utils/excelImporter';
+import { normalizeUnitCode } from '../utils/unitCode';
 import { buildZaloAutoKeyword, normalizePhoneVN } from '../utils/zalo';
 import { getLocalDeviceId, newUUID } from '../utils/uuid';
 import { buildInstalledMachineFromSale } from '../utils/machineCatalogEngine';

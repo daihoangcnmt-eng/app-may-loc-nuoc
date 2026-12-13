@@ -1,6 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import * as XLSX from 'xlsx';
 import {
   ArrowLeft,
   Check,
@@ -323,6 +322,7 @@ export function MachineCatalogView({
         const text = await file.text();
         aoa = parseCsvToRows(text);
       } else {
+        const XLSX = await import('xlsx');
         const buf = await file.arrayBuffer();
         const wb = XLSX.read(buf, { type: 'array' });
         const firstSheet = wb.Sheets[wb.SheetNames[0]];

@@ -1,6 +1,5 @@
 import { useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import * as XLSX from 'xlsx';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -15,7 +14,7 @@ import {
 } from 'lucide-react';
 import { db } from '../db/database';
 import { DEFAULT_SETTINGS } from '../data/defaultCatalog';
-import { parseExcelWorkbook, type ParsedExcelResult, type ReviewBreakdown } from '../utils/excelImporter';
+import type { ParsedExcelResult, ReviewBreakdown } from '../utils/excelImporter';
 import { commitExcelImport } from '../utils/importPersistence';
 import { formatDateVN, formatMoney } from '../utils/format';
 
@@ -90,6 +89,10 @@ export function ExcelImportView({ onBack, onNotify }: ExcelImportViewProps) {
     setErrorMsg(null);
     setDoneInfo(null);
     try {
+      const [XLSX, { parseExcelWorkbook }] = await Promise.all([
+        import('xlsx'),
+        import('../utils/excelImporter'),
+      ]);
       const arrayBuffer = await file.arrayBuffer();
       const wb = XLSX.read(arrayBuffer, { type: 'array', cellFormula: true, cellDates: false });
       const result = parseExcelWorkbook(wb, materials);

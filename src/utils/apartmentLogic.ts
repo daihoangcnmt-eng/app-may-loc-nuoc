@@ -18,7 +18,7 @@ import {
   type CoreDueEvaluation,
   type DueBucket,
 } from './dueEngine.ts';
-import { normalizeUnitCode } from './excelImporter.ts';
+import { normalizeUnitCode } from './unitCode.ts';
 import { formatDateVN, SERVICE_LABELS } from './format.ts';
 import { getEffectivePaymentStatus, PAYMENT_STATUS_LABELS } from './paymentEngine.ts';
 import { slugText } from './reviewEngine.ts';

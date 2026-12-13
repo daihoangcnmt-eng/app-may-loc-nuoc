@@ -24,7 +24,7 @@ import {
   diffDaysISO,
   evaluateMachineCoreDue,
 } from './dueEngine.ts';
-import { normalizeUnitCode } from './excelImporter.ts';
+import { normalizeUnitCode } from './unitCode.ts';
 import { buildDefaultJobItemForCoreGroup } from './defaultCoreMaterials.ts';
 import { computeCommissionAmount, getJobStatsDate } from './statsEngine.ts';
 import { stripVietnameseAccents } from './templatesNotebookLogic.ts';

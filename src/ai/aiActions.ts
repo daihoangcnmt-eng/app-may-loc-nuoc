@@ -17,7 +17,6 @@ import { buildDomainDictionarySlice } from './domainDictionary';
 import { normalizeAliasKey } from './moneyParserVN';
 import { computeInventorySnapshot } from '../utils/inventoryEngine';
 import { formatDefaultCoreMaterialsForPrompt } from '../utils/defaultCoreMaterials';
-import { sanitizeReceiptAiComment } from '../utils/serviceReceiptRenderer';
 import {
   canRunMorningBriefingAI,
   MORNING_BRIEFING_FEATURE,
@@ -972,6 +971,7 @@ export async function runReceiptCommentAI(params: {
       onModelRecovered: persistRecoveredAiModel,
     });
     const parsed = validateReceiptCommentJSON(res.json);
+    const { sanitizeReceiptAiComment } = await import('../utils/serviceReceiptRenderer');
     parsed.comment = sanitizeReceiptAiComment(cleanMessageText(parsed.comment), {
       jobItemNames: params.jobItemNames,
       catalogMaterialNames: materials.map((m) => m.name),

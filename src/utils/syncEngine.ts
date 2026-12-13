@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react';
 import {
   db,
   runWithRemoteSyncContext,
@@ -15,8 +14,6 @@ import type {
   SyncLogEntry,
 } from '../types/models';
 import { APP_VERSION_SHORT } from './appVersion';
-import { downloadFullBackup } from './backup';
-import { maybeRunAutoDailyDriveBackup } from './driveBackup';
 import {
   deleteDriveFile,
   downloadDeviceSnapshotFromDrive,
@@ -61,86 +58,30 @@ import {
   setLocalDeviceName,
 } from './uuid';
 import { ensureUuidMigrationOnDevice, readAllSyncTables } from './uuidMigrationRunner';
+import {
+  emitSyncEngineState,
+  getSyncEngineState,
+  loadJsonLS,
+  PENDING_PUSH_KEY,
+  saveJsonLS,
+  SYNC_DEVICES_KEY,
+  SYNC_LOGS_KEY,
+  useSyncEngineState,
+  type PendingInitialMergePrompt,
+  type SyncEngineState,
+  type SyncStatusKind,
+} from './syncStore';
 
-const SYNC_LOGS_KEY = 'mln_sync_logs_v1';
-const SYNC_DEVICES_KEY = 'mln_sync_devices_v1';
-const PENDING_PUSH_KEY = 'mln_sync_pending_push_v1';
+export { useSyncEngineState, type PendingInitialMergePrompt, type SyncEngineState, type SyncStatusKind };
 
-export type SyncStatusKind =
-  | 'disabled'
-  | 'synced'
-  | 'syncing'
-  | 'offline_pending'
-  | 'needs_reauth'
-  | 'needs_app_update'
-  | 'awaiting_merge_confirm'
-  | 'error';
-
-export interface PendingInitialMergePrompt {
-  analysis: InitialMergeAnalysis;
-  remoteSnapshots: DeviceSyncSnapshot[];
-  driveFiles: DriveAppDataFile[];
-}
-
-export interface SyncEngineState {
-  enabled: boolean;
-  email?: string;
-  deviceId: string;
-  deviceName: string;
-  status: SyncStatusKind;
-  pendingPush: boolean;
-  lastSyncedAt?: string;
-  knownDevices: SyncDeviceInfo[];
-  logs: SyncLogEntry[];
-  lastError?: GoogleAuthErrorInfo | null;
-  schemaBlockReason?: string;
-  clockSkew: ClockSkewEvaluation;
-  pendingInitialMerge: PendingInitialMergePrompt | null;
-}
-
-type SyncListener = (s: SyncEngineState) => void;
-
-function loadJsonLS<T>(key: string, fallback: T): T {
-  if (typeof window === 'undefined' || !window.localStorage) return fallback;
-  try {
-    const raw = window.localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function saveJsonLS(key: string, val: unknown): void {
-  if (typeof window === 'undefined' || !window.localStorage) return;
-  try {
-    window.localStorage.setItem(key, JSON.stringify(val));
-  } catch {
-    // ignore storage quota errors for logs
-  }
-}
-
-let engineState: SyncEngineState = {
-  enabled: false,
-  deviceId: getLocalDeviceId(),
-  deviceName: getLocalDeviceName(),
-  status: 'disabled',
-  pendingPush: loadJsonLS<boolean>(PENDING_PUSH_KEY, false),
-  knownDevices: loadJsonLS<SyncDeviceInfo[]>(SYNC_DEVICES_KEY, []),
-  logs: loadJsonLS<SyncLogEntry[]>(SYNC_LOGS_KEY, []),
-  lastError: null,
-  clockSkew: { hasSkew: false, skewMs: 0, skewMinutes: 0 },
-  pendingInitialMerge: null,
-};
-
-const listeners = new Set<SyncListener>();
+let engineState: SyncEngineState = getSyncEngineState();
 let initialized = false;
 let syncInProgress = false;
 let debounceTimer: number | null = null;
 let cachedDriveFiles: DriveAppDataFile[] = [];
 
 function emit(patch: Partial<SyncEngineState>) {
-  engineState = { ...engineState, ...patch };
-  for (const fn of listeners) fn(engineState);
+  engineState = emitSyncEngineState(patch);
 }
 
 function setPendingPushFlag(val: boolean) {
@@ -813,7 +754,9 @@ export async function runSyncNow(options?: {
     });
 
     // Tự động sao lưu 1 lần/ngày lên thư mục Google Drive (im lặng, chỉ chạy nếu đã cấp quyền drive.file & hôm nay chưa máy nào sao lưu)
-    void maybeRunAutoDailyDriveBackup();
+    void import('./driveBackup').then(({ maybeRunAutoDailyDriveBackup }) =>
+      maybeRunAutoDailyDriveBackup()
+    );
 
     return {
       ok: true,
@@ -865,6 +808,7 @@ export async function resolveInitialMergeChoice(
 
   // Luôn tự sao lưu JSON máy này trước khi gộp hoặc thay thế!
   try {
+    const { downloadFullBackup } = await import('./backup');
     await downloadFullBackup();
   } catch {
     // Vẫn tiếp tục nếu người dùng đã xác nhận
@@ -1036,16 +980,4 @@ export async function ensureSocialAssetBlobLoaded(asset: SocialAsset): Promise<B
     await db.socialAssets.update(asset.id, { blob, driveUploaded: true });
   });
   return blob;
-}
-
-export function useSyncEngineState(): SyncEngineState {
-  const [snap, setSnap] = useState<SyncEngineState>(engineState);
-  useEffect(() => {
-    setSnap(engineState);
-    listeners.add(setSnap);
-    return () => {
-      listeners.delete(setSnap);
-    };
-  }, []);
-  return snap;
 }

@@ -1,13 +1,5 @@
 import { db } from '../db/database';
 import { uploadExcelBackupToDrive } from './driveBackup';
-import {
-  buildExcelBackupFilename,
-  buildFullExportWorkbook,
-  buildMonthlyInventoryWorkbook,
-  buildPeriodStatsWorkbook,
-  downloadWorkbookAsXlsx,
-  workbookToXlsxBytes,
-} from './excelExporter';
 
 /** Đọc toàn bộ dữ liệu hoạt động từ Dexie và xuất file Excel (.xlsx) */
 export async function exportFullDataToExcel(options?: {
@@ -54,6 +46,8 @@ export async function exportFullDataToExcel(options?: {
     db.settings.get('main'),
   ]);
 
+  const { buildFullExportWorkbook, buildExcelBackupFilename, downloadWorkbookAsXlsx } =
+    await import('./excelExporter');
   const wb = buildFullExportWorkbook({
     apartments,
     contacts,
@@ -112,6 +106,12 @@ export async function exportPeriodStatsToExcel(params: {
     db.packages.toArray(),
   ]);
 
+  const {
+    buildPeriodStatsWorkbook,
+    buildExcelBackupFilename,
+    workbookToXlsxBytes,
+    downloadWorkbookAsXlsx,
+  } = await import('./excelExporter');
   const wb = buildPeriodStatsWorkbook({
     mode: params.mode,
     periodKey: params.periodKey,
@@ -160,6 +160,12 @@ export async function exportMonthlyInventoryToExcel(params: {
     db.inventory.toArray(),
   ]);
 
+  const {
+    buildMonthlyInventoryWorkbook,
+    buildExcelBackupFilename,
+    workbookToXlsxBytes,
+    downloadWorkbookAsXlsx,
+  } = await import('./excelExporter');
   const wb = buildMonthlyInventoryWorkbook({
     monthKey: params.monthKey,
     materials,

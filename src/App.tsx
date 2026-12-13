@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertTriangle,
@@ -14,40 +14,15 @@ import {
 } from 'lucide-react';
 import { db, ensureInitialized } from './db/database';
 import { DEFAULT_SETTINGS } from './data/defaultCatalog';
-import { CALENDAR_ADDED_EVENT } from './utils/calendar';
 import { applyPwaUpdate, usePwaUpdateState } from './utils/pwaUpdate';
-import { ensureUuidMigrationOnDevice } from './utils/uuidMigrationRunner';
-import { initSyncEngine, useSyncEngineState } from './utils/syncEngine';
-import { performBackupNow } from './utils/driveBackup';
-import type { ContactRole } from './types/models';
+import { useSyncEngineState } from './utils/syncStore';
+import type { ContactRole, Job } from './types/models';
 import { BottomNav, type TabKey } from './components/BottomNav';
-import { CatalogManager } from './components/CatalogManager';
-import { SettingsView, type SettingsFocusSection } from './components/SettingsView';
-import { ExcelImportView } from './components/ExcelImportView';
+import type { SettingsFocusSection } from './components/SettingsView';
 import { TodayView, type QuickJobPrefill } from './components/TodayView';
-import { ScheduleView } from './components/ScheduleView';
-import { QuickJobForm } from './components/QuickJobForm';
-import { ApartmentsView } from './components/ApartmentsView';
-import { ApartmentDetailView } from './components/ApartmentDetailView';
-import { ReviewCenterView } from './components/ReviewCenterView';
-import { ReferrersView } from './components/ReferrersView';
-import { TemplatesManagerView } from './components/TemplatesManagerView';
-import { NotebookView } from './components/NotebookView';
-import { InventoryView, type InventorySubTab } from './components/InventoryView';
-import { MachineCatalogView, type MachineCatalogSubTab } from './components/MachineCatalogView';
-import { AiSettingsView } from './components/AiSettingsView';
-import { AiQuickHubModal, type AiHubTab } from './components/AiQuickHubModal';
-import { ReceivablesView } from './components/ReceivablesView';
-import { BackfillQueueView } from './components/BackfillQueueView';
-import { SocialGroupsView } from './components/SocialGroupsView';
-import { DailyPackingModal } from './components/DailyPackingModal';
-import { ServiceReceiptModal } from './components/ServiceReceiptModal';
-import type { Job } from './types/models';
-import { TroubleshooterModal } from './components/TroubleshooterModal';
-import { CareCenterModal } from './components/CareCenterModal';
-import { KnowledgeQaModal } from './components/KnowledgeQaModal';
-import { StatsView } from './components/StatsView';
-import { InitialMergeModal } from './components/InitialMergeModal';
+import type { InventorySubTab } from './components/InventoryView';
+import type { MachineCatalogSubTab } from './components/MachineCatalogView';
+import type { AiHubTab } from './components/AiQuickHubModal';
 import { computeReviewSummary } from './utils/reviewEngine';
 import { computeInventorySnapshot } from './utils/inventoryEngine';
 import { computeReceivablesSummary } from './utils/paymentEngine';
@@ -56,6 +31,94 @@ import {
   requestPersistentStorage,
   type StorageProtectionStatus,
 } from './utils/storage';
+
+const CALENDAR_ADDED_EVENT = 'mln:calendar-added';
+
+// Chặng 7A: Tách tải lười các màn nặng / màn phụ để lần mở đầu hiện Hôm nay nhanh (<= 600 KB JS)
+const CatalogManager = lazy(() =>
+  import('./components/CatalogManager').then((m) => ({ default: m.CatalogManager }))
+);
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const ExcelImportView = lazy(() =>
+  import('./components/ExcelImportView').then((m) => ({ default: m.ExcelImportView }))
+);
+const ScheduleView = lazy(() =>
+  import('./components/ScheduleView').then((m) => ({ default: m.ScheduleView }))
+);
+const QuickJobForm = lazy(() =>
+  import('./components/QuickJobForm').then((m) => ({ default: m.QuickJobForm }))
+);
+const ApartmentsView = lazy(() =>
+  import('./components/ApartmentsView').then((m) => ({ default: m.ApartmentsView }))
+);
+const ApartmentDetailView = lazy(() =>
+  import('./components/ApartmentDetailView').then((m) => ({ default: m.ApartmentDetailView }))
+);
+const ReviewCenterView = lazy(() =>
+  import('./components/ReviewCenterView').then((m) => ({ default: m.ReviewCenterView }))
+);
+const ReferrersView = lazy(() =>
+  import('./components/ReferrersView').then((m) => ({ default: m.ReferrersView }))
+);
+const TemplatesManagerView = lazy(() =>
+  import('./components/TemplatesManagerView').then((m) => ({ default: m.TemplatesManagerView }))
+);
+const NotebookView = lazy(() =>
+  import('./components/NotebookView').then((m) => ({ default: m.NotebookView }))
+);
+const InventoryView = lazy(() =>
+  import('./components/InventoryView').then((m) => ({ default: m.InventoryView }))
+);
+const MachineCatalogView = lazy(() =>
+  import('./components/MachineCatalogView').then((m) => ({ default: m.MachineCatalogView }))
+);
+const AiSettingsView = lazy(() =>
+  import('./components/AiSettingsView').then((m) => ({ default: m.AiSettingsView }))
+);
+const AiQuickHubModal = lazy(() =>
+  import('./components/AiQuickHubModal').then((m) => ({ default: m.AiQuickHubModal }))
+);
+const ReceivablesView = lazy(() =>
+  import('./components/ReceivablesView').then((m) => ({ default: m.ReceivablesView }))
+);
+const BackfillQueueView = lazy(() =>
+  import('./components/BackfillQueueView').then((m) => ({ default: m.BackfillQueueView }))
+);
+const SocialGroupsView = lazy(() =>
+  import('./components/SocialGroupsView').then((m) => ({ default: m.SocialGroupsView }))
+);
+const DailyPackingModal = lazy(() =>
+  import('./components/DailyPackingModal').then((m) => ({ default: m.DailyPackingModal }))
+);
+const ServiceReceiptModal = lazy(() =>
+  import('./components/ServiceReceiptModal').then((m) => ({ default: m.ServiceReceiptModal }))
+);
+const TroubleshooterModal = lazy(() =>
+  import('./components/TroubleshooterModal').then((m) => ({ default: m.TroubleshooterModal }))
+);
+const CareCenterModal = lazy(() =>
+  import('./components/CareCenterModal').then((m) => ({ default: m.CareCenterModal }))
+);
+const KnowledgeQaModal = lazy(() =>
+  import('./components/KnowledgeQaModal').then((m) => ({ default: m.KnowledgeQaModal }))
+);
+const StatsView = lazy(() =>
+  import('./components/StatsView').then((m) => ({ default: m.StatsView }))
+);
+const InitialMergeModal = lazy(() =>
+  import('./components/InitialMergeModal').then((m) => ({ default: m.InitialMergeModal }))
+);
+
+function ScreenLoadingFallback() {
+  return (
+    <div className="rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-xs">
+      <div className="mx-auto h-7 w-7 animate-spin rounded-full border-2 border-sky-600 border-t-transparent" />
+      <p className="mt-3 text-sm font-semibold text-slate-600">Đang tải màn hình...</p>
+    </div>
+  );
+}
 
 type MoreSubView =
   | null
@@ -180,8 +243,10 @@ export default function App() {
     (async () => {
       await ensureInitialized();
       // Chuyển ID tự tăng/cũ sang UUID (tự sao lưu JSON trước nếu cần)
+      const { ensureUuidMigrationOnDevice } = await import('./utils/uuidMigrationRunner');
       await ensureUuidMigrationOnDevice({ autoDownloadBackup: true });
       const status = await requestPersistentStorage();
+      const { initSyncEngine } = await import('./utils/syncEngine');
       const syncInit = await initSyncEngine();
       if (mounted) {
         setStorageStatus(status);
@@ -194,6 +259,7 @@ export default function App() {
             syncInit.redirectPostAction === 'drive_backup_photos')
         ) {
           const includePhotos = syncInit.redirectPostAction === 'drive_backup_photos';
+          const { performBackupNow } = await import('./utils/driveBackup');
           const bRes = await performBackupNow({ includePhotos });
           notify(bRes.message);
         } else if (syncInit.redirectSignedIn) {
@@ -507,6 +573,7 @@ export default function App() {
 
       {/* Nội dung chính */}
       <main className="mx-auto max-w-md px-4 pt-4">
+        <Suspense fallback={<ScreenLoadingFallback />}>
         {activeTab === 'more' && moreSubView === 'backfill' ? (
           <BackfillQueueView
             onBack={() => setMoreSubView(null)}
@@ -708,67 +775,80 @@ export default function App() {
             onNotify={notify}
           />
         )}
+        </Suspense>
       </main>
 
       {/* Modal Trợ lý AI Nói / Chụp / Dán (Chặng 6A) */}
       {aiHubTab && (
-        <AiQuickHubModal
-          initialTab={aiHubTab}
-          onClose={() => setAiHubTab(null)}
-          onOpenQuickJob={(prefill) => openQuickJob(prefill, { tab: 'today' })}
-          onOpenAiSettings={() => openMoreSubView('ai_settings')}
-          onOpenMachineConsult={() => openMachineCatalogSubView('consult')}
-          onOpenTroubleshooter={(seed) => setTroubleshooterSeed(seed ?? {})}
-          onNotify={notify}
-        />
+        <Suspense fallback={null}>
+          <AiQuickHubModal
+            initialTab={aiHubTab}
+            onClose={() => setAiHubTab(null)}
+            onOpenQuickJob={(prefill) => openQuickJob(prefill, { tab: 'today' })}
+            onOpenAiSettings={() => openMoreSubView('ai_settings')}
+            onOpenMachineConsult={() => openMachineCatalogSubView('consult')}
+            onOpenTroubleshooter={(seed) => setTroubleshooterSeed(seed ?? {})}
+            onNotify={notify}
+          />
+        </Suspense>
       )}
 
       {/* Modal Đồ cần mang hôm nay (Chặng 6B — 100% offline) */}
       {showPackingModal && (
-        <DailyPackingModal
-          onClose={() => setShowPackingModal(false)}
-          onNotify={notify}
-        />
+        <Suspense fallback={null}>
+          <DailyPackingModal
+            onClose={() => setShowPackingModal(false)}
+            onNotify={notify}
+          />
+        </Suspense>
       )}
 
       {/* Modal Chẩn đoán sự cố AI & Sổ tay sự cố (Chặng 6B) */}
       {troubleshooterSeed && (
-        <TroubleshooterModal
-          initialApartmentId={troubleshooterSeed.apartmentId}
-          initialMachineId={troubleshooterSeed.machineId}
-          initialDescription={troubleshooterSeed.description}
-          onCreateRepairJob={(prefill) => openQuickJob(prefill, { tab: 'today' })}
-          onClose={() => setTroubleshooterSeed(null)}
-          onNotify={notify}
-        />
+        <Suspense fallback={null}>
+          <TroubleshooterModal
+            initialApartmentId={troubleshooterSeed.apartmentId}
+            initialMachineId={troubleshooterSeed.machineId}
+            initialDescription={troubleshooterSeed.description}
+            onCreateRepairJob={(prefill) => openQuickJob(prefill, { tab: 'today' })}
+            onClose={() => setTroubleshooterSeed(null)}
+            onNotify={notify}
+          />
+        </Suspense>
       )}
 
       {/* Modal Nhắc chăm sóc lại (Chặng 6C) */}
       {showCareCenter && (
-        <CareCenterModal
-          onClose={() => setShowCareCenter(false)}
-          onNotify={notify}
-        />
+        <Suspense fallback={null}>
+          <CareCenterModal
+            onClose={() => setShowCareCenter(false)}
+            onNotify={notify}
+          />
+        </Suspense>
       )}
 
       {/* Modal Hỏi đáp Sổ tay & Kỹ thuật AI (Chặng 6C) */}
       {showKnowledgeQa && (
-        <KnowledgeQaModal
-          onOpenApartment={(aptId) => openApartmentDetail(aptId)}
-          onOpenNotebook={() => openMoreSubView('notebook')}
-          onOpenMaterials={() => openMoreSubView('materials')}
-          onOpenMachineCatalog={() => openMachineCatalogSubView('catalog')}
-          onClose={() => setShowKnowledgeQa(false)}
-          onNotify={notify}
-        />
+        <Suspense fallback={null}>
+          <KnowledgeQaModal
+            onOpenApartment={(aptId) => openApartmentDetail(aptId)}
+            onOpenNotebook={() => openMoreSubView('notebook')}
+            onOpenMaterials={() => openMoreSubView('materials')}
+            onOpenMachineCatalog={() => openMachineCatalogSubView('catalog')}
+            onClose={() => setShowKnowledgeQa(false)}
+            onNotify={notify}
+          />
+        </Suspense>
       )}
 
       {/* Màn hình Xác nhận gộp lần đầu khi cả máy và Google Drive đều có dữ liệu */}
       {syncState.pendingInitialMerge && (
-        <InitialMergeModal
-          pending={syncState.pendingInitialMerge}
-          onNotify={notify}
-        />
+        <Suspense fallback={null}>
+          <InitialMergeModal
+            pending={syncState.pendingInitialMerge}
+            onNotify={notify}
+          />
+        </Suspense>
       )}
 
       {/* Hướng dẫn 1 lần SAU KHI bấm "Thêm vào lịch" lần đầu */}
@@ -861,11 +941,13 @@ export default function App() {
       )}
 
       {quickReceiptJob && (
-        <ServiceReceiptModal
-          job={quickReceiptJob}
-          onClose={() => setQuickReceiptJob(null)}
-          onNotify={notify}
-        />
+        <Suspense fallback={null}>
+          <ServiceReceiptModal
+            job={quickReceiptJob}
+            onClose={() => setQuickReceiptJob(null)}
+            onNotify={notify}
+          />
+        </Suspense>
       )}
 
       {/* Thông báo nổi (Toast) */}

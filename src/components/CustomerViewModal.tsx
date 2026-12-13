@@ -17,7 +17,6 @@ import type {
   Machine,
 } from '../types/models';
 import { formatDateVN, JOB_PHOTO_CATEGORY_LABELS } from '../utils/format';
-import { renderMachineProfileImageBlob } from '../utils/machineProfileRenderer';
 import { copyToClipboard } from '../utils/messaging';
 import { ensurePhotoBlobLoaded } from '../utils/syncEngine';
 import { TDS_FIELD_LABELS } from '../utils/tdsEngine';
@@ -224,6 +223,7 @@ export function CustomerViewModal({
         }
       }
 
+      const { renderMachineProfileImageBlob } = await import('../utils/machineProfileRenderer');
       const rendered = await renderMachineProfileImageBlob({
         model,
         beforeAfterPhotos: hydratedPhotos,

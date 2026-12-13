@@ -25,7 +25,6 @@ import type {
   StockAuditReason,
   StockMovement,
 } from '../types/models';
-import { renderAuditCountSheetImage } from '../utils/auditCountSheetImage';
 import { formatDateTimeVN, formatDateVN, formatMoney, MATERIAL_GROUP_LABELS, todayISO } from '../utils/format';
 import {
   cancelAuditSessionDraft,
@@ -296,6 +295,7 @@ export function StockAuditPanel({
     if (exportingSheet) return;
     setExportingSheet(true);
     try {
+      const { renderAuditCountSheetImage } = await import('../utils/auditCountSheetImage');
       const { blob, filename } = await renderAuditCountSheetImage({
         snapshot,
         auditDate: activeDraft?.auditDate || today,
