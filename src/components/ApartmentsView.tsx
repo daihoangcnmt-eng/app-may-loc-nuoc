@@ -255,7 +255,7 @@ export function ApartmentsView({
             <button
               type="button"
               onClick={() => setSearch('')}
-              className="absolute right-2.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-slate-100 text-slate-500"
+              className="absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full text-slate-500 active:bg-slate-100"
               aria-label="Xóa từ khóa"
             >
               <X className="h-4 w-4" />
@@ -282,7 +282,7 @@ export function ApartmentsView({
               setSortMode('due_priority');
               setVisibleLimit(30);
             }}
-            className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-extrabold ${
+            className={`min-h-11 shrink-0 rounded-full px-3.5 py-2 text-xs font-extrabold ${
               sortMode === 'due_priority'
                 ? 'bg-slate-900 text-white'
                 : 'border border-slate-200 bg-white text-slate-600'
@@ -296,7 +296,7 @@ export function ApartmentsView({
               setSortMode('recent_done');
               setVisibleLimit(30);
             }}
-            className={`flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-[11px] font-extrabold ${
+            className={`flex min-h-11 shrink-0 items-center gap-1 rounded-full px-3.5 py-2 text-xs font-extrabold ${
               sortMode === 'recent_done'
                 ? 'bg-emerald-600 text-white'
                 : 'border border-emerald-200 bg-emerald-50 text-emerald-800'
@@ -322,7 +322,7 @@ export function ApartmentsView({
                 setRoleFilter(item.key);
                 setVisibleLimit(30);
               }}
-              className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold transition-colors ${
+              className={`min-h-11 shrink-0 rounded-full px-3.5 py-2 text-xs font-bold transition-colors ${
                 roleFilter === item.key
                   ? 'bg-sky-600 text-white shadow-xs'
                   : 'border border-slate-200 bg-white text-slate-600'
@@ -340,7 +340,7 @@ export function ApartmentsView({
             disabled={!tagAiAvail.available || taggingBusy}
             onClick={() => void handleRunAiBatchTagging()}
             title={tagAiAvail.reason}
-            className="flex shrink-0 items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2.5 py-1 text-[11px] font-extrabold text-violet-800 active:bg-violet-100 disabled:opacity-45"
+            className="flex min-h-11 shrink-0 items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-3 py-2 text-xs font-extrabold text-violet-800 active:bg-violet-100 disabled:opacity-45"
           >
             {taggingBusy ? (
               <Loader2 className="h-3 w-3 animate-spin" />
@@ -352,7 +352,7 @@ export function ApartmentsView({
           <button
             type="button"
             onClick={() => setTagFilter('all')}
-            className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${
+            className={`flex min-h-11 shrink-0 items-center gap-1 rounded-full px-3 py-2 text-xs font-bold ${
               tagFilter === 'all'
                 ? 'bg-slate-800 text-white'
                 : 'border border-slate-200 bg-white text-slate-600'
@@ -372,7 +372,7 @@ export function ApartmentsView({
                   setTagFilter((prev) => (prev === tag ? 'all' : tag));
                   setVisibleLimit(30);
                 }}
-                className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold ${
+                className={`min-h-11 shrink-0 rounded-full border px-3 py-2 text-xs font-bold ${
                   tagFilter === tag
                     ? 'border-sky-600 bg-sky-600 text-white'
                     : CUSTOMER_TAG_COLORS[tag]
@@ -391,7 +391,7 @@ export function ApartmentsView({
               setOnlyDue((v) => !v);
               setVisibleLimit(30);
             }}
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold ${
+            className={`inline-flex min-h-11 items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold ${
               onlyDue
                 ? 'bg-rose-600 text-white shadow-xs'
                 : 'border border-rose-200 bg-rose-50 text-rose-800'
@@ -407,7 +407,7 @@ export function ApartmentsView({
               setOnlyReferrer((v) => !v);
               setVisibleLimit(30);
             }}
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold ${
+            className={`inline-flex min-h-11 items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold ${
               onlyReferrer
                 ? 'bg-emerald-600 text-white shadow-xs'
                 : 'border border-emerald-200 bg-emerald-50 text-emerald-800'
@@ -426,7 +426,7 @@ export function ApartmentsView({
                 setOnlyDue(false);
                 setOnlyReferrer(false);
               }}
-              className="rounded-full px-2.5 py-1.5 text-xs font-bold text-slate-500 underline"
+              className="min-h-11 rounded-full px-3 py-2 text-xs font-bold text-slate-500 underline"
             >
               Xóa lọc
             </button>

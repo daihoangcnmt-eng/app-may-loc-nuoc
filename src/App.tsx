@@ -176,6 +176,8 @@ export default function App() {
 
   const [jobPrefill, setJobPrefill] = useState<QuickJobPrefill | undefined>(undefined);
   const [jobFormKey, setJobFormKey] = useState(0);
+  const [jobFormKeepAlive, setJobFormKeepAlive] = useState(false);
+  const [returnToNewJobFromSettings, setReturnToNewJobFromSettings] = useState(false);
   const [returnAfterJob, setReturnAfterJob] = useState<ReturnDestination | null>(null);
 
   const [storageStatus, setStorageStatus] = useState<StorageProtectionStatus>({
@@ -302,21 +304,30 @@ export default function App() {
       setSelectedApartmentId(null);
     }
     if (tab === 'new_job') {
-      setJobPrefill(undefined);
-      setReturnAfterJob(null);
-      setJobFormKey((k) => k + 1);
+      setReturnToNewJobFromSettings(false);
+      if (!jobFormKeepAlive) {
+        setJobPrefill(undefined);
+        setReturnAfterJob(null);
+        setJobFormKey((k) => k + 1);
+        setJobFormKeepAlive(true);
+      }
     }
     setActiveTab(tab);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   function openMoreSubView(sub: MoreSubView) {
+    setReturnToNewJobFromSettings(false);
     setActiveTab('more');
     setMoreSubView(sub);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   function openSettingsSection(section: SettingsFocusSection) {
+    if (activeTab === 'new_job') {
+      setJobFormKeepAlive(true);
+      setReturnToNewJobFromSettings(true);
+    }
     setShowScheduleView(false);
     setMoreSubView(null);
     setActiveTab('more');
@@ -348,6 +359,8 @@ export default function App() {
     setJobPrefill(prefill);
     setReturnAfterJob(returnTo ?? null);
     setJobFormKey((k) => k + 1);
+    setJobFormKeepAlive(true);
+    setReturnToNewJobFromSettings(false);
     setMoreSubView(null);
     setActiveTab('new_job');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -355,6 +368,8 @@ export default function App() {
 
   function finishJobForm(info?: { savedDoneJob?: Job }) {
     setJobPrefill(undefined);
+    setJobFormKeepAlive(false);
+    setReturnToNewJobFromSettings(false);
     if (returnAfterJob) {
       setActiveTab(returnAfterJob.tab);
       setMoreSubView(returnAfterJob.moreSubView ?? null);
@@ -696,26 +711,41 @@ export default function App() {
             onNotify={notify}
           />
         ) : activeTab === 'more' ? (
-          <SettingsView
-            storageStatus={storageStatus}
-            urgentReviewCount={urgentReviewCount}
-            unpaidJobsCount={unpaidJobsCount}
-            focusSection={settingsFocus}
-            onStorageStatusChange={setStorageStatus}
-            onOpenReview={() => setMoreSubView('review')}
-            onOpenReceivables={() => setMoreSubView('receivables')}
-            onOpenBackfill={() => setMoreSubView('backfill')}
-            onOpenSocialGroups={() => setMoreSubView('social_groups')}
-            onOpenInventory={() => openInventorySubView('stock')}
-            onOpenMachineCatalog={() => openMachineCatalogSubView('catalog')}
-            onOpenAiSettings={() => setMoreSubView('ai_settings')}
-            onOpenReferrers={() => setMoreSubView('referrers')}
-            onOpenTemplates={() => setMoreSubView('templates')}
-            onOpenNotebook={() => setMoreSubView('notebook')}
-            onOpenCatalog={(sec) => setMoreSubView(sec)}
-            onOpenExcelImport={() => setMoreSubView('excel_import')}
-            onNotify={notify}
-          />
+          <div className="space-y-3">
+            {returnToNewJobFromSettings && (
+              <button
+                type="button"
+                onClick={() => {
+                  setReturnToNewJobFromSettings(false);
+                  setActiveTab('new_job');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl bg-sky-600 px-4 py-2.5 text-sm font-extrabold text-white shadow-sm active:bg-sky-700"
+              >
+                ← Quay lại Form việc đang nhập
+              </button>
+            )}
+            <SettingsView
+              storageStatus={storageStatus}
+              urgentReviewCount={urgentReviewCount}
+              unpaidJobsCount={unpaidJobsCount}
+              focusSection={settingsFocus}
+              onStorageStatusChange={setStorageStatus}
+              onOpenReview={() => setMoreSubView('review')}
+              onOpenReceivables={() => setMoreSubView('receivables')}
+              onOpenBackfill={() => setMoreSubView('backfill')}
+              onOpenSocialGroups={() => setMoreSubView('social_groups')}
+              onOpenInventory={() => openInventorySubView('stock')}
+              onOpenMachineCatalog={() => openMachineCatalogSubView('catalog')}
+              onOpenAiSettings={() => setMoreSubView('ai_settings')}
+              onOpenReferrers={() => setMoreSubView('referrers')}
+              onOpenTemplates={() => setMoreSubView('templates')}
+              onOpenNotebook={() => setMoreSubView('notebook')}
+              onOpenCatalog={(sec) => setMoreSubView(sec)}
+              onOpenExcelImport={() => setMoreSubView('excel_import')}
+              onNotify={notify}
+            />
+          </div>
         ) : activeTab === 'today' ? (
           showScheduleView ? (
             <ScheduleView
@@ -769,21 +799,24 @@ export default function App() {
               onNotify={notify}
             />
           )
-        ) : activeTab === 'new_job' ? (
-          <QuickJobForm
-            key={jobFormKey}
-            prefill={jobPrefill}
-            onDone={finishJobForm}
-            onCancel={returnAfterJob ? finishJobForm : undefined}
-            onOpenSettingsSection={openSettingsSection}
-            onNotify={notify}
-          />
-        ) : (
+        ) : activeTab === 'new_job' ? null : (
           <StatsView
             onOpenQuickJob={(prefill) => openQuickJob(prefill, { tab: 'stats' })}
             onOpenApartment={openApartmentDetail}
             onNotify={notify}
           />
+        )}
+        {(activeTab === 'new_job' || jobFormKeepAlive) && (
+          <div className={activeTab === 'new_job' ? '' : 'hidden'}>
+            <QuickJobForm
+              key={jobFormKey}
+              prefill={jobPrefill}
+              onDone={finishJobForm}
+              onCancel={returnAfterJob ? finishJobForm : undefined}
+              onOpenSettingsSection={openSettingsSection}
+              onNotify={notify}
+            />
+          </div>
         )}
         </Suspense>
         </ErrorBoundary>

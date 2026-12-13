@@ -554,7 +554,7 @@ export function TodayView({
           <button
             type="button"
             onClick={() => handleMarkReminded(item)}
-            className="flex h-10 items-center justify-center gap-1 rounded-xl bg-emerald-50 px-1.5 text-[11px] font-bold text-emerald-800 border border-emerald-200 active:bg-emerald-100"
+            className="flex min-h-11 items-center justify-center gap-1 rounded-xl bg-emerald-50 px-1.5 text-[11px] font-bold text-emerald-800 border border-emerald-200 active:bg-emerald-100"
           >
             <Check className="h-3.5 w-3.5 shrink-0" />
             <span>Đã nhắc</span>
@@ -571,7 +571,7 @@ export function TodayView({
                 status: 'hen',
               })
             }
-            className="flex h-10 items-center justify-center rounded-xl bg-sky-50 px-1.5 text-[11px] font-bold text-sky-800 border border-sky-200 active:bg-sky-100"
+            className="flex min-h-11 items-center justify-center rounded-xl bg-sky-50 px-1.5 text-[11px] font-bold text-sky-800 border border-sky-200 active:bg-sky-100"
           >
             Đã hẹn
           </button>
@@ -579,7 +579,7 @@ export function TodayView({
           <button
             type="button"
             onClick={() => setSnoozeTargetId(showSnoozeMenu ? null : item.cycleId)}
-            className="flex h-10 items-center justify-center gap-1 rounded-xl bg-slate-50 px-1.5 text-[11px] font-bold text-slate-700 border border-slate-200 active:bg-slate-100"
+            className="flex min-h-11 items-center justify-center gap-1 rounded-xl bg-slate-50 px-1.5 text-[11px] font-bold text-slate-700 border border-slate-200 active:bg-slate-100"
           >
             <Clock className="h-3.5 w-3.5 shrink-0" />
             <span>Hoãn</span>
@@ -588,7 +588,7 @@ export function TodayView({
           <button
             type="button"
             onClick={() => handleNoNeed(item)}
-            className="flex h-10 items-center justify-center rounded-xl bg-slate-50 px-1 text-[11px] font-semibold text-slate-500 border border-slate-200 active:bg-slate-100"
+            className="flex min-h-11 items-center justify-center rounded-xl bg-slate-50 px-1 text-[11px] font-semibold text-slate-500 border border-slate-200 active:bg-slate-100"
           >
             Không cần
           </button>
@@ -600,14 +600,14 @@ export function TodayView({
             <button
               type="button"
               onClick={() => handleSnooze(item, 7)}
-              className="h-10 rounded-xl bg-white text-xs font-bold text-slate-800 border border-slate-200 active:bg-sky-50"
+              className="min-h-11 rounded-xl bg-white text-xs font-bold text-slate-800 border border-slate-200 active:bg-sky-50"
             >
               Hoãn 1 tuần (7 ngày)
             </button>
             <button
               type="button"
               onClick={() => handleSnooze(item, 30)}
-              className="h-10 rounded-xl bg-white text-xs font-bold text-slate-800 border border-slate-200 active:bg-sky-50"
+              className="min-h-11 rounded-xl bg-white text-xs font-bold text-slate-800 border border-slate-200 active:bg-sky-50"
             >
               Hoãn 1 tháng (30 ngày)
             </button>
@@ -663,7 +663,7 @@ export function TodayView({
             <button
               type="button"
               onClick={() => handleAddToCalendar(job)}
-              className="flex h-9 shrink-0 items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-2.5 text-[11px] font-bold text-sky-800 active:bg-sky-100"
+              className="flex min-h-11 shrink-0 items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-3 text-xs font-bold text-sky-800 active:bg-sky-100"
               title="Thêm vào lịch điện thoại"
             >
               <CalendarPlus className="h-3.5 w-3.5" />
@@ -692,7 +692,7 @@ export function TodayView({
                     : `Chào anh/chị ${contact?.name || ''}, em bên dịch vụ máy lọc nước nhắn hỏi thăm căn ${aptLabel} ạ.`,
               })
             }
-            className="flex h-10 items-center justify-center gap-1 rounded-xl bg-sky-600 text-xs font-bold text-white"
+            className="flex min-h-11 items-center justify-center gap-1 rounded-xl bg-sky-600 text-xs font-bold text-white"
           >
             <MessageCircle className="h-3.5 w-3.5" />
             Nhắn
@@ -701,7 +701,7 @@ export function TodayView({
           {contact?.phone ? (
             <a
               href={`tel:${contact.phone}`}
-              className="flex h-10 items-center justify-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-bold text-emerald-800"
+              className="flex min-h-11 items-center justify-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-bold text-emerald-800"
             >
               <Phone className="h-3.5 w-3.5" />
               Gọi
@@ -710,7 +710,7 @@ export function TodayView({
             <button
               type="button"
               onClick={() => onOpenQuickJob({ jobId: job.id })}
-              className="flex h-10 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-500"
+              className="flex min-h-11 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-500"
             >
               Sửa
             </button>
@@ -721,7 +721,7 @@ export function TodayView({
               href={mapsUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex h-10 items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700"
+              className="flex min-h-11 items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700"
             >
               <MapPin className="h-3.5 w-3.5 text-rose-500" />
               Bản đồ
@@ -733,7 +733,7 @@ export function TodayView({
           <button
             type="button"
             onClick={() => onOpenQuickJob({ jobId: job.id })}
-            className="flex h-10 items-center justify-center rounded-xl bg-emerald-600 text-xs font-extrabold text-white active:bg-emerald-700"
+            className="flex min-h-11 items-center justify-center rounded-xl bg-emerald-600 text-xs font-extrabold text-white active:bg-emerald-700"
           >
             Cập nhật
           </button>
@@ -755,7 +755,7 @@ export function TodayView({
             <button
               type="button"
               onClick={onOpenSchedule}
-              className="rounded-xl bg-white/20 px-2.5 py-1 text-xs font-extrabold text-white active:bg-white/30"
+              className="min-h-11 rounded-xl bg-white/20 px-3 py-2 text-xs font-extrabold text-white active:bg-white/30"
             >
               Xem Lịch
             </button>
@@ -815,7 +815,7 @@ export function TodayView({
                           }),
                         })
                       }
-                      className="flex h-10 items-center justify-center gap-1 rounded-xl bg-rose-600 text-xs font-extrabold text-white active:bg-rose-700"
+                      className="flex min-h-11 items-center justify-center gap-1 rounded-xl bg-rose-600 text-xs font-extrabold text-white active:bg-rose-700"
                     >
                       <MessageCircle className="h-3.5 w-3.5" />
                       Xác nhận
@@ -826,7 +826,7 @@ export function TodayView({
                         href={mapsUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="flex h-10 items-center justify-center gap-1 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700"
+                        className="flex min-h-11 items-center justify-center gap-1 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700"
                       >
                         <MapPin className="h-3.5 w-3.5 text-rose-500" />
                         Bản đồ
@@ -838,7 +838,7 @@ export function TodayView({
                     {phone ? (
                       <a
                         href={`tel:${phone}`}
-                        className="flex h-10 items-center justify-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-extrabold text-emerald-800"
+                        className="flex min-h-11 items-center justify-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-extrabold text-emerald-800"
                       >
                         <Phone className="h-3.5 w-3.5" />
                         Gọi
@@ -847,7 +847,7 @@ export function TodayView({
                       <button
                         type="button"
                         onClick={() => handleAddToCalendar(up.job)}
-                        className="flex h-10 items-center justify-center gap-1 rounded-xl border border-sky-200 bg-sky-50 text-xs font-bold text-sky-800"
+                        className="flex min-h-11 items-center justify-center gap-1 rounded-xl border border-sky-200 bg-sky-50 text-xs font-bold text-sky-800"
                       >
                         <CalendarPlus className="h-3.5 w-3.5" />
                         Lịch
@@ -1199,7 +1199,7 @@ export function TodayView({
                       notes: `Kiểm tra màng RO (${al.health.warningDetail || ''})`,
                     })
                   }
-                  className="shrink-0 rounded-xl bg-cyan-600 px-2.5 py-1.5 text-[11px] font-extrabold text-white active:bg-cyan-700"
+                  className="min-h-11 shrink-0 rounded-xl bg-cyan-600 px-3 py-2 text-xs font-extrabold text-white active:bg-cyan-700"
                 >
                   Tạo việc
                 </button>
@@ -1250,7 +1250,7 @@ export function TodayView({
                       notes: `Kiểm tra/thay cụm lõi chức năng (TDS sau chức năng ${al.health.latestFunctional?.tdsAfterFunctional ?? '?'} ppm)`,
                     })
                   }
-                  className="shrink-0 rounded-xl bg-amber-500 px-2.5 py-1.5 text-[11px] font-extrabold text-white active:bg-amber-600"
+                  className="min-h-11 shrink-0 rounded-xl bg-amber-500 px-3 py-2 text-xs font-extrabold text-white active:bg-amber-600"
                 >
                   Tạo việc
                 </button>
@@ -1279,7 +1279,7 @@ export function TodayView({
               <button
                 type="button"
                 onClick={() => setShowAllRecentDone((v) => !v)}
-                className="rounded-lg bg-emerald-50 px-2.5 py-1 text-[11px] font-extrabold text-emerald-700"
+                className="min-h-11 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-extrabold text-emerald-700"
               >
                 {showAllRecentDone ? 'Thu gọn' : `Xem hết (${recentlyCompleted.length})`}
               </button>
@@ -1335,7 +1335,7 @@ export function TodayView({
                       <button
                         type="button"
                         onClick={() => onOpenQuickJob({ jobId: item.job.id })}
-                        className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 active:bg-slate-100"
+                        className="min-h-11 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 active:bg-slate-100"
                       >
                         Mở việc
                       </button>
@@ -1343,7 +1343,7 @@ export function TodayView({
                         <button
                           type="button"
                           onClick={() => onOpenApartment(item.job.apartmentId)}
-                          className="rounded-xl bg-sky-600 px-2.5 py-1.5 text-[11px] font-extrabold text-white active:bg-sky-700"
+                          className="min-h-11 rounded-xl bg-sky-600 px-3 py-2 text-xs font-extrabold text-white active:bg-sky-700"
                         >
                           Mở căn
                         </button>
@@ -1402,7 +1402,7 @@ export function TodayView({
           <button
             type="button"
             onClick={onOpenSchedule}
-            className="flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-sky-100 px-3 text-xs font-extrabold text-sky-800 active:bg-sky-200"
+            className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl bg-sky-100 px-3 text-xs font-extrabold text-sky-800 active:bg-sky-200"
           >
             <CalendarDays className="h-4 w-4" />
             Lịch ({dashboard.scheduledToday.length + dashboard.scheduledTomorrow.length + dashboard.scheduledOther.length})
@@ -1635,7 +1635,7 @@ export function TodayView({
               <button
                 type="button"
                 onClick={() => setShowStoppedModal(false)}
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-slate-600"
+                className="flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-600"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -1673,7 +1673,7 @@ export function TodayView({
                       <button
                         type="button"
                         onClick={() => handleReopen(item.cycleId)}
-                        className="flex h-10 shrink-0 items-center gap-1 rounded-xl border border-sky-200 bg-white px-3 text-xs font-bold text-sky-700 active:bg-sky-50"
+                        className="flex min-h-11 shrink-0 items-center gap-1 rounded-xl border border-sky-200 bg-white px-3 text-xs font-bold text-sky-700 active:bg-sky-50"
                       >
                         <RotateCcw className="h-3.5 w-3.5" />
                         Nhắc lại

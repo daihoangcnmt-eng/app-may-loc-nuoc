@@ -106,5 +106,35 @@ console.log('\n=== MỤC 3: Siết test bằng fixture schema chuẩn duy nhất
   );
 }
 
+console.log('\n=== MỤC 4: Giữ nháp Form việc, nút >= 44px & navigator.storage.persist() ===');
+{
+  const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  const storageSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/utils/storage.ts'), 'utf8');
+  const aptViewSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/ApartmentsView.tsx'), 'utf8');
+  const todaySrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/TodayView.tsx'), 'utf8');
+  const formSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/QuickJobForm.tsx'), 'utf8');
+
+  check(
+    'App.tsx giữ nguyên QuickJobForm mounted (jobFormKeepAlive) khi mở Cài đặt từ QR & có nút Quay lại Form việc',
+    appSrc.includes('jobFormKeepAlive') &&
+      appSrc.includes('returnToNewJobFromSettings') &&
+      appSrc.includes('Quay lại Form việc đang nhập'),
+    'Thiếu cơ chế giữ nháp Form việc khi sang Cài đặt'
+  );
+  check(
+    'App.tsx gọi requestPersistentStorage() khi mở app và storage.ts gọi navigator.storage.persist()',
+    appSrc.includes('requestPersistentStorage()') &&
+      storageSrc.includes('navigator.storage.persist()'),
+    'Thiếu gọi navigator.storage.persist() khi mở app'
+  );
+  check(
+    'Hôm nay, Form việc, Căn hộ đã nâng các nút chính lên min-h-11 / h-11 (>= 44px)',
+    aptViewSrc.includes('min-h-11') &&
+      todaySrc.includes('min-h-11') &&
+      formSrc.includes('min-h-11'),
+    'Chưa thấy min-h-11 ở một trong 3 màn chính'
+  );
+}
+
 console.log(`\nKẾT QUẢ TEST 7A: ${passed} PASS / ${failed} FAIL`);
 if (failed > 0) process.exit(1);

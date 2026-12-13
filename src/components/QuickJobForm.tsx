@@ -1306,7 +1306,7 @@ export function QuickJobForm({
         <button
           type="button"
           onClick={onCancel}
-          className="flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700 active:bg-slate-50"
+          className="flex min-h-11 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700 active:bg-slate-50"
         >
           <ArrowLeft className="h-4 w-4" />
           Quay lại
@@ -1321,7 +1321,7 @@ export function QuickJobForm({
               <button
                 type="button"
                 onClick={() => setAptMode('existing')}
-                className={`rounded-lg px-2.5 py-1.5 ${
+                className={`min-h-11 rounded-lg px-3 py-2 ${
                   aptMode === 'existing' ? 'bg-white text-sky-700 shadow-xs' : 'text-slate-500'
                 }`}
               >
@@ -1330,7 +1330,7 @@ export function QuickJobForm({
               <button
                 type="button"
                 onClick={() => setAptMode('new')}
-                className={`rounded-lg px-2.5 py-1.5 ${
+                className={`min-h-11 rounded-lg px-3 py-2 ${
                   aptMode === 'new' ? 'bg-white text-sky-700 shadow-xs' : 'text-slate-500'
                 }`}
               >
@@ -1371,7 +1371,7 @@ export function QuickJobForm({
                       setSelectedContactId('');
                       setRepeatRefDecision('pending');
                     }}
-                    className="rounded-xl bg-white px-2.5 py-1.5 text-xs font-bold text-slate-600 border border-slate-200"
+                    className="min-h-11 rounded-xl bg-white px-3 py-2 text-xs font-bold text-slate-600 border border-slate-200"
                   >
                     Đổi căn
                   </button>
@@ -1444,7 +1444,7 @@ export function QuickJobForm({
                       <button
                         type="button"
                         onClick={() => setMachineModal({ mode: 'edit', machine: selectedMachine })}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-bold text-slate-700 active:bg-slate-100"
+                        className="inline-flex min-h-11 items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 active:bg-slate-100"
                       >
                         <Pencil className="h-3 w-3" />
                         Sửa máy
@@ -1498,7 +1498,7 @@ export function QuickJobForm({
                       <button
                         type="button"
                         onClick={() => setMachineModal({ mode: 'edit', machine: selectedMachine })}
-                        className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-amber-600 text-xs font-extrabold text-white shadow-2xs active:bg-amber-700"
+                        className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-amber-600 text-xs font-extrabold text-white shadow-2xs active:bg-amber-700"
                       >
                         <Pencil className="h-3.5 w-3.5" />
                         Bổ sung thông tin máy
@@ -1518,7 +1518,7 @@ export function QuickJobForm({
                   key={proj}
                   type="button"
                   onClick={() => setNewProject(proj)}
-                  className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold ${
+                  className={`min-h-11 shrink-0 rounded-full px-3.5 py-2 text-xs font-bold ${
                     newProject === proj
                       ? 'bg-sky-600 text-white'
                       : 'border border-slate-200 bg-slate-50 text-slate-600'
@@ -1794,7 +1794,7 @@ export function QuickJobForm({
             <button
               type="button"
               onClick={() => setShowMatPicker(true)}
-              className="flex h-9 items-center gap-1 rounded-xl bg-sky-50 px-3 text-xs font-extrabold text-sky-700 border border-sky-200 active:bg-sky-100"
+              className="flex min-h-11 items-center gap-1 rounded-xl bg-sky-50 px-3 text-xs font-extrabold text-sky-700 border border-sky-200 active:bg-sky-100"
             >
               <Plus className="h-4 w-4" />
               Thêm vật tư
@@ -1819,7 +1819,7 @@ export function QuickJobForm({
                     <button
                       type="button"
                       onClick={() => updateItemQty(idx, -1)}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700"
+                      className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700"
                     >
                       {it.quantity === 1 ? <Trash2 className="h-3.5 w-3.5 text-rose-500" /> : <Minus className="h-3.5 w-3.5" />}
                     </button>
@@ -1827,7 +1827,7 @@ export function QuickJobForm({
                     <button
                       type="button"
                       onClick={() => updateItemQty(idx, 1)}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700"
+                      className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700"
                     >
                       <Plus className="h-3.5 w-3.5" />
                     </button>
@@ -2031,7 +2031,7 @@ export function QuickJobForm({
                         else if (rg.platform === 'facebook') setSource('fb_tu_nhan');
                       }
                     }}
-                    className={`rounded-xl px-2.5 py-1 text-[11px] font-extrabold ${
+                    className={`min-h-11 rounded-xl px-3 py-2 text-xs font-extrabold ${
                       selected
                         ? 'bg-sky-600 text-white'
                         : 'border border-sky-200 bg-white text-sky-900 active:bg-sky-100'
@@ -2450,7 +2450,7 @@ export function QuickJobForm({
                   <button
                     type="button"
                     onClick={() => setShowQrModal(true)}
-                    className="flex items-center gap-1 rounded-xl bg-sky-600 px-3 py-1.5 text-[11px] font-extrabold text-white active:bg-sky-700"
+                    className="flex min-h-11 items-center gap-1 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-extrabold text-white active:bg-sky-700"
                   >
                     <QrCode className="h-3.5 w-3.5" />
                     QR chuyển khoản
@@ -2715,7 +2715,7 @@ export function QuickJobForm({
                 disabled={tdsAiBusy || !getAiAvailability(settings, 'tds_reader').available}
                 onClick={() => setShowTdsSlotPicker((v) => !v)}
                 title={getAiAvailability(settings, 'tds_reader').reason}
-                className="flex items-center gap-1 rounded-xl bg-cyan-600 px-2.5 py-1.5 text-[11px] font-extrabold text-white active:bg-cyan-700 disabled:opacity-45"
+                className="flex min-h-11 items-center gap-1 rounded-xl bg-cyan-600 px-3 py-2 text-xs font-extrabold text-white active:bg-cyan-700 disabled:opacity-45"
               >
                 {tdsAiBusy ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2860,7 +2860,7 @@ export function QuickJobForm({
               <button
                 type="button"
                 onClick={() => setShowTroubleshooter(true)}
-                className="flex items-center gap-1 rounded-xl bg-amber-500 px-2.5 py-1.5 text-[11px] font-extrabold text-white active:bg-amber-600"
+                className="flex min-h-11 items-center gap-1 rounded-xl bg-amber-500 px-3 py-2 text-xs font-extrabold text-white active:bg-amber-600"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 Chẩn đoán AI
@@ -3100,7 +3100,7 @@ export function QuickJobForm({
               <button
                 type="button"
                 onClick={() => setShowMatPicker(false)}
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-slate-600"
+                className="flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-600"
               >
                 <X className="h-5 w-5" />
               </button>
