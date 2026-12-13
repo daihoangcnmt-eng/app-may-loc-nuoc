@@ -1342,6 +1342,62 @@ console.log('\n=== LỖI 6: Gói dịch vụ nhiều dòng vật tư ("Thay full
   );
 }
 
+// =========================================================================
+// LỖI 7 (NHỎ) – THÔNG BÁO CHƯA CÀI TÀI KHOẢN NGÂN HÀNG MỞ THẲNG VIETQR
+// =========================================================================
+console.log('\n=== LỖI 7: Nút mở thẳng Cài đặt → Tài khoản nhận tiền (VietQR) khi bấm QR ===');
+{
+  const quickJobSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/QuickJobForm.tsx'),
+    'utf8'
+  );
+  const appSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/App.tsx'),
+    'utf8'
+  );
+  const vietQrSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/VietQrModal.tsx'),
+    'utf8'
+  );
+  const settingsSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/SettingsView.tsx'),
+    'utf8'
+  );
+
+  const quickJobHasBankShortcut =
+    /<VietQrModal[\s\S]*?onOpenBankSettings=\{[\s\S]*?onOpenSettingsSection\?\.\('bank'\)/.test(
+      quickJobSrc
+    ) ||
+    /<VietQrModal[\s\S]*?onOpenBankSettings=\{[\s\S]*?onOpenSettingsSection\('bank'\)/.test(
+      quickJobSrc
+    );
+
+  const receivablesHasBankShortcut =
+    /<ReceivablesView[\s\S]*?onOpenBankSettings=\{\(\) => openSettingsSection\('bank'\)\}/.test(
+      appSrc
+    );
+
+  const settingsSupportsBankFocus =
+    settingsSrc.includes("focusSection.section === 'bank'") &&
+    settingsSrc.includes('setShowBankEditor(true)') &&
+    settingsSrc.includes('id="settings-bank-vietqr"');
+
+  const modalRendersButton =
+    vietQrSrc.includes('Chưa cài đặt tài khoản ngân hàng nhận tiền') &&
+    vietQrSrc.includes('onOpenBankSettings()');
+
+  check(
+    'QuickJobForm truyền onOpenBankSettings mở thẳng Cài đặt → Tài khoản nhận tiền (VietQR) vào VietQrModal',
+    quickJobHasBankShortcut,
+    'QuickJobForm chưa truyền onOpenBankSettings cho VietQrModal'
+  );
+  check(
+    'ReceivablesView (App.tsx) mở thẳng mục Tài khoản nhận tiền (VietQR) thay vì chỉ đóng subView',
+    receivablesHasBankShortcut && settingsSupportsBankFocus && modalRendersButton,
+    `receivables=${receivablesHasBankShortcut}, settings=${settingsSupportsBankFocus}, modal=${modalRendersButton}`
+  );
+}
+
 console.log(`\n========================================`);
 console.log(`KẾT QUẢ TEST 6D.1: ${passed} PASS / ${failed} FAIL`);
 console.log(`========================================`);

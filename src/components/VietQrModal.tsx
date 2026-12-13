@@ -187,8 +187,8 @@ export function VietQrModal({
                   }}
                   className="inline-flex items-center gap-2 rounded-xl bg-sky-500 px-4 py-2.5 text-sm font-bold text-white"
                 >
-                  <Settings className="h-4 w-4" />
-                  Mở Cài đặt ngân hàng
+                  <Settings className="h-4 w-4 shrink-0" />
+                  Mở Cài đặt → Tài khoản nhận tiền (VietQR)
                 </button>
               )}
             </div>

@@ -3028,6 +3028,11 @@ export function QuickJobForm({
               }
               onNotify('Đã ghi nhận "Đã chuyển khoản" — bấm Lưu để hoàn tất!');
             }}
+            onOpenBankSettings={
+              onOpenSettingsSection
+                ? () => onOpenSettingsSection('bank')
+                : undefined
+            }
             onClose={() => setShowQrModal(false)}
             onNotify={onNotify}
           />

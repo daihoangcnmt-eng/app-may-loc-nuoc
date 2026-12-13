@@ -525,7 +525,7 @@ export default function App() {
             onOpenQuickJob={(prefill) =>
               openQuickJob(prefill, { tab: 'more', moreSubView: 'receivables' })
             }
-            onOpenBankSettings={() => setMoreSubView(null)}
+            onOpenBankSettings={() => openSettingsSection('bank')}
             onNotify={notify}
           />
         ) : activeTab === 'more' && moreSubView === 'review' ? (
