@@ -183,7 +183,7 @@ export function buildCareList(params: {
       job,
       effectiveRole: role,
       defaultMessage,
-      aiContextSummary: `Khách ${ten} (${role === 'chu_nha' ? 'Chủ nhà' : 'Khách thuê'}), căn ${unitLabel}, ${isBuyMachine ? 'đang quan tâm mua máy lọc nước mới' : 'đã hỏi giá dịch vụ thay lõi/sửa máy'} từ ngày ${formatDateVN(job.contactDate)} (ghi chú: ${job.notes || 'không'}). Viết tin hỏi thăm nhẹ nhàng, không ép mua.`,
+      aiContextSummary: `Khách ${ten} (${role === 'chu_nha' ? 'Chủ nhà' : 'Khách thuê'}), căn ${unitLabel}, ${isBuyMachine ? 'đang quan tâm mua máy lọc nước mới' : 'đã hỏi giá dịch vụ thay lõi/sửa máy'} từ ngày ${formatDateVN(job.contactDate)}. Viết tin hỏi thăm nhẹ nhàng, không ép mua.`,
     });
   }
 

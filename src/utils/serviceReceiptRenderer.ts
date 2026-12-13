@@ -8,6 +8,7 @@ import type {
   JobPhoto,
   Machine,
 } from '../types/models.ts';
+import { DEFAULT_MATERIALS } from '../data/defaultCatalog.ts';
 import { evaluateMachineCoreDue } from './dueEngine.ts';
 import {
   CORE_GROUP_LABELS,
@@ -63,6 +64,183 @@ export interface NextDueLine {
   isEstimated: boolean;
 }
 
+/** Chuẩn hóa chuỗi để so khớp tên vật tư (không dấu, chữ thường, gọn khoảng trắng) */
+function normalizeMaterialMatchText(raw: string): string {
+  return (raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const BARE_BRAND_TOKENS = new Set([
+  'karofi',
+  'kangaroo',
+  'sunhouse',
+  'mutoshi',
+  'aqua',
+  'hoa phat',
+  'livotec',
+  'ro',
+  'may',
+  'loi',
+]);
+
+const DISTINCTIVE_MATERIAL_TOKENS = [
+  'filmtec',
+  'filmtech',
+  'purifim',
+  'smax pro',
+  'smax hp6 0',
+  'smax hp6 2',
+  'hp6 0',
+  'hp6 2',
+  'hp60',
+  'hp62',
+  't33',
+  'hydrogen',
+  'nano ag',
+  'uf han quoc',
+  'van ap cao',
+  'van ap thap',
+  'van dien tu',
+  'van flow',
+  'van 1 chieu',
+  'van khoa',
+  'van nguon',
+  'vo mang ro',
+  'voi inox',
+  'binh ap',
+  'bon nong',
+  'cut giam',
+  'co noi',
+  'duo 1 2 3',
+  'thuong 1 2 3',
+  'duc 1 2 3',
+  '5 6 7 8 9',
+  '5 6 7 8',
+  '5 9',
+  '5 10',
+];
+
+function sentenceHasMoneyMention(sentence: string): boolean {
+  const s = sentence || '';
+  // Số kèm đơn vị tiền tệ (đ, ₫, vnđ, vnd, đồng)
+  if (/\d[\d.,]*\s*(?:đ|₫|vnđ|vnd|đồng)(?![a-zà-ỹ0-9])/i.test(s)) return true;
+  // Số kèm đơn vị tiền tiếng Việt (150k, 300 nghìn, 1,2 triệu, 2 lít, 1 củ)
+  if (/\b\d+(?:[.,]\d+)?\s*(?:k|nghìn|nghin|ngàn|ngan|triệu|trieu|tr|củ|cu|lít|lit)(?![a-zà-ỹ0-9])/i.test(s)) {
+    return true;
+  }
+  // Số có dấu phân cách hàng nghìn (vd 123.457, 300.000, 1,200,000)
+  if (/\b\d{1,3}(?:[.,]\d{3})+\b/.test(s)) return true;
+  // Từ khóa giá/tiền/vốn/lãi/hoa hồng đi kèm con số
+  if (/(?:giá|tiền|phí|vốn|lãi|chi\s*phí|hoa\s*hồng|thu\s*khách)\s*[:=]?\s*\d/i.test(s)) return true;
+  return false;
+}
+
+function splitSentencesPreserveNumbers(text: string): string[] {
+  const sentences: string[] = [];
+  let cur = '';
+  const trimmed = (text || '').trim();
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (ch === '\n' || ch === '\r') {
+      if (cur.trim()) sentences.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += ch;
+    if (ch === '.' || ch === '!' || ch === '?') {
+      const prev = i > 0 ? trimmed[i - 1] : '';
+      const next = i + 1 < trimmed.length ? trimmed[i + 1] : '';
+      // Không tách dấu chấm nằm giữa 2 chữ số (vd 123.457đ, HP6.0)
+      const isDotBetweenDigits = ch === '.' && /\d/.test(prev) && /\d/.test(next);
+      if (!isDotBetweenDigits && (!next || /\s/.test(next))) {
+        if (cur.trim()) sentences.push(cur.trim());
+        cur = '';
+      }
+    }
+  }
+  if (cur.trim()) sentences.push(cur.trim());
+  return sentences;
+}
+
+/**
+ * Hậu kiểm nhận xét AI trên Phiếu dịch vụ (Chặng 6D.1):
+ * - Bỏ câu có chứa số tiền / giá cả.
+ * - Bỏ câu có nhắc tên vật tư KHÔNG có trong danh sách vật tư đã lưu của việc.
+ * - Giữ tối đa 2 câu sạch về tình trạng máy.
+ */
+export function sanitizeReceiptAiComment(
+  comment: string | undefined,
+  options?: {
+    jobItemNames?: string[];
+    catalogMaterialNames?: string[];
+  }
+): string {
+  const raw = (comment || '').trim();
+  if (!raw) return '';
+
+  const allowedNorms = (options?.jobItemNames ?? [])
+    .map(normalizeMaterialMatchText)
+    .filter(Boolean);
+
+  const isCoveredByJob = (needle: string): boolean => {
+    if (!needle) return false;
+    return allowedNorms.some((a) => a.includes(needle) || needle.includes(a));
+  };
+
+  // Gom toàn bộ tên vật tư từ danh mục thật + mặc định để phát hiện vật tư AI bịa / không có trong việc
+  const allCatalogNames = Array.from(
+    new Set([
+      ...DEFAULT_MATERIALS.map((m) => m.name),
+      ...(options?.catalogMaterialNames ?? []),
+    ])
+  );
+
+  const forbiddenPhrases = new Set<string>();
+  for (const name of allCatalogNames) {
+    const norm = normalizeMaterialMatchText(name);
+    if (!norm || norm.length < 4 || BARE_BRAND_TOKENS.has(norm)) continue;
+    if (isCoveredByJob(norm)) continue;
+    forbiddenPhrases.add(norm);
+    // Thêm biến thể bỏ tiền tố chung ("loi ", "bo ", "cum ", "mang ") nếu vẫn đủ đặc trưng
+    const stripped = norm.replace(/^(?:loi|bo|cum|mang)\s+/, '').trim();
+    if (stripped.length >= 4 && !BARE_BRAND_TOKENS.has(stripped) && !isCoveredByJob(stripped)) {
+      forbiddenPhrases.add(stripped);
+    }
+  }
+  for (const tok of DISTINCTIVE_MATERIAL_TOKENS) {
+    if (!isCoveredByJob(tok)) {
+      forbiddenPhrases.add(tok);
+    }
+  }
+
+  const sentences = splitSentencesPreserveNumbers(raw);
+  const kept: string[] = [];
+
+  for (const sent of sentences) {
+    if (sentenceHasMoneyMention(sent)) continue;
+    const normSent = ` ${normalizeMaterialMatchText(sent)} `;
+    let mentionsWrongMaterial = false;
+    for (const phrase of forbiddenPhrases) {
+      if (normSent.includes(` ${phrase} `)) {
+        mentionsWrongMaterial = true;
+        break;
+      }
+    }
+    if (mentionsWrongMaterial) continue;
+    kept.push(sent);
+    if (kept.length >= 2) break;
+  }
+
+  return kept.join(' ').trim();
+}
+
 export interface ServiceReceiptModel {
   shopName: string;
   shopPhone: string;
@@ -114,6 +292,8 @@ export function buildServiceReceiptModel(params: {
   recipientMode: ReceiptRecipientMode;
   hidePrice: boolean;
   aiComment?: string;
+  /** Danh sách tên vật tư trong danh mục hiện có để hậu kiểm câu AI không nhắc nhầm vật tư khác */
+  catalogMaterialNames?: string[];
   todayISO?: string;
 }): ServiceReceiptModel {
   const { job, apartment, machine, settings, recipientMode, hidePrice } = params;
@@ -151,13 +331,11 @@ export function buildServiceReceiptModel(params: {
 
   const replacedCoreLabels = (job.coreGroupsReplaced ?? []).map((cg) => CORE_GROUP_LABELS[cg] || cg);
 
+  // Danh sách vật tư CHỈ lấy từ vật tư đã lưu trong việc đó; TUYỆT ĐỐI không in đơn giá nhập/refPrice từng món
   const replacedItems = (job.items ?? []).map((it) => ({
     name: it.name,
     quantity: Math.max(1, it.quantity || 1),
-    priceText:
-      !hidePrice && it.refPrice > 0
-        ? formatMoney(it.refPrice * Math.max(1, it.quantity || 1))
-        : undefined,
+    priceText: undefined as string | undefined,
   }));
 
   // Tính ngày thay dự kiến lần sau từ dueEngine (đảm bảo bao gồm chính job hiện tại!)
@@ -255,8 +433,12 @@ export function buildServiceReceiptModel(params: {
     tdsFunctionalAbnormal: tdsAssessment.functionalAbnormal,
     tdsFunctionalNote: tdsAssessment.functionalNote,
     tdsAssessmentSummary: tdsAssessment.summaryLine,
-    aiComment: params.aiComment?.trim() || undefined,
-    notes: job.notes?.trim() || undefined,
+    aiComment:
+      sanitizeReceiptAiComment(params.aiComment, {
+        jobItemNames: replacedItems.map((i) => i.name),
+        catalogMaterialNames: params.catalogMaterialNames,
+      }) || undefined,
+    notes: undefined,
   };
 }
 
@@ -554,12 +736,6 @@ export async function renderServiceReceiptImageBlob(params: {
         ctx.fillStyle = '#0f172a';
         ctx.font = '600 19px system-ui, -apple-system, sans-serif';
         ctx.fillText(`• ${it.name} (x${it.quantity})`, PAD + 20, cy);
-        if (it.priceText && !model.hidePrice) {
-          ctx.textAlign = 'right';
-          ctx.fillStyle = '#334155';
-          ctx.fillText(it.priceText, W - PAD - 20, cy);
-          ctx.textAlign = 'left';
-        }
         cy += 30;
       }
     } else if (model.replacedCoreLabels.length > 0) {

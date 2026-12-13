@@ -17,6 +17,7 @@ import { buildDomainDictionarySlice } from './domainDictionary';
 import { normalizeAliasKey } from './moneyParserVN';
 import { computeInventorySnapshot } from '../utils/inventoryEngine';
 import { formatDefaultCoreMaterialsForPrompt } from '../utils/defaultCoreMaterials';
+import { sanitizeReceiptAiComment } from '../utils/serviceReceiptRenderer';
 import {
   canRunMorningBriefingAI,
   MORNING_BRIEFING_FEATURE,
@@ -783,7 +784,8 @@ export async function runTdsReaderAI(params: {
 // =========================================================================
 export async function runReceiptCommentAI(params: {
   machineLabel: string;
-  replacedSummary: string;
+  replacedSummary?: string;
+  jobItemNames?: string[];
   tdsAssessmentText?: string;
   tdsNeedsRoCheck?: boolean;
   tdsFunctionalAbnormal?: boolean;
@@ -792,7 +794,10 @@ export async function runReceiptCommentAI(params: {
 }): Promise<ReceiptCommentResult> {
   const provider = params.provider ?? defaultAiProvider;
   const { settings, apiKey, model } = await getAiRuntimeConfig(false);
-  const learningExamples = await db.aiLearningExamples.filter((x) => !x.deleted).toArray();
+  const [learningExamples, materials] = await Promise.all([
+    db.aiLearningExamples.filter((x) => !x.deleted).toArray(),
+    db.materials.filter((x) => !x.deleted).toArray(),
+  ]);
 
   const domainContext = buildDomainDictionarySlice('receipt_comment', {
     businessProfile: settings.businessProfile,
@@ -801,11 +806,9 @@ export async function runReceiptCommentAI(params: {
   });
   const prompt = buildReceiptCommentPrompt({
     machineLabel: params.machineLabel,
-    replacedSummary: params.replacedSummary,
     tdsAssessmentText: params.tdsAssessmentText,
     tdsNeedsRoCheck: params.tdsNeedsRoCheck,
     tdsFunctionalAbnormal: params.tdsFunctionalAbnormal,
-    notes: params.notes,
     domainContext,
   });
 
@@ -818,7 +821,10 @@ export async function runReceiptCommentAI(params: {
       temperature: 0.3,
     });
     const parsed = validateReceiptCommentJSON(res.json);
-    parsed.comment = cleanMessageText(parsed.comment);
+    parsed.comment = sanitizeReceiptAiComment(cleanMessageText(parsed.comment), {
+      jobItemNames: params.jobItemNames,
+      catalogMaterialNames: materials.map((m) => m.name),
+    });
     appendAiCallLog({
       feature: 'receipt_comment',
       model: res.modelUsed,

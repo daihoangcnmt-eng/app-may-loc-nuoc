@@ -716,7 +716,6 @@ export function findUnverifiedPricesInReply(
   for (const m of catalog.materials) {
     if (!m.deleted) {
       if (m.refPrice > 0) allowed.add(m.refPrice);
-      if (m.importPrice > 0) allowed.add(m.importPrice);
     }
   }
   for (const mp of catalog.machineProducts) {

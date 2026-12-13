@@ -1,0 +1,488 @@
+/**
+ * Bộ kiểm thử tái hiện & xác minh Chặng 6D.1 (sửa 7 lỗi sau test thực tế trên điện thoại)
+ * Chạy bằng: node scripts/test-stage6d1.mjs
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import XLSX from 'xlsx';
+
+import {
+  DEFAULT_MATERIALS,
+  DEFAULT_PACKAGES,
+  DEFAULT_SETTINGS,
+  DEFAULT_SOCIAL_HOLIDAYS,
+  DEFAULT_TEMPLATES,
+} from '../src/data/defaultCatalog.ts';
+import { parseExcelWorkbook } from '../src/utils/excelImporter.ts';
+import {
+  buildServiceReceiptModel,
+  buildServiceReceiptSummaryText,
+} from '../src/utils/serviceReceiptRenderer.ts';
+import {
+  buildCustomerViewModel,
+  buildCustomerViewPlainText,
+} from '../src/utils/visualHistoryEngine.ts';
+import { buildOfflineSocialProposal } from '../src/utils/socialPostEngine.ts';
+import {
+  buildSocialProposalAiPrompt,
+  validateAndBuildProposalFromAiJson,
+} from '../src/ai/socialPostAiPure.ts';
+import {
+  buildCareMessagePrompt,
+  buildCustomerChatPrompt,
+  buildMessageRewritePrompt,
+  buildReceiptCommentPrompt,
+} from '../src/ai/prompts.ts';
+import { buildDomainDictionarySlice } from '../src/ai/domainDictionary.ts';
+import { findUnverifiedPricesInReply } from '../src/ai/schemas.ts';
+import { composeMessageForDueItem } from '../src/utils/messaging.ts';
+import { buildCareList } from '../src/utils/careListEngine.ts';
+import { buildReferrerCommissionStatement } from '../src/utils/commissionStatement.ts';
+import { buildDefaultTransferNote, buildVietQRPayload } from '../src/utils/vietqr.ts';
+import { computeTodayDashboard } from '../src/utils/dueEngine.ts';
+
+let passed = 0;
+let failed = 0;
+
+function check(label, cond, detail = '') {
+  if (cond) {
+    passed++;
+    console.log(`  [PASS] ${label}`);
+  } else {
+    failed++;
+    console.error(`  [FAIL] ${label}${detail ? ` — ${detail}` : ''}`);
+  }
+}
+
+// Nạp dữ liệu THẬT từ file Excel thật (danh mục vật tư thật + tồn đầu kỳ thật)
+const excelPath = path.resolve(process.cwd(), 'QUẢN LÝ CÔNG VIỆC KINH DOANH MÁY LỌC NƯỚC.xlsx');
+if (!fs.existsSync(excelPath)) {
+  console.error('Thiếu file Excel thật:', excelPath);
+  process.exit(1);
+}
+const excelBuf = fs.readFileSync(excelPath);
+const wb = XLSX.read(excelBuf, { type: 'buffer', cellFormula: true, cellDates: false });
+const realExcel = parseExcelWorkbook(wb, DEFAULT_MATERIALS);
+const realMaterials = [...DEFAULT_MATERIALS, ...realExcel.newMaterials];
+
+console.log(`Đã nạp dữ liệu Excel thật: ${realExcel.jobs.length} việc, ${realMaterials.length} vật tư (${realExcel.newMaterials.length} vật tư từ Sheet 3).`);
+
+// =========================================================================
+// LỖI 1 (NGHIÊM TRỌNG) – PHIẾU DỊCH VỤ LỘ GIÁ NHẬP & SAI VẬT TƯ + RÀ TOÀN BỘ ĐẦU RA GỬI KHÁCH
+// =========================================================================
+console.log('\n=== LỖI 1: Phiếu dịch vụ không lộ giá nhập/sai vật tư & rà toàn bộ đầu ra gửi khách ===');
+{
+  const SENTINEL_IMPORT = 123457;
+  const SENTINEL_REF = 145678;
+  const SENTINEL_PROFIT = 226543;
+  const SENTINEL_DEALER = 4123457;
+  const COLLECTED = 350000;
+
+  const hasSentinel = (text) =>
+    text.includes('123457') ||
+    text.includes('123.457') ||
+    text.includes('123,457') ||
+    text.includes('123,5k') ||
+    text.includes('4123457') ||
+    text.includes('4.123.457');
+
+  const matWithSentinel = {
+    ...(realMaterials.find((m) => m.id === 'mat_tho_karofi_duo') || realMaterials[0]),
+    importPrice: SENTINEL_IMPORT,
+    refPrice: SENTINEL_REF,
+  };
+  const testMaterials = realMaterials.map((m) =>
+    m.id === matWithSentinel.id ? matWithSentinel : m
+  );
+
+  const apt = {
+    id: 'apt-leak-1',
+    project: 'Rivana',
+    unitCode: 'A2.10.05',
+    normalizedUnitCode: 'A2.10.05',
+    detailAddress: 'A2.10.05 Rivana',
+    ownerContactId: 'ct-leak-1',
+    occupancyHistory: [{ contactId: 'ct-leak-1', role: 'chu_nha', isCurrent: true }],
+    notes: `Ghi chú nội bộ: giá vốn ${SENTINEL_IMPORT}đ, khách hay so giá`,
+    manualTags: ['khach_so_gia'],
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z',
+  };
+  const ct = {
+    id: 'ct-leak-1',
+    name: 'Nguyễn Minh Quân',
+    phone: '0909111222',
+    source: 'nguoi_gioi_thieu',
+    role: 'chu_nha',
+    referrerId: 'ref-leak-1',
+    notes: `Ghi chú nội bộ: vốn 123.457đ`,
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z',
+  };
+  const ref = {
+    id: 'ref-leak-1',
+    name: 'Chị Uyên',
+    customCommissionType: 'fixed',
+    customCommissionValue: 45000,
+    createdAt: '2026-01-01T00:00:00Z',
+  };
+  const mac = {
+    id: 'mac-leak-1',
+    apartmentId: apt.id,
+    brand: 'Karofi',
+    model: 'KAQ-U95',
+    machineType: 'ro_de_gam',
+    coreCount: 10,
+    purchaseDate: { isoDate: '2024-01-01', precision: 'exact' },
+    notes: `Nội bộ vốn ${SENTINEL_IMPORT}đ`,
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z',
+  };
+  const job = {
+    id: 'job-leak-1',
+    apartmentId: apt.id,
+    machineId: mac.id,
+    contactId: ct.id,
+    contactDate: '2026-12-10',
+    executionDate: '2026-12-10',
+    serviceTypes: ['thay_loi'],
+    items: [
+      {
+        materialId: matWithSentinel.id,
+        name: matWithSentinel.name,
+        group: 'loi_tho',
+        quantity: 1,
+        importPrice: SENTINEL_IMPORT,
+        refPrice: SENTINEL_REF,
+      },
+    ],
+    totalCost: SENTINEL_IMPORT,
+    totalRefPrice: SENTINEL_REF,
+    collectedAmount: COLLECTED,
+    referrerId: ref.id,
+    commissionAmount: 45000,
+    commissionStatus: 'chua_tra',
+    profit: SENTINEL_PROFIT,
+    status: 'da_xong',
+    paymentStatus: 'chua_thu',
+    coreGroupsReplaced: ['loi_tho'],
+    tdsFeed: 140,
+    tdsAfterRo: 12,
+    tdsAfterFunctional: 38,
+    notes: `Ghi chú nội bộ: nhập ${SENTINEL_IMPORT}đ (123.457đ), lãi ${SENTINEL_PROFIT}đ`,
+    createdAt: '2026-12-10T08:00:00Z',
+    updatedAt: '2026-12-10T08:00:00Z',
+  };
+  const settings = {
+    ...DEFAULT_SETTINGS,
+    businessProfile: {
+      displayName: 'Hoàng Lọc Nước',
+      phone: '0988777666',
+      zaloPhone: '0988777666',
+      serviceArea: 'Rivana & Thuận An',
+      shortBio: 'Thợ máy lọc nước tận tâm',
+      defaultTone: 'than_thien',
+    },
+    bankAccount: {
+      bankBin: '970436',
+      bankCode: 'VCB',
+      bankName: 'Vietcombank',
+      accountNumber: '0123456789',
+      accountName: 'NGUYEN HOANG',
+    },
+  };
+
+  // 1.1 Phiếu dịch vụ: chỉ lấy vật tư từ việc, KHÔNG hiện giá gốc/refPrice từng dòng, KHÔNG lộ notes nội bộ
+  const dirtyAiComment =
+    'Đã thay màng RO Mỹ Purifim với giá 370.000đ. Giá nhập là 123.457đ. Nước sau lọc đạt 12 ppm, máy hoạt động êm ổn định.';
+  const receiptModel = buildServiceReceiptModel({
+    job,
+    apartment: apt,
+    machine: mac,
+    ownerContact: ct,
+    allJobs: [job],
+    settings,
+    recipientMode: 'chu_nha',
+    hidePrice: false,
+    aiComment: dirtyAiComment,
+    catalogMaterialNames: testMaterials.map((m) => m.name),
+    todayISO: '2026-12-10',
+  });
+  const receiptText = buildServiceReceiptSummaryText(receiptModel);
+  const receiptSerialized = JSON.stringify(receiptModel) + '\n' + receiptText;
+
+  check(
+    'Phiếu dịch vụ: vật tư chỉ lấy từ việc và KHÔNG có đơn giá nhập/refPrice trên từng dòng vật tư',
+    receiptModel.replacedItems.length === 1 &&
+      receiptModel.replacedItems[0].name === matWithSentinel.name &&
+      receiptModel.replacedItems[0].priceText === undefined &&
+      !receiptSerialized.includes('145.678') &&
+      !receiptSerialized.includes('145678'),
+    `replacedItems=${JSON.stringify(receiptModel.replacedItems)}`
+  );
+  check(
+    'Phiếu dịch vụ: tổng tiền chỉ là giá thu khách 350.000đ, KHÔNG chứa giá nhập 123.457đ hay lãi/ghi chú nội bộ',
+    receiptModel.totalAmount === COLLECTED &&
+      receiptText.includes('350.000đ') &&
+      !hasSentinel(receiptSerialized) &&
+      !receiptSerialized.includes(String(SENTINEL_PROFIT)),
+    `receiptModel.notes=${receiptModel.notes}, aiComment=${receiptModel.aiComment}`
+  );
+
+  // 1.2 Hậu kiểm AI nhận xét phiếu: bỏ câu có số tiền hoặc tên vật tư không có trong việc
+  check(
+    'Hậu kiểm AI nhận xét phiếu bỏ câu chứa tiền (370.000đ, 123.457đ) & vật tư sai (RO Mỹ Purifim), giữ câu tình trạng máy',
+    typeof receiptModel.aiComment === 'string' &&
+      !receiptModel.aiComment.includes('Purifim') &&
+      !receiptModel.aiComment.includes('370.000') &&
+      !receiptModel.aiComment.includes('123.457') &&
+      receiptModel.aiComment.includes('12 ppm') &&
+      receiptModel.aiComment.includes('êm'),
+    `aiComment="${receiptModel.aiComment}"`
+  );
+
+  // 1.3 Prompt AI nhận xét phiếu: không chứa giá vốn/ghi chú nội bộ/tên vật tư & cấm nhắc vật tư/giá
+  const receiptPrompt = buildReceiptCommentPrompt({
+    machineLabel: receiptModel.machineLabel,
+    replacedSummary: 'Karofi thường Duo 1-2-3 x1',
+    tdsAssessmentText: receiptModel.tdsAssessmentSummary,
+    tdsNeedsRoCheck: receiptModel.tdsNeedsRoCheck,
+    tdsFunctionalAbnormal: receiptModel.tdsFunctionalAbnormal,
+    notes: job.notes,
+    domainContext: '',
+  });
+  check(
+    'Prompt AI nhận xét phiếu không chứa giá vốn/ghi chú nội bộ, không nhắc vật tư & yêu cầu rõ không nhắc tên vật tư/giá',
+    !hasSentinel(receiptPrompt) &&
+      !receiptPrompt.includes('Karofi thường Duo') &&
+      /không\s+nhắc.*vật\s*tư/i.test(receiptPrompt) &&
+      /không\s+nhắc.*giá|không.*số\s*tiền/i.test(receiptPrompt),
+    `prompt snippet: ${receiptPrompt.slice(0, 350)}`
+  );
+
+  // 1.4 Test chung: KHÔNG đầu ra gửi khách/người ngoài nào chứa giá nhập đặc biệt 123.457đ / 4.123.457đ
+  const custViewModel = buildCustomerViewModel({
+    apartment: apt,
+    machines: [mac],
+    jobs: [job],
+    photos: [],
+    settings,
+    today: '2026-12-12',
+  });
+  const custViewText = buildCustomerViewPlainText(custViewModel);
+
+  const testProduct = {
+    id: 'prod-leak-1',
+    brand: 'Karofi',
+    model: 'KAD-D66',
+    fullName: 'Karofi KAD-D66 Nóng Lạnh',
+    machineType: 'nong_lanh',
+    dealerPrice: SENTINEL_DEALER,
+    sellingPrice: 6800000,
+    status: 'dang_ban',
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z',
+  };
+  const testPkg = {
+    ...DEFAULT_PACKAGES[0],
+    components: [{ materialId: matWithSentinel.id, quantity: 1 }],
+  };
+  const testGroup = {
+    id: 'grp-leak-1',
+    name: 'Cư dân Rivana',
+    platform: 'zalo',
+    url: 'https://zalo.me/g/rivana',
+    postMethod: 'share_direct',
+    enabled: true,
+    minDaysBetweenPosts: 3,
+    requirePrice: true,
+    noLinks: false,
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z',
+  };
+  const offlineSocial = buildOfflineSocialProposal({
+    todayISO: '2026-12-12',
+    groups: [testGroup],
+    products: [testProduct],
+    packages: [testPkg],
+    promotions: [],
+    holidays: DEFAULT_SOCIAL_HOLIDAYS,
+    recentHistory: [],
+    settings,
+  });
+  const socialPrompt = buildSocialProposalAiPrompt({
+    todayISO: '2026-12-12',
+    groups: [testGroup],
+    products: [testProduct],
+    packages: [testPkg],
+    promotions: [],
+    holidays: DEFAULT_SOCIAL_HOLIDAYS,
+    recentHistory: [],
+    settings,
+  });
+  const socialValidated = validateAndBuildProposalFromAiJson({
+    rawJson: {
+      tieu_de_the: 'THAY LÕI CHÍNH HÃNG',
+      noi_dung: 'Giá 300.000đ tận nhà',
+      goi_ids: [testPkg.id],
+      nhom_de_xuat: [{ group_id: testGroup.id, ly_do: 'Phù hợp' }],
+      bien_the: [
+        {
+          group_id: testGroup.id,
+          tieu_de_the: 'THAY LÕI TẠI NHÀ',
+          noi_dung: 'Thay 3 lõi chỉ 300.000đ tại Rivana, gọi 0988777666',
+        },
+      ],
+    },
+    todayISO: '2026-12-12',
+    groups: [testGroup],
+    products: [testProduct],
+    packages: [testPkg],
+    promotions: [],
+    holidays: DEFAULT_SOCIAL_HOLIDAYS,
+    recentHistory: [],
+    settings,
+  });
+
+  const dueDash = computeTodayDashboard({
+    apartments: [apt],
+    machines: [mac],
+    contacts: [ct],
+    jobs: [
+      {
+        ...job,
+        id: 'job-old-due',
+        executionDate: '2025-01-01',
+        contactDate: '2025-01-01',
+      },
+    ],
+    reminderCycles: [],
+    settings,
+    today: '2026-12-12',
+  });
+  const dueMsg = dueDash.overdueItems[0]
+    ? composeMessageForDueItem({
+        item: dueDash.overdueItems[0],
+        templates: DEFAULT_TEMPLATES,
+        packages: [testPkg],
+        materials: testMaterials,
+      }).message
+    : '';
+  const careItems = buildCareList({
+    todayISO: '2026-12-11',
+    apartments: [apt],
+    machines: [mac],
+    contacts: [ct],
+    jobs: [job],
+    reminderCycles: [],
+    templates: DEFAULT_TEMPLATES,
+    packages: [testPkg],
+    materials: testMaterials,
+    settings,
+  });
+  const chatDomain = buildDomainDictionarySlice('customer_chat_reader', {
+    materials: testMaterials,
+    packages: [testPkg],
+    machineProducts: [testProduct],
+    apartments: [apt],
+    contacts: [ct],
+    businessProfile: settings.businessProfile,
+    todayISO: '2026-12-12',
+  });
+  const chatPrompt = buildCustomerChatPrompt({
+    todayISO: '2026-12-12',
+    chatText: 'Thay 3 lõi thô bao nhiêu em?',
+    hasScreenshots: false,
+    domainContext: chatDomain,
+  });
+  const rewritePrompt = buildMessageRewritePrompt({
+    originalMessage: dueMsg || 'Chào anh/chị, đến hạn thay lõi 300.000đ ạ.',
+    style: 'lich_su',
+    domainContext: buildDomainDictionarySlice('message_rewrite', {
+      businessProfile: settings.businessProfile,
+      todayISO: '2026-12-12',
+    }),
+  });
+  const carePrompt = buildCareMessagePrompt({
+    careContext: careItems[0]?.aiContextSummary || 'Khách thay lõi',
+    defaultDraft: careItems[0]?.defaultMessage || 'Chào anh/chị',
+    roleLabel: 'Chủ nhà',
+    domainContext: buildDomainDictionarySlice('care_message_composer', {
+      businessProfile: settings.businessProfile,
+      todayISO: '2026-12-12',
+    }),
+  });
+  const commStatementOff = buildReferrerCommissionStatement({
+    referrer: ref,
+    jobs: [job],
+    apartments: [apt],
+    contacts: [ct],
+    monthKey: '2026-12',
+    includeCollectedAmount: false,
+    businessProfile: settings.businessProfile,
+  });
+  const commStatementOn = buildReferrerCommissionStatement({
+    referrer: ref,
+    jobs: [job],
+    apartments: [apt],
+    contacts: [ct],
+    monthKey: '2026-12',
+    includeCollectedAmount: true,
+    businessProfile: settings.businessProfile,
+  });
+  const qrNote = buildDefaultTransferNote({
+    unitCode: apt.normalizedUnitCode,
+    project: apt.project,
+    dateISO: job.executionDate,
+  });
+  const qrPayload = buildVietQRPayload({
+    bankBin: settings.bankAccount.bankBin,
+    accountNumber: settings.bankAccount.accountNumber,
+    amount: COLLECTED,
+    description: qrNote,
+  });
+
+  const externalOutputs = {
+    receiptModel: JSON.stringify(receiptModel),
+    receiptText,
+    receiptPrompt,
+    custViewModel: JSON.stringify(custViewModel),
+    custViewText,
+    offlineSocial: JSON.stringify(offlineSocial),
+    socialPrompt,
+    socialValidated: JSON.stringify(socialValidated),
+    dueMsg,
+    careItems: JSON.stringify(careItems.map((c) => ({ m: c.defaultMessage, a: c.aiContextSummary }))),
+    chatPrompt,
+    rewritePrompt,
+    carePrompt,
+    commStatementOff: commStatementOff.messageText,
+    commStatementOn: commStatementOn.messageText,
+    qrNote,
+    qrPayload,
+  };
+  const leakedKeys = Object.entries(externalOutputs)
+    .filter(([, val]) => hasSentinel(val))
+    .map(([k]) => k);
+  const unverifiedImport = findUnverifiedPricesInReply('Giá thay lõi là 123.457đ ạ.', {
+    materials: testMaterials,
+    packages: [testPkg],
+    machineProducts: [testProduct],
+  });
+
+  check(
+    'Test chung toàn bộ đầu ra gửi khách/người ngoài: KHÔNG đầu ra nào chứa giá nhập 123.457đ / 4.123.457đ',
+    leakedKeys.length === 0,
+    leakedKeys.length ? `Bị lộ ở: ${leakedKeys.join(', ')}` : ''
+  );
+  check(
+    'Bộ kiểm tra giá trả lời khách (findUnverifiedPricesInReply) PHẢI chặn giá nhập 123.457đ (không coi giá nhập là giá hợp lệ)',
+    unverifiedImport.includes(SENTINEL_IMPORT),
+    `unverified=${JSON.stringify(unverifiedImport)}`
+  );
+}
+
+console.log(`\n========================================`);
+console.log(`KẾT QUẢ TEST 6D.1: ${passed} PASS / ${failed} FAIL`);
+console.log(`========================================`);
+if (failed > 0) process.exit(1);

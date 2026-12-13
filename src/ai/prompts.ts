@@ -178,14 +178,13 @@ Trả về JSON đúng schema.`;
 
 export function buildReceiptCommentPrompt(params: {
   machineLabel: string;
-  replacedSummary: string;
+  replacedSummary?: string;
   tdsAssessmentText?: string;
   tdsNeedsRoCheck?: boolean;
   tdsFunctionalAbnormal?: boolean;
   notes?: string;
   domainContext: string;
 }): string {
-  const safeNotes = stripPrivateCustomerTagsFromText(params.notes || 'Máy hoạt động ổn định');
   const safeDomain = stripPrivateCustomerTagsFromText(params.domainContext);
   const tdsLine = params.tdsAssessmentText || 'Chưa đo chỉ số TDS trong lần này';
 
@@ -195,18 +194,19 @@ export function buildReceiptCommentPrompt(params: {
       ? '• Màng RO bình thường, riêng Nước sau cụm lõi chức năng thay đổi nhiều so với mốc trước -> nhận xét màng RO ổn định và ghi chú nhẹ theo dõi cụm lõi chức năng.'
       : '• Hệ thống ghi nhận chỉ số nước ổn định (lưu ý Nước sau cụm lõi chức năng có lõi khoáng/hydrogen nên TDS cao hơn Nước sau lõi RO là bình thường, TUYỆT ĐỐI KHÔNG khuyên thay màng RO chỉ vì Nước sau cụm lõi chức năng cao) -> khen nước ổn định, yên tâm sử dụng.';
 
-  return `Bạn là kỹ thuật viên máy lọc nước lịch sự, chuyên nghiệp. Hãy viết ĐÚNG 1–2 câu ngắn gọn, thân thiện (tiếng Việt, không markdown) để in vào mục "Nhận xét tình trạng máy" trên Phiếu dịch vụ gửi khách hàng / chủ nhà.
+  return `Bạn là kỹ thuật viên máy lọc nước lịch sự, chuyên nghiệp. Hãy viết ĐÚNG 1–2 câu ngắn gọn, thân thiện (tiếng Việt, không markdown) về TÌNH TRẠNG MÁY và CHẤT LƯỢNG NƯỚC để in vào mục "Nhận xét tình trạng máy" trên Phiếu dịch vụ gửi khách hàng / chủ nhà.
 
-THÔNG TIN BUỔI BẢO TRÌ:
+THÔNG TIN TÌNH TRẠNG MÁY:
 - Thiết bị: ${params.machineLabel}
-- Hạng mục vừa làm: ${params.replacedSummary}
 - Đánh giá TDS từ hệ thống: ${tdsLine}
-- Ghi chú kỹ thuật: ${safeNotes}
 
-QUY TẮC:
+QUY TẮC BẮT BUỘC:
+- CHỈ viết 1–2 câu về tình trạng hoạt động của máy và chất lượng nước.
+- TUYỆT ĐỐI KHÔNG nhắc tên vật tư/lõi lọc cụ thể.
+- TUYỆT ĐỐI KHÔNG nhắc giá tiền, số tiền, giá vốn hay chi phí nào.
+- Tuyệt đối không nhắc nhãn phân loại nội bộ hay thông tin riêng tư.
 - Tuân theo đúng đánh giá TDS từ hệ thống ở trên:
   ${statusGuidance}
-- Không bịa giá tiền, không dài dòng, tuyệt đối không nhắc nhãn phân loại nội bộ.
 
 ${safeDomain}`;
 }

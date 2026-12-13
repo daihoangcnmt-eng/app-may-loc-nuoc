@@ -43,6 +43,7 @@ export function ServiceReceiptModal({ job, onClose, onNotify }: ServiceReceiptMo
   );
   const allJobs = useLiveQuery(() => db.jobs.filter((x) => !x.deleted).toArray(), []) ?? [];
   const contacts = useLiveQuery(() => db.contacts.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const materials = useLiveQuery(() => db.materials.filter((x) => !x.deleted).toArray(), []) ?? [];
   const jobPhotos =
     useLiveQuery(
       () => db.jobPhotos.where('jobId').equals(job.id).filter((p) => !p.deleted).toArray(),
@@ -111,8 +112,9 @@ export function ServiceReceiptModal({ job, onClose, onNotify }: ServiceReceiptMo
         recipientMode,
         hidePrice,
         aiComment,
+        catalogMaterialNames: materials.map((m) => m.name),
       }),
-    [job, apartment, machine, ownerContact, tenantContact, fallbackContact, allJobs, settings, recipientMode, hidePrice, aiComment]
+    [job, apartment, machine, ownerContact, tenantContact, fallbackContact, allJobs, settings, recipientMode, hidePrice, aiComment, materials]
   );
 
   // Chuẩn bị sẵn ảnh + File TRƯỚC KHI bấm Chia sẻ (bắt buộc cho navigator.share trên Android Chrome)
@@ -150,20 +152,19 @@ export function ServiceReceiptModal({ job, onClose, onNotify }: ServiceReceiptMo
     }
     setAiBusy(true);
     try {
-      const replacedSummary =
-        model.replacedItems.length > 0
-          ? model.replacedItems.map((i) => `${i.name} x${i.quantity}`).join(', ')
-          : model.replacedCoreLabels.join(', ') || model.serviceLabel;
       const res = await runReceiptCommentAI({
         machineLabel: model.machineLabel,
-        replacedSummary,
+        jobItemNames: model.replacedItems.map((i) => i.name),
         tdsAssessmentText: model.tdsAssessmentSummary,
         tdsNeedsRoCheck: model.tdsNeedsRoCheck,
         tdsFunctionalAbnormal: model.tdsFunctionalAbnormal,
-        notes: job.notes,
       });
       setAiComment(res.comment);
-      onNotify('AI đã viết xong nhận xét tình trạng máy!');
+      onNotify(
+        res.comment
+          ? 'AI đã viết xong nhận xét tình trạng máy!'
+          : 'Câu AI viết chưa phù hợp (nhắc giá/vật tư), đã tự lọc bỏ.'
+      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Không gọi được AI.');
     } finally {
