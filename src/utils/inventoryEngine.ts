@@ -151,19 +151,43 @@ export function getDefaultUnitForGroup(group: MaterialGroup): string {
   return 'cái';
 }
 
-/** Lấy danh sách thành phần vật tư chuẩn hóa của 1 gói (ưu tiên components, fallback defaultMaterialIds) */
+/** Gộp các dòng thành phần gói trùng materialId bằng cách cộng dồn số lượng (không tạo dòng trùng) */
+export function mergePackageComponents(components: PackageComponent[]): PackageComponent[] {
+  const byId = new Map<string, number>();
+  for (const c of components) {
+    if (!c?.materialId) continue;
+    const qty = Math.round(Number(c.quantity) || 0);
+    if (qty <= 0) continue;
+    byId.set(c.materialId, (byId.get(c.materialId) ?? 0) + qty);
+  }
+  return Array.from(byId.entries()).map(([materialId, quantity]) => ({ materialId, quantity }));
+}
+
+/** Thêm 1 vật tư vào danh sách thành phần gói; nếu đã tồn tại thì cộng dồn số lượng, không tạo dòng trùng */
+export function addOrMergePackageComponent(
+  list: PackageComponent[],
+  materialId: string,
+  quantity = 1
+): PackageComponent[] {
+  const cleanId = (materialId || '').trim();
+  const addQty = Math.max(1, Math.round(Number(quantity) || 1));
+  if (!cleanId) return mergePackageComponents(list);
+  return mergePackageComponents([...list, { materialId: cleanId, quantity: addQty }]);
+}
+
+/** Lấy danh sách thành phần vật tư chuẩn hóa của 1 gói (ưu tiên components, fallback defaultMaterialIds, tự gộp trùng) */
 export function getPackageComponents(
   pkg?: Pick<ServicePackage, 'components' | 'defaultMaterialIds'>
 ): PackageComponent[] {
   if (!pkg) return [];
   if (Array.isArray(pkg.components) && pkg.components.length > 0) {
-    return pkg.components
-      .filter((c) => Boolean(c.materialId) && Number(c.quantity) > 0)
-      .map((c) => ({ materialId: c.materialId, quantity: Number(c.quantity) }));
+    return mergePackageComponents(pkg.components);
   }
-  return (pkg.defaultMaterialIds ?? [])
-    .filter(Boolean)
-    .map((materialId) => ({ materialId, quantity: 1 }));
+  return mergePackageComponents(
+    (pkg.defaultMaterialIds ?? [])
+      .filter(Boolean)
+      .map((materialId) => ({ materialId, quantity: 1 }))
+  );
 }
 
 /**

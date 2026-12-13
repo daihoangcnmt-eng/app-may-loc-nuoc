@@ -5,7 +5,12 @@ import { db } from '../db/database';
 import { newUUID } from '../utils/uuid';
 import type { Material, MaterialGroup, PackageComponent, ServicePackage } from '../types/models';
 import { formatMoney, MATERIAL_GROUP_LABELS } from '../utils/format';
-import { getDefaultUnitForGroup, getPackageComponents } from '../utils/inventoryEngine';
+import {
+  addOrMergePackageComponent,
+  getDefaultUnitForGroup,
+  getPackageComponents,
+  mergePackageComponents,
+} from '../utils/inventoryEngine';
 
 interface CatalogManagerProps {
   initialSection: 'materials' | 'packages';
@@ -43,6 +48,7 @@ export function CatalogManager({ initialSection, onBack }: CatalogManagerProps) 
   const [pkgDesc, setPkgDesc] = useState('');
   const [pkgComponents, setPkgComponents] = useState<PackageComponent[]>([]);
   const [addCompMatId, setAddCompMatId] = useState('');
+  const [addCompQty, setAddCompQty] = useState('1');
 
   const matById = useMemo(() => new Map(materials.map((m) => [m.id, m])), [materials]);
 
@@ -125,6 +131,7 @@ export function CatalogManager({ initialSection, onBack }: CatalogManagerProps) 
     setPkgDesc('');
     setPkgComponents([]);
     setAddCompMatId('');
+    setAddCompQty('1');
   }
 
   function openEditPackage(p: ServicePackage) {
@@ -136,20 +143,15 @@ export function CatalogManager({ initialSection, onBack }: CatalogManagerProps) 
     setPkgDesc(p.description ?? '');
     setPkgComponents(getPackageComponents(p));
     setAddCompMatId('');
+    setAddCompQty('1');
   }
 
   function addComponentToPkg() {
     if (!addCompMatId) return;
-    setPkgComponents((prev) => {
-      const idx = prev.findIndex((c) => c.materialId === addCompMatId);
-      if (idx >= 0) {
-        const next = [...prev];
-        next[idx] = { ...next[idx], quantity: next[idx].quantity + 1 };
-        return next;
-      }
-      return [...prev, { materialId: addCompMatId, quantity: 1 }];
-    });
+    const qty = Math.max(1, Math.round(Number(addCompQty) || 1));
+    setPkgComponents((prev) => addOrMergePackageComponent(prev, addCompMatId, qty));
     setAddCompMatId('');
+    setAddCompQty('1');
   }
 
   function updatePkgCompQty(idx: number, delta: number) {
@@ -162,10 +164,27 @@ export function CatalogManager({ initialSection, onBack }: CatalogManagerProps) 
     });
   }
 
+  function setPkgCompQtyExact(idx: number, raw: string) {
+    const num = Math.max(1, Math.round(Number(raw.replace(/[^\d]/g, '')) || 1));
+    setPkgComponents((prev) => {
+      const next = [...prev];
+      next[idx] = { ...next[idx], quantity: num };
+      return next;
+    });
+  }
+
   async function savePackage() {
     if (!editingPkg || !pkgName.trim()) return;
     const priceNum = Number(pkgPrice.replace(/[^\d]/g, '')) || 0;
-    const cleanComps = pkgComponents.filter((c) => c.materialId && c.quantity > 0);
+    // Nếu người dùng đã chọn 1 vật tư ở ô thêm nhưng bấm Lưu luôn -> tự gộp vào gói để không mất
+    const withPending = addCompMatId
+      ? addOrMergePackageComponent(
+          pkgComponents,
+          addCompMatId,
+          Math.max(1, Math.round(Number(addCompQty) || 1))
+        )
+      : pkgComponents;
+    const cleanComps = mergePackageComponents(withPending);
     await db.packages.put({
       ...editingPkg,
       name: pkgName.trim(),
@@ -542,41 +561,66 @@ export function CatalogManager({ initialSection, onBack }: CatalogManagerProps) 
                   Đây là gói thay toàn bộ lõi (dùng để thống kê tỷ lệ thay toàn bộ)
                 </span>
               </label>
-              {/* Thành phần vật tư của gói (tự trừ kho khi Đã xong) */}
-              <div className="space-y-2 rounded-2xl border border-sky-200 bg-sky-50/60 p-3">
-                <div className="text-xs font-extrabold text-sky-950">
-                  Thành phần vật tư của gói ({pkgComponents.length} loại)
+              {/* Thành phần vật tư của gói (hỗ trợ nhiều dòng vật tư + SL, tự gộp trùng, tự trừ kho khi Đã xong) */}
+              <div className="space-y-2.5 rounded-2xl border border-sky-200 bg-sky-50/60 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-extrabold text-sky-950">
+                    Thành phần vật tư của gói ({pkgComponents.length} món)
+                  </div>
+                  {pkgComponents.length > 0 && (
+                    <span className="text-[11px] font-bold text-slate-500">
+                      Vốn nội bộ:{' '}
+                      {formatMoney(
+                        pkgComponents.reduce(
+                          (s, c) => s + (matById.get(c.materialId)?.importPrice ?? 0) * c.quantity,
+                          0
+                        )
+                      )}
+                    </span>
+                  )}
                 </div>
 
                 {pkgComponents.length === 0 ? (
                   <p className="text-[11px] text-slate-500">
-                    Chưa khai báo vật tư (vd gói chỉ tính công lắp đặt).
+                    Chưa có vật tư nào. Chọn vật tư bên dưới rồi bấm &ldquo;+ Thêm vật tư&rdquo; (có thể thêm nhiều món).
                   </p>
                 ) : (
                   <div className="space-y-1.5">
                     {pkgComponents.map((comp, idx) => (
                       <div
                         key={comp.materialId}
-                        className="flex items-center justify-between gap-2 rounded-xl bg-white px-2.5 py-2 border border-sky-100"
+                        className="flex items-center justify-between gap-2 rounded-xl border border-sky-100 bg-white px-2.5 py-2"
                       >
-                        <span className="min-w-0 flex-1 truncate text-xs font-bold text-slate-800">
-                          {matById.get(comp.materialId)?.name || comp.materialId}
-                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-xs font-bold text-slate-800">
+                            {matById.get(comp.materialId)?.name || comp.materialId}
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            {MATERIAL_GROUP_LABELS[matById.get(comp.materialId)?.group ?? 'phu_kien']}
+                          </div>
+                        </div>
                         <div className="flex shrink-0 items-center gap-1">
                           <button
                             type="button"
                             onClick={() => updatePkgCompQty(idx, -1)}
-                            className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700"
+                            className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700"
+                            aria-label="Giảm số lượng"
                           >
                             <Minus className="h-3.5 w-3.5" />
                           </button>
-                          <span className="w-6 text-center text-xs font-extrabold">
-                            {comp.quantity}
-                          </span>
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            min={1}
+                            value={comp.quantity}
+                            onChange={(e) => setPkgCompQtyExact(idx, e.target.value)}
+                            className="h-8 w-11 rounded-lg border border-slate-200 bg-white text-center text-xs font-extrabold text-slate-900"
+                          />
                           <button
                             type="button"
                             onClick={() => updatePkgCompQty(idx, 1)}
-                            className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700"
+                            className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700"
+                            aria-label="Tăng số lượng"
                           >
                             <Plus className="h-3.5 w-3.5" />
                           </button>
@@ -585,7 +629,8 @@ export function CatalogManager({ initialSection, onBack }: CatalogManagerProps) 
                             onClick={() =>
                               setPkgComponents((prev) => prev.filter((_, i) => i !== idx))
                             }
-                            className="ml-0.5 flex h-7 w-7 items-center justify-center rounded-lg text-rose-600"
+                            className="ml-0.5 flex h-8 w-8 items-center justify-center rounded-lg text-rose-600"
+                            aria-label="Xóa vật tư khỏi gói"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -595,11 +640,11 @@ export function CatalogManager({ initialSection, onBack }: CatalogManagerProps) 
                   </div>
                 )}
 
-                <div className="flex gap-1.5 pt-1">
+                <div className="space-y-1.5 border-t border-sky-200/70 pt-2">
                   <select
                     value={addCompMatId}
                     onChange={(e) => setAddCompMatId(e.target.value)}
-                    className="h-10 flex-1 rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-semibold"
+                    className="h-11 w-full min-w-0 rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800"
                   >
                     <option value="">-- Chọn vật tư thêm vào gói --</option>
                     {materials.map((m) => (
@@ -608,14 +653,28 @@ export function CatalogManager({ initialSection, onBack }: CatalogManagerProps) 
                       </option>
                     ))}
                   </select>
-                  <button
-                    type="button"
-                    disabled={!addCompMatId}
-                    onClick={addComponentToPkg}
-                    className="h-10 shrink-0 rounded-xl bg-sky-600 px-3 text-xs font-extrabold text-white disabled:opacity-40"
-                  >
-                    + Thêm
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5">
+                      <span className="text-[11px] font-bold text-slate-500">SL:</span>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min={1}
+                        value={addCompQty}
+                        onChange={(e) => setAddCompQty(e.target.value)}
+                        className="w-12 text-center text-xs font-extrabold text-slate-900 focus:outline-none"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!addCompMatId}
+                      onClick={addComponentToPkg}
+                      className="flex h-10 flex-1 items-center justify-center gap-1 rounded-xl bg-sky-600 px-3 text-xs font-extrabold text-white active:bg-sky-700 disabled:opacity-40"
+                    >
+                      <Plus className="h-4 w-4" />
+                      + Thêm vật tư
+                    </button>
+                  </div>
                 </div>
               </div>
 

@@ -13,7 +13,7 @@ import type {
 import { resolveDefaultMaterialForCoreGroup } from './defaultCoreMaterials.ts';
 import { evaluateMachineCoreDue } from './dueEngine.ts';
 import { formatDateVN } from './format.ts';
-import { computeInventorySnapshot } from './inventoryEngine.ts';
+import { computeInventorySnapshot, getPackageComponents } from './inventoryEngine.ts';
 
 export interface PackingListItem {
   materialId: string;
@@ -138,24 +138,14 @@ export function computeDailyPackingList(params: {
         }
       }
     } else if (job.packageId) {
-      // 2. Bung thành phần từ gói đã chọn
+      // 2. Bung thành phần từ gói đã chọn (qua 1 nguồn duy nhất getPackageComponents)
       const pkg = pkgMap.get(job.packageId);
       if (pkg) {
-        if (pkg.components && pkg.components.length > 0) {
-          for (const c of pkg.components) {
-            const mat = matMap.get(c.materialId);
-            if (mat) {
-              addNeed(mat, Math.max(1, c.quantity || 1), `${unitLabel} (${pkg.name})`);
-              addedForJob.add(mat.id);
-            }
-          }
-        } else if (pkg.defaultMaterialIds && pkg.defaultMaterialIds.length > 0) {
-          for (const mid of pkg.defaultMaterialIds) {
-            const mat = matMap.get(mid);
-            if (mat) {
-              addNeed(mat, 1, `${unitLabel} (${pkg.name})`);
-              addedForJob.add(mat.id);
-            }
+        for (const c of getPackageComponents(pkg)) {
+          const mat = matMap.get(c.materialId);
+          if (mat) {
+            addNeed(mat, Math.max(1, c.quantity || 1), `${unitLabel} (${pkg.name})`);
+            addedForJob.add(mat.id);
           }
         }
       }

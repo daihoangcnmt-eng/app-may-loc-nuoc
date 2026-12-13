@@ -57,6 +57,9 @@ import {
   resolveDefaultMaterialForCoreGroup,
 } from '../src/utils/defaultCoreMaterials.ts';
 import * as apartmentLogic from '../src/utils/apartmentLogic.ts';
+import * as inventoryEngine from '../src/utils/inventoryEngine.ts';
+import { computeDailyPackingList } from '../src/utils/packingEngine.ts';
+import { buildJobItemsForPackage } from '../src/utils/defaultCoreMaterials.ts';
 
 let passed = 0;
 let failed = 0;
@@ -1154,6 +1157,188 @@ console.log('\n=== LỖI 5: Mục "Vừa làm xong" (7 ngày), sắp xếp "Làm
     'Tìm kiếm Căn hộ khớp chính xác khi gõ vài số cuối SĐT ("8901", "555 4321")',
     phoneHit1 && phoneHit2 && !phoneMiss,
     `hit1=${phoneHit1}, hit2=${phoneHit2}, miss=${phoneMiss}`
+  );
+}
+
+// =========================================================================
+// LỖI 6 – GÓI DỊCH VỤ NHIỀU DÒNG VẬT TƯ (CỘNG DỒN TRÙNG, ÁP DỤNG VIỆC, TRỪ KHO, ĐỒ MANG, DỰ BÁO)
+// =========================================================================
+console.log('\n=== LỖI 6: Gói dịch vụ nhiều dòng vật tư ("Thay full" 3 món) ===');
+{
+  // 6.1: Cộng dồn khi chọn trùng vật tư, không tạo dòng trùng
+  const hasMergeFn = typeof inventoryEngine.addOrMergePackageComponent === 'function';
+  let dedupeOk = false;
+  if (hasMergeFn) {
+    let list = [];
+    list = inventoryEngine.addOrMergePackageComponent(list, 'mat_tho_karofi_duo', 1);
+    list = inventoryEngine.addOrMergePackageComponent(list, 'mat_ro_filmtec', 1);
+    list = inventoryEngine.addOrMergePackageComponent(list, 'mat_tho_karofi_duo', 2);
+    list = inventoryEngine.addOrMergePackageComponent(list, 'mat_cn_loi10_hydrogen', 1);
+    const mergedFromRaw = inventoryEngine.getPackageComponents({
+      components: [
+        { materialId: 'mat_tho_karofi_duo', quantity: 1 },
+        { materialId: 'mat_tho_karofi_duo', quantity: 1 },
+        { materialId: 'mat_ro_filmtec', quantity: 1 },
+      ],
+      defaultMaterialIds: [],
+    });
+    dedupeOk =
+      list.length === 3 &&
+      list.find((c) => c.materialId === 'mat_tho_karofi_duo')?.quantity === 3 &&
+      mergedFromRaw.length === 2 &&
+      mergedFromRaw.find((c) => c.materialId === 'mat_tho_karofi_duo')?.quantity === 2;
+  }
+  check(
+    'Thêm trùng vật tư vào gói thì cộng dồn số lượng (không tạo dòng trùng) ở cả helper & getPackageComponents',
+    hasMergeFn && dedupeOk,
+    `hasMergeFn=${hasMergeFn}, dedupeOk=${dedupeOk}`
+  );
+
+  // 6.2: Ca tái hiện "Thay full" (Karofi Duo x1 + RO Filmtec x1 + 1 lõi chức năng x1)
+  const fullPkg = {
+    id: 'pkg-custom-thay-full',
+    name: 'Thay full',
+    price: 1500000,
+    targetRole: 'chu_nha',
+    isFullSet: true,
+    defaultMaterialIds: ['mat_tho_karofi_duo', 'mat_ro_filmtec', 'mat_cn_loi10_hydrogen'],
+    components: [
+      { materialId: 'mat_tho_karofi_duo', quantity: 1 },
+      { materialId: 'mat_ro_filmtec', quantity: 1 },
+      { materialId: 'mat_cn_loi10_hydrogen', quantity: 1 },
+    ],
+    active: true,
+  };
+  const sentinelFullMaterials = realMaterials.map((m) =>
+    m.id === 'mat_tho_karofi_duo' ? { ...m, importPrice: 123457 } : m
+  );
+
+  const applied = buildJobItemsForPackage({
+    pkg: fullPkg,
+    materials: sentinelFullMaterials,
+    settings: DEFAULT_SETTINGS,
+  });
+  const appliedIds = applied.items.map((i) => i.materialId);
+  const fullJob = {
+    id: 'job-thay-full-1',
+    apartmentId: 'apt-full',
+    contactId: 'ct-full',
+    scheduledDate: '2026-12-13',
+    executionDate: '2026-12-13',
+    serviceTypes: ['thay_loi'],
+    packageId: fullPkg.id,
+    items: applied.items,
+    coreGroupsReplaced: applied.coreGroups,
+    totalCost: applied.items.reduce((s, i) => s + i.importPrice * i.quantity, 0),
+    totalRefPrice: applied.items.reduce((s, i) => s + i.refPrice * i.quantity, 0),
+    collectedAmount: fullPkg.price,
+    commissionAmount: 0,
+    profit: fullPkg.price - applied.items.reduce((s, i) => s + i.importPrice * i.quantity, 0),
+    status: 'da_xong',
+    inventoryTracked: true,
+    createdAt: '2026-12-13T08:00:00Z',
+    updatedAt: '2026-12-13T08:00:00Z',
+  };
+
+  // Trừ kho đúng cả 3 món
+  const stockDeltaRes = inventoryEngine.computeJobStockDeltaMovements({
+    job: fullJob,
+    existingJobMovements: [],
+    packages: [fullPkg],
+    materials: sentinelFullMaterials,
+    avgCostByMaterial: new Map(),
+    nowISO: '2026-12-13T08:05:00Z',
+    todayISO: '2026-12-13',
+    deviceId: 'dev-test',
+  });
+  const stockDeltas = stockDeltaRes.movementsToAdd;
+  // Đồ cần mang hôm nay & Dự báo nhập hàng tính đủ cả 3 món của gói (kể cả khi job hẹn chỉ gắn packageId)
+  const scheduledPkgJob = {
+    ...fullJob,
+    id: 'job-thay-full-hen',
+    status: 'hen',
+    items: [],
+  };
+  const packingFull = computeDailyPackingList({
+    dateISO: '2026-12-13',
+    jobs: [scheduledPkgJob],
+    apartments: [{ id: 'apt-full', project: 'Rivana', unitCode: 'A1.01.01', normalizedUnitCode: 'A1.01.01', detailAddress: '', occupancyHistory: [], createdAt: '', updatedAt: '' }],
+    machines: [],
+    materials: sentinelFullMaterials,
+    packages: [fullPkg],
+    stockMovements: [],
+    inventory: [],
+    settings: DEFAULT_SETTINGS,
+  });
+  const forecastFull = inventoryEngine.computeInventorySnapshot({
+    materials: sentinelFullMaterials,
+    stockMovements: [],
+    jobs: [scheduledPkgJob],
+    packages: [fullPkg],
+    settings: DEFAULT_SETTINGS,
+    todayISO: '2026-12-13',
+  });
+  const forecastNeedIds = forecastFull.items
+    .filter((i) => i.scheduledDemand > 0)
+    .map((i) => i.material.id);
+
+  check(
+    'Ca tái hiện "Thay full" (3 món): áp dụng vào việc đủ 3 món, trừ kho đủ 3 món, Đồ cần mang & Dự báo nhập hàng đủ 3 món',
+    applied.items.length === 3 &&
+      appliedIds.includes('mat_tho_karofi_duo') &&
+      appliedIds.includes('mat_ro_filmtec') &&
+      appliedIds.includes('mat_cn_loi10_hydrogen') &&
+      stockDeltas.length === 3 &&
+      packingFull.items.length === 3 &&
+      forecastNeedIds.includes('mat_tho_karofi_duo') &&
+      forecastNeedIds.includes('mat_ro_filmtec') &&
+      forecastNeedIds.includes('mat_cn_loi10_hydrogen'),
+    `applied=${applied.items.length}, deltas=${stockDeltas.length}, packing=${packingFull.items.length}, forecast=${forecastNeedIds.length}`
+  );
+
+  // 6.3: Gói cũ chỉ có 1 vật tư (defaultMaterialIds không có components) vẫn chạy bình thường & giá vốn gói không lộ ra khách
+  const legacySinglePkg = {
+    id: 'pkg-legacy-1',
+    name: 'Gói cũ 1 món',
+    price: 450000,
+    targetRole: 'tat_ca',
+    isFullSet: false,
+    defaultMaterialIds: ['mat_tho_mutoshi_duc'],
+    active: true,
+  };
+  const legacyApplied = buildJobItemsForPackage({
+    pkg: legacySinglePkg,
+    materials: sentinelFullMaterials,
+    settings: DEFAULT_SETTINGS,
+  });
+  const fullReceipt = buildServiceReceiptModel({
+    job: fullJob,
+    allJobs: [fullJob],
+    settings: DEFAULT_SETTINGS,
+    recipientMode: 'chu_nha',
+    hidePrice: false,
+    todayISO: '2026-12-13',
+  });
+  const fullReceiptText = JSON.stringify(fullReceipt) + buildServiceReceiptSummaryText(fullReceipt);
+  check(
+    'Gói cũ 1 vật tư vẫn hoạt động bình thường & giá vốn gói (123.457đ) KHÔNG lọt ra đầu ra gửi khách',
+    legacyApplied.items.length === 1 &&
+      legacyApplied.items[0].materialId === 'mat_tho_mutoshi_duc' &&
+      !fullReceiptText.includes('123457') &&
+      !fullReceiptText.includes('123.457'),
+    `legacyLen=${legacyApplied.items.length}`
+  );
+
+  // 6.4: Kiểm tra UI CatalogManager có nút "+ Thêm vật tư" rõ ràng & dùng addOrMergePackageComponent (không mất món đang chọn khi Lưu)
+  const catalogSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/CatalogManager.tsx'),
+    'utf8'
+  );
+  check(
+    'CatalogManager có nút "+ Thêm vật tư", dùng addOrMergePackageComponent và tự gộp vật tư đang chọn nếu bấm Lưu gói',
+    catalogSrc.includes('+ Thêm vật tư') &&
+      catalogSrc.includes('addOrMergePackageComponent'),
+    'CatalogManager chưa cập nhật giao diện nhiều dòng vật tư chuẩn'
   );
 }
 
