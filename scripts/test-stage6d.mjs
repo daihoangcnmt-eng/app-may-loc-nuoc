@@ -1,0 +1,467 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import * as XLSX from 'xlsx';
+import {
+  DEFAULT_MATERIALS,
+  DEFAULT_PACKAGES,
+  DEFAULT_SETTINGS,
+  DEFAULT_SOCIAL_HOLIDAYS,
+} from '../src/data/defaultCatalog.ts';
+import {
+  buildOfflineSocialProposal,
+  detectPlatformFromGroupUrl,
+  enforceExactAppPrice,
+  executeOneTapGroupPost,
+  findDuplicateSocialGroup,
+  getActiveHolidayOrSeason,
+  isGroupEligibleForDate,
+  OFFLINE_POST_TEMPLATES,
+  sanitizePostTextForPrivacyAndRules,
+} from '../src/utils/socialPostEngine.ts';
+import { stripJpegExifBytes } from '../src/utils/socialCardRenderer.ts';
+import { buildFullExportWorkbook } from '../src/utils/excelExporter.ts';
+import {
+  buildDeviceSnapshot,
+  CURRENT_SYNC_SCHEMA_VERSION,
+  mergeAllRemoteSnapshots,
+} from '../src/utils/syncMerge.ts';
+
+let passed = 0;
+let failed = 0;
+
+function check(name, cond, detail = '') {
+  if (cond) {
+    passed++;
+    console.log(`  [PASS] ${name}`);
+  } else {
+    failed++;
+    console.error(`  [FAIL] ${name}${detail ? ` -> ${detail}` : ''}`);
+  }
+}
+
+console.log('=== KIỂM THỬ CHẶNG 6D-1: TRỢ LÝ ĐĂNG BÀI NHÓM (PHẦN 1) ===\n');
+
+// -------------------------------------------------------------------------
+// 1. Nhóm đăng bài: tự nhận nền tảng/cách đăng, tần suất 3 ngày, luật nhóm, chống trùng
+// -------------------------------------------------------------------------
+console.log('1. Nhóm đăng bài & luật nhóm:');
+const dZalo = detectPlatformFromGroupUrl('https://zalo.me/g/abc123');
+const dFb = detectPlatformFromGroupUrl('https://www.facebook.com/groups/cudangovap');
+check(
+  'Dán link zalo.me/g/... -> Zalo + Chia sẻ thẳng; facebook.com/groups/... -> Facebook + Mở nhóm + Dán',
+  dZalo.platform === 'zalo' &&
+    dZalo.postMethod === 'share_direct' &&
+    dFb.platform === 'facebook' &&
+    dFb.postMethod === 'open_and_paste'
+);
+
+const gZaloOk = {
+  id: 'grp-1',
+  name: 'Cư dân Rivana',
+  platform: 'zalo',
+  url: 'https://zalo.me/g/rivana',
+  topic: 'Cư dân chung cư',
+  minDaysBetweenPosts: 3,
+  lastPostedAt: '2026-12-09',
+  postMethod: 'share_direct',
+  enabled: true,
+  createdAt: '2026-12-01T00:00:00.000Z',
+};
+const gZaloTooRecent = {
+  id: 'grp-2',
+  name: 'Cư dân Gò Vấp',
+  platform: 'zalo',
+  url: 'https://zalo.me/g/govap',
+  minDaysBetweenPosts: 3,
+  lastPostedAt: '2026-12-12', // mới 1 ngày trước 2026-12-13 -> KHÔNG được đề xuất!
+  postMethod: 'share_direct',
+  enabled: true,
+  createdAt: '2026-12-01T00:00:00.000Z',
+};
+const gFbSatOnly = {
+  id: 'grp-3',
+  name: 'Chợ cư dân Thủ Đức',
+  platform: 'facebook',
+  url: 'https://facebook.com/groups/thuduc',
+  rulesText: 'Chỉ đăng thứ 7, không link, phải có giá',
+  allowedDaysOfWeek: [6], // Thứ 7
+  noLinks: true,
+  requirePrice: true,
+  minDaysBetweenPosts: 3,
+  postMethod: 'open_and_paste',
+  enabled: true,
+  createdAt: '2026-12-01T00:00:00.000Z',
+};
+const gFbOk = {
+  id: 'grp-4',
+  name: 'Hội chủ nhà cho thuê',
+  platform: 'facebook',
+  url: 'https://facebook.com/groups/chunha',
+  noLinks: true,
+  requirePrice: true,
+  minDaysBetweenPosts: 3,
+  postMethod: 'open_and_paste',
+  enabled: true,
+  createdAt: '2026-12-01T00:00:00.000Z',
+};
+
+check(
+  'Không đề xuất nhóm vừa đăng dưới 3 ngày (2026-12-12 vs 2026-12-13)',
+  isGroupEligibleForDate(gZaloTooRecent, '2026-12-13').eligible === false &&
+    isGroupEligibleForDate(gZaloOk, '2026-12-13').eligible === true
+);
+// 2026-12-13 là Chủ nhật (day=0), 2026-12-12 là Thứ 7 (day=6)
+check(
+  'Tôn trọng luật nhóm "Chỉ đăng thứ 7": Chủ nhật (13/12) bị loại, Thứ 7 (12/12) hợp lệ',
+  isGroupEligibleForDate(gFbSatOnly, '2026-12-13').eligible === false &&
+    isGroupEligibleForDate(gFbSatOnly, '2026-12-12').eligible === true
+);
+check(
+  'Chống tạo trùng nhóm theo URL chuẩn hóa',
+  Boolean(
+    findDuplicateSocialGroup(
+      { name: 'Tên khác', platform: 'zalo', url: 'http://www.zalo.me/g/rivana/' },
+      [gZaloOk]
+    )
+  )
+);
+
+// -------------------------------------------------------------------------
+// 2. Lịch dịp lễ & mùa vụ (Tết Nguyên Đán 2027 = 06/02/2027)
+// -------------------------------------------------------------------------
+console.log('\n2. Lịch dịp lễ & mùa vụ có sẵn:');
+const tet2027 = DEFAULT_SOCIAL_HOLIDAYS.find((h) => h.id === 'hol_tet_nd_2027');
+const activeNearTet = getActiveHolidayOrSeason(DEFAULT_SOCIAL_HOLIDAYS, '2027-01-25');
+const activeRain = getActiveHolidayOrSeason(DEFAULT_SOCIAL_HOLIDAYS, '2026-08-10');
+check(
+  'Tết Nguyên Đán 2027 đúng ngày 2027-02-06 và tự gợi ý trước Tết; tháng 8 nhận Mùa mưa',
+  tet2027?.startDate === '2027-02-06' &&
+    activeNearTet?.id === 'hol_tet_nd_2027' &&
+    activeRain?.id === 'hol_mua_mua',
+  `tet=${tet2027?.startDate}, nearTet=${activeNearTet?.id}, rain=${activeRain?.id}`
+);
+
+// -------------------------------------------------------------------------
+// 3. Kiểm duyệt giá, riêng tư, luật nhóm, máy ngừng bán / bị loại, biến thể khác nhau
+// -------------------------------------------------------------------------
+console.log('\n3. Kiểm duyệt giá, riêng tư, máy ngừng bán, biến thể & xóa EXIF:');
+const privCheck = sanitizePostTextForPrivacyAndRules({
+  text: 'Vừa thay cho anh Nguyễn Văn Bình căn A2.23.08 số 0912345678, máy chữa bệnh diệt 100% vi khuẩn, xem https://spam.vn, gọi shop 0988111222',
+  shopPhones: ['0988111222'],
+  noLinks: true,
+  forbiddenCustomerNames: ['Nguyễn Văn Bình'],
+});
+check(
+  'Quét riêng tư xóa tên khách, SĐT khách, mã căn A2.23.08, link cấm & cam kết chữa bệnh; giữ SĐT shop',
+  !privCheck.cleaned.includes('Nguyễn Văn Bình') &&
+    !privCheck.cleaned.includes('0912345678') &&
+    !privCheck.cleaned.includes('A2.23.08') &&
+    !privCheck.cleaned.includes('https://spam.vn') &&
+    !privCheck.cleaned.includes('chữa bệnh') &&
+    !privCheck.cleaned.includes('diệt 100% vi khuẩn') &&
+    privCheck.cleaned.includes('0988111222'),
+  privCheck.cleaned
+);
+
+const priceFix = enforceExactAppPrice({
+  text: 'Thay bộ 3 lõi thô chỉ 299.000đ siêu rẻ!',
+  cardTitle: 'THAY LÕI CHỈ 299.000Đ',
+  priceText: '299.000đ',
+  expectedPrice: 350000,
+  requirePrice: true,
+});
+check(
+  'Sửa giá sai về ĐÚNG giá app (350.000đ) ở cả nội dung bài lẫn chữ trên thẻ',
+  priceFix.priceCorrected === true &&
+    priceFix.priceText === '350.000đ' &&
+    priceFix.text.includes('350.000đ') &&
+    priceFix.cardTitle.includes('350.000đ') &&
+    !priceFix.text.includes('299.000'),
+  JSON.stringify(priceFix)
+);
+
+// Tạo đề xuất offline với 1 máy ngừng bán + 1 máy bị loại trừ + 1 gói hợp lệ
+const settingsWithShop = {
+  ...DEFAULT_SETTINGS,
+  businessProfile: {
+    displayName: 'Lọc Nước Minh Tâm',
+    phone: '0988111222',
+    zaloPhone: '0988111222',
+    serviceArea: 'Gò Vấp - Thủ Đức',
+    shortBio: 'Chuyên máy lọc nước tại nhà',
+    defaultTone: 'than_thien',
+  },
+  socialConfig: {
+    ...DEFAULT_SETTINGS.socialConfig,
+    excludedProductIds: ['prod-excluded'],
+    excludedPackageIds: [],
+  },
+};
+const testProducts = [
+  {
+    id: 'prod-stopped',
+    brand: 'Karofi',
+    model: 'NGUNG-BAN',
+    fullName: 'Karofi Ngừng Bán',
+    machineType: 'ro_de_gam',
+    dealerPrice: 3000000,
+    sellingPrice: 4500000,
+    status: 'ngung_ban',
+    createdAt: '2026-01-01',
+  },
+  {
+    id: 'prod-excluded',
+    brand: 'Karofi',
+    model: 'LOAI-TRU',
+    fullName: 'Karofi Loại Trừ',
+    machineType: 'ro_de_gam',
+    dealerPrice: 3000000,
+    sellingPrice: 4800000,
+    status: 'dang_ban',
+    createdAt: '2026-01-01',
+  },
+];
+
+const offlineProp = buildOfflineSocialProposal({
+  todayISO: '2026-12-13',
+  groups: [gZaloOk, gZaloTooRecent, gFbSatOnly, gFbOk],
+  products: testProducts,
+  packages: DEFAULT_PACKAGES,
+  promotions: [],
+  holidays: DEFAULT_SOCIAL_HOLIDAYS,
+  recentHistory: [],
+  settings: settingsWithShop,
+});
+
+check(
+  'Đề xuất offline chỉ chọn 2 nhóm hợp lệ (bỏ nhóm <3 ngày & nhóm chỉ T7), không nhắc máy ngừng bán/bị loại',
+  offlineProp.items.length === 2 &&
+    offlineProp.items.every((i) => i.groupId !== 'grp-2' && i.groupId !== 'grp-3') &&
+    offlineProp.items.every(
+      (i) => !i.content.includes('Ngừng Bán') && !i.content.includes('Loại Trừ')
+    ) &&
+    OFFLINE_POST_TEMPLATES.length >= 6,
+  `count=${offlineProp.items.length}`
+);
+check(
+  'Mỗi nhóm nhận biến thể khác nhau (màu thẻ, tiêu đề, nội dung) và có đủ giá + SĐT shop',
+  offlineProp.items[0].theme !== offlineProp.items[1].theme &&
+    offlineProp.items[0].cardTitle !== offlineProp.items[1].cardTitle &&
+    offlineProp.items[0].content !== offlineProp.items[1].content &&
+    offlineProp.items.every(
+      (i) => i.priceText.includes('đ') && i.content.includes('0988111222')
+    )
+);
+
+// Test xóa EXIF/GPS trên JPEG bytes (APP1 0xFFE1)
+const fakeJpegWithExif = new Uint8Array([
+  0xff, 0xd8, // SOI
+  0xff, 0xe1, 0x00, 0x0a, 0x45, 0x78, 0x69, 0x66, 0x00, 0x00, 0x01, 0x02, // APP1 EXIF
+  0xff, 0xdb, 0x00, 0x04, 0x00, 0x01, // DQT
+  0xff, 0xda, 0x00, 0x02, 0x11, 0x22, 0xff, 0xd9, // SOS + data + EOI
+]);
+const strippedJpeg = stripJpegExifBytes(fakeJpegWithExif);
+let hasApp1 = false;
+for (let i = 0; i < strippedJpeg.length - 1; i++) {
+  if (strippedJpeg[i] === 0xff && strippedJpeg[i + 1] === 0xe1) hasApp1 = true;
+}
+check('stripJpegExifBytes xóa sạch phân đoạn EXIF/GPS (APP1 0xFFE1)', !hasApp1 && strippedJpeg[0] === 0xff && strippedJpeg[1] === 0xd8);
+
+// -------------------------------------------------------------------------
+// 4. Thực thi đăng 1 chạm (giả lập navigator.share / clipboard / AbortError / canShare=false)
+// -------------------------------------------------------------------------
+console.log('\n4. Thực thi đăng 1 chạm (thứ tự copy -> share, AbortError, canShare=false):');
+const dummyFile = new File([new Uint8Array([1, 2, 3])], 'the-quang-cao-2026-12-13-1.jpg', {
+  type: 'image/jpeg',
+});
+const zaloItem = offlineProp.items.find((i) => i.platform === 'zalo');
+
+// 4a. Chia sẻ thẳng thành công: chép chữ TRƯỚC, share SAU
+const callOrder = [];
+const resDirectOk = await executeOneTapGroupPost({
+  item: zaloItem,
+  preparedFiles: [dummyFile],
+  deps: {
+    copyText: async () => {
+      callOrder.push('copy');
+      return true;
+    },
+    canShareFiles: () => true,
+    shareFiles: async () => {
+      callOrder.push('share');
+    },
+    downloadFiles: () => callOrder.push('download'),
+    openGroupUrl: () => callOrder.push('open'),
+  },
+});
+check(
+  'Chia sẻ thẳng resolve -> chép chữ TRƯỚC, share SAU, outcome = posted_direct',
+  resDirectOk.outcome === 'posted_direct' &&
+    callOrder.join(',') === 'copy,share',
+  `outcome=${resDirectOk.outcome}, order=${callOrder.join(',')}`
+);
+
+// 4b. Người dùng hủy (AbortError) -> outcome = aborted, không đánh dấu đã đăng, không báo lỗi
+const resAborted = await executeOneTapGroupPost({
+  item: zaloItem,
+  preparedFiles: [dummyFile],
+  deps: {
+    copyText: async () => true,
+    canShareFiles: () => true,
+    shareFiles: async () => {
+      const err = new Error('User cancelled');
+      err.name = 'AbortError';
+      throw err;
+    },
+    downloadFiles: () => {},
+    openGroupUrl: () => {},
+  },
+});
+check(
+  'Share reject AbortError -> outcome = aborted (im lặng, không đánh dấu đã đăng)',
+  resAborted.outcome === 'aborted' && resAborted.toastMessage === ''
+);
+
+// 4c. canShare = false -> tự chuyển sang "Mở nhóm + Dán" (chép + tải ảnh + mở link)
+const fbOrder = [];
+const resFallback = await executeOneTapGroupPost({
+  item: zaloItem, // đang là share_direct nhưng thiết bị không hỗ trợ canShare
+  preparedFiles: [dummyFile],
+  deps: {
+    copyText: async () => {
+      fbOrder.push('copy');
+      return true;
+    },
+    canShareFiles: () => false,
+    shareFiles: async () => {
+      fbOrder.push('share');
+    },
+    downloadFiles: () => fbOrder.push('download'),
+    openGroupUrl: () => fbOrder.push('open'),
+  },
+});
+check(
+  'canShare=false -> tự chuyển "Mở nhóm + Dán" (copy -> download -> open, không gọi share)',
+  resFallback.outcome === 'opened_group_awaiting_return' &&
+    resFallback.effectiveMethod === 'open_and_paste' &&
+    resFallback.fallbackFromShareDirect === true &&
+    fbOrder.join(',') === 'copy,download,open',
+  `order=${fbOrder.join(',')}`
+);
+
+// -------------------------------------------------------------------------
+// 5. Đồng bộ 2 máy (chống trùng), Schema Dexie v15 / Sync v6 & Excel sheet "Bài đăng nhóm"
+// -------------------------------------------------------------------------
+console.log('\n5. Đồng bộ 2 máy, Schema v15/v6 & Excel sheet Bài đăng nhóm:');
+const postHistSample = {
+  id: '55555555-5555-4555-8555-555555555551',
+  proposalId: offlineProp.id,
+  groupId: gZaloOk.id,
+  groupName: gZaloOk.name,
+  platform: 'zalo',
+  postedDate: '2026-12-13',
+  postedAt: '2026-12-13T01:30:00.000Z',
+  cardTitle: offlineProp.items[0].cardTitle,
+  content: offlineProp.items[0].content,
+  theme: offlineProp.items[0].theme,
+  methodUsed: 'share_direct',
+  createdAt: '2026-12-13T01:30:00.000Z',
+  updatedAt: '2026-12-13T01:30:00.000Z',
+  deviceId: 'dev-a',
+  deleted: false,
+};
+
+const emptyDs = () => ({
+  apartments: [],
+  machines: [],
+  contacts: [],
+  jobs: [],
+  jobPhotos: [],
+  materials: [],
+  packages: [],
+  referrers: [],
+  templates: [],
+  notebook: [],
+  inventory: [],
+  stockMovements: [],
+  stockAudits: [],
+  purchaseReceipts: [],
+  materialAliases: [],
+  machineProducts: [],
+  aiLearningExamples: [],
+  aiPeriodicRuns: [],
+  troubleshootingLogs: [],
+  bankReceiptFingerprints: [],
+  dailyBatchSendCounts: [],
+  reminderCycles: [],
+  mergeCandidates: [],
+  socialGroups: [],
+  socialPromotions: [],
+  socialAssets: [],
+  socialHolidays: [],
+  socialPostHistory: [],
+});
+
+const snapA = buildDeviceSnapshot({
+  deviceId: 'dev-a',
+  deviceName: 'Samsung S20 FE',
+  dataset: {
+    ...emptyDs(),
+    socialGroups: [gZaloOk],
+    socialPostHistory: [postHistSample],
+  },
+  settings: settingsWithShop,
+});
+const mergedB = mergeAllRemoteSnapshots({
+  localDataset: emptyDs(),
+  localSettings: DEFAULT_SETTINGS,
+  localDeviceName: 'May 2',
+  remoteSnapshots: [snapA],
+});
+const mergedBAgain = mergeAllRemoteSnapshots({
+  localDataset: mergedB.mergedDataset,
+  localSettings: mergedB.mergedSettings,
+  localDeviceName: 'May 2',
+  remoteSnapshots: [snapA],
+});
+check(
+  'Đồng bộ 2 máy nhận đủ socialGroups & socialPostHistory, đồng bộ lại không trùng',
+  (mergedB.mergedDataset.socialGroups?.length ?? 0) === 1 &&
+    (mergedB.mergedDataset.socialPostHistory?.length ?? 0) === 1 &&
+    mergedBAgain.totalPulled === 0
+);
+
+const fullWb = buildFullExportWorkbook({
+  apartments: [],
+  contacts: [],
+  machines: [],
+  jobs: [],
+  referrers: [],
+  materials: DEFAULT_MATERIALS,
+  packages: DEFAULT_PACKAGES,
+  templates: [],
+  notebook: [],
+  socialPostHistory: [postHistSample],
+});
+const socialSheet = fullWb.Sheets['Bài đăng nhóm'];
+const socialRows = socialSheet ? XLSX.utils.sheet_to_json(socialSheet) : [];
+check(
+  'Xuất Excel đầy đủ có sheet "Bài đăng nhóm" với đủ dòng lịch sử đã đăng',
+  Boolean(socialSheet) && socialRows.length === 1,
+  `rows=${socialRows.length}`
+);
+
+const dbSrc = fs.readFileSync(path.resolve('src/db/database.ts'), 'utf8');
+const syncedBlock = dbSrc.match(/export const SYNCED_TABLE_NAMES = \[([\s\S]*?)\] as const;/)?.[1] || '';
+check(
+  'Dexie v15 có 5 bảng 6D đồng bộ, socialProposals cục bộ KHÔNG đồng bộ, CURRENT_SYNC_SCHEMA_VERSION = 6',
+  dbSrc.includes('this.version(15).stores') &&
+    syncedBlock.includes("'socialGroups'") &&
+    syncedBlock.includes("'socialPostHistory'") &&
+    !syncedBlock.includes('socialProposals') &&
+    CURRENT_SYNC_SCHEMA_VERSION === 6,
+  `schemaVer=${CURRENT_SYNC_SCHEMA_VERSION}`
+);
+
+console.log(`\n=== KẾT QUẢ CHẶNG 6D-1: ${passed} ĐẠT / ${failed} THẤT BẠI ===`);
+if (failed > 0) process.exit(1);

@@ -675,11 +675,11 @@ check(
 const dbSrc = fs.readFileSync(path.resolve('src/db/database.ts'), 'utf8');
 const syncedBlock = dbSrc.match(/export const SYNCED_TABLE_NAMES = \[([\s\S]*?)\] as const;/)?.[1] || '';
 check(
-  'Dexie v14 có stockAudits (đồng bộ), stockAuditDrafts (KHÔNG đồng bộ), CURRENT_SYNC_SCHEMA_VERSION = 5',
+  'Dexie v14 có stockAudits (đồng bộ), stockAuditDrafts (KHÔNG đồng bộ), CURRENT_SYNC_SCHEMA_VERSION >= 5',
   dbSrc.includes('this.version(14).stores') &&
     syncedBlock.includes("'stockAudits'") &&
     !syncedBlock.includes('stockAuditDrafts') &&
-    CURRENT_SYNC_SCHEMA_VERSION === 5,
+    CURRENT_SYNC_SCHEMA_VERSION >= 5,
   `schemaVer=${CURRENT_SYNC_SCHEMA_VERSION}`
 );
 

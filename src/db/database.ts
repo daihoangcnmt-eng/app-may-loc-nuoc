@@ -22,6 +22,12 @@ import type {
   Referrer,
   ReminderCycle,
   ServicePackage,
+  SocialAsset,
+  SocialGroup,
+  SocialHoliday,
+  SocialPostHistory,
+  SocialPostProposal,
+  SocialPromotion,
   StockAudit,
   StockAuditDraft,
   StockMovement,
@@ -31,6 +37,7 @@ import {
   DEFAULT_MATERIALS,
   DEFAULT_PACKAGES,
   DEFAULT_SETTINGS,
+  DEFAULT_SOCIAL_HOLIDAYS,
   DEFAULT_TEMPLATES,
 } from '../data/defaultCatalog';
 import { getLocalDeviceId } from '../utils/uuid';
@@ -91,6 +98,11 @@ export const SYNCED_TABLE_NAMES = [
   'dailyBatchSendCounts',
   'reminderCycles',
   'mergeCandidates',
+  'socialGroups',
+  'socialPromotions',
+  'socialAssets',
+  'socialHolidays',
+  'socialPostHistory',
 ] as const;
 
 export type SyncedTableName = (typeof SYNCED_TABLE_NAMES)[number];
@@ -119,10 +131,17 @@ export class WaterPurifierDB extends Dexie {
   dailyBatchSendCounts!: EntityTable<DailyBatchSendCount, 'id'>;
   reminderCycles!: EntityTable<ReminderCycle, 'id'>;
   mergeCandidates!: EntityTable<MergeCandidate, 'id'>;
+  socialGroups!: EntityTable<SocialGroup, 'id'>;
+  socialPromotions!: EntityTable<SocialPromotion, 'id'>;
+  socialAssets!: EntityTable<SocialAsset, 'id'>;
+  socialHolidays!: EntityTable<SocialHoliday, 'id'>;
+  socialPostHistory!: EntityTable<SocialPostHistory, 'id'>;
   /** Hàng chờ Nhập bù việc cũ — CHỈ lưu cục bộ trên máy đang nhập, KHÔNG đồng bộ (Chặng 6C.2) */
   backfillDrafts!: EntityTable<BackfillDraft, 'id'>;
   /** Nháp phiên kiểm kho đang đếm dở — CHỈ lưu cục bộ trên máy đang đếm, KHÔNG đồng bộ (Chặng 6C.3) */
   stockAuditDrafts!: EntityTable<StockAuditDraft, 'id'>;
+  /** Đề xuất đăng bài nhóm chờ duyệt (kèm Blob ảnh đã vẽ sẵn) — CHỈ lưu cục bộ, KHÔNG đồng bộ (Chặng 6D) */
+  socialProposals!: EntityTable<SocialPostProposal, 'id'>;
   settings!: EntityTable<AppSettings, 'id'>;
 
   constructor(dbName = 'MayLocNuocOfflineDB') {
@@ -442,6 +461,43 @@ export class WaterPurifierDB extends Dexie {
       settings: 'id',
     });
 
+    // Version 15: giữ nguyên toàn bộ dữ liệu cũ, thêm 5 bảng đồng bộ 6D (socialGroups, socialPromotions,
+    // socialAssets, socialHolidays, socialPostHistory) & bảng cục bộ socialProposals (KHÔNG đồng bộ) — Chặng 6D
+    this.version(15).stores({
+      apartments: 'id, project, normalizedUnitCode, ownerContactId, currentTenantContactId, updatedAt',
+      machines: 'id, apartmentId, brand, machineType, updatedAt',
+      contacts: 'id, name, phone, zaloName, role, source, referrerId, updatedAt',
+      jobs: 'id, apartmentId, machineId, contactId, status, paymentStatus, contactDate, executionDate, scheduledDate, referrerId, commissionStatus, updatedAt',
+      jobPhotos: 'id, jobId, machineId, apartmentId, category, takenAt, updatedAt',
+      materials: 'id, name, group, active, updatedAt',
+      packages: 'id, name, targetRole, isFullSet, active, updatedAt',
+      referrers: 'id, name, phone, updatedAt',
+      templates: 'id, key, updatedAt',
+      notebook: 'id, updatedAt',
+      inventory: 'id, name, materialId, updatedAt',
+      stockMovements: 'id, materialId, type, date, jobId, receiptId, auditId, updatedAt',
+      stockAudits: 'id, monthKey, auditDate, completedAt, updatedAt',
+      purchaseReceipts: 'id, date, supplier, updatedAt',
+      materialAliases: 'id, aliasKey, materialId, updatedAt',
+      machineProducts: 'id, brand, model, machineType, status, updatedAt',
+      aiLearningExamples: 'id, feature, createdAt, updatedAt',
+      aiPeriodicRuns: 'id, feature, periodKey, updatedAt',
+      troubleshootingLogs: 'id, jobId, machineId, apartmentId, date, updatedAt',
+      bankReceiptFingerprints: 'id, referenceCode, imageHash, amount, updatedAt',
+      dailyBatchSendCounts: 'id, dateISO, deviceId, updatedAt',
+      reminderCycles: 'id, machineId, apartmentId, coreGroup, forDueDate, updatedAt',
+      mergeCandidates: 'id, normalizedKey, resolved, updatedAt',
+      socialGroups: 'id, platform, enabled, lastPostedAt, updatedAt',
+      socialPromotions: 'id, active, startDate, endDate, updatedAt',
+      socialAssets: 'id, targetKind, targetId, sourceJobPhotoId, updatedAt',
+      socialHolidays: 'id, kind, enabled, updatedAt',
+      socialPostHistory: 'id, proposalId, groupId, postedDate, postedAt, updatedAt',
+      backfillDrafts: 'id, dateISO, status, updatedAt',
+      stockAuditDrafts: 'id, sessionId, updatedAt',
+      socialProposals: 'id, periodKey, status, updatedAt',
+      settings: 'id',
+    });
+
     // Gắn hook tự động ghi updatedAt (UTC) & deviceId cho MỌI đường ghi cục bộ,
     // nhưng bỏ qua hoàn toàn khi đang áp dụng dữ liệu từ Drive (chống vòng lặp đồng bộ!).
     for (const tableName of SYNCED_TABLE_NAMES) {
@@ -532,6 +588,17 @@ export function ensureInitialized(): Promise<void> {
             });
           }
         }
+      }
+
+      const holidayCount = await db.socialHolidays.count();
+      if (holidayCount === 0) {
+        await db.socialHolidays.bulkPut(
+          DEFAULT_SOCIAL_HOLIDAYS.map((h) => ({
+            ...h,
+            updatedAt: DEFAULT_SEED_TIMESTAMP,
+            deviceId: 'default',
+          }))
+        );
       }
     });
   })();

@@ -39,6 +39,7 @@ import { AiSettingsView } from './components/AiSettingsView';
 import { AiQuickHubModal, type AiHubTab } from './components/AiQuickHubModal';
 import { ReceivablesView } from './components/ReceivablesView';
 import { BackfillQueueView } from './components/BackfillQueueView';
+import { SocialGroupsView } from './components/SocialGroupsView';
 import { DailyPackingModal } from './components/DailyPackingModal';
 import { TroubleshooterModal } from './components/TroubleshooterModal';
 import { CareCenterModal } from './components/CareCenterModal';
@@ -62,6 +63,7 @@ type MoreSubView =
   | 'review'
   | 'receivables'
   | 'backfill'
+  | 'social_groups'
   | 'inventory'
   | 'machine_catalog'
   | 'ai_settings'
@@ -306,7 +308,9 @@ export default function App() {
   const headerTitle =
     activeTab === 'more' && moreSubView === 'backfill'
       ? 'Nhập bù việc cũ'
-      : activeTab === 'more' && moreSubView === 'review'
+      : activeTab === 'more' && moreSubView === 'social_groups'
+        ? 'Nhóm đăng bài & Kho ảnh'
+        : activeTab === 'more' && moreSubView === 'review'
       ? 'Cần kiểm tra'
       : activeTab === 'more' && moreSubView === 'inventory'
         ? 'Kho vật tư'
@@ -483,6 +487,12 @@ export default function App() {
             onOpenInventory={() => openInventorySubView('stock')}
             onNotify={notify}
           />
+        ) : activeTab === 'more' && moreSubView === 'social_groups' ? (
+          <SocialGroupsView
+            onBack={() => setMoreSubView(null)}
+            onGoToTodayProposal={() => handleTabChange('today')}
+            onNotify={notify}
+          />
         ) : activeTab === 'more' && moreSubView === 'receivables' ? (
           <ReceivablesView
             onBack={() => setMoreSubView(null)}
@@ -591,6 +601,7 @@ export default function App() {
             onOpenReview={() => setMoreSubView('review')}
             onOpenReceivables={() => setMoreSubView('receivables')}
             onOpenBackfill={() => setMoreSubView('backfill')}
+            onOpenSocialGroups={() => setMoreSubView('social_groups')}
             onOpenInventory={() => openInventorySubView('stock')}
             onOpenMachineCatalog={() => openMachineCatalogSubView('catalog')}
             onOpenAiSettings={() => setMoreSubView('ai_settings')}
@@ -626,6 +637,7 @@ export default function App() {
               onOpenKnowledgeQa={() => setShowKnowledgeQa(true)}
               onOpenReceivables={() => openMoreSubView('receivables')}
               onOpenReferrers={() => openMoreSubView('referrers')}
+              onOpenSocialGroups={() => openMoreSubView('social_groups')}
               onOpenStats={() => handleTabChange('stats')}
               onNotify={notify}
             />

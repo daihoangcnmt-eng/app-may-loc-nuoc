@@ -5,6 +5,7 @@ import type {
   Job,
   JobPhoto,
   Machine,
+  SocialAsset,
   SyncConflictLog,
   SyncMeta,
 } from '../types/models.ts';
@@ -16,8 +17,8 @@ import { migrateJobLegacyTdsFields } from './tdsEngine.ts';
 import type { SyncTablesDataset } from './uuidMigration.ts';
 import { slugText } from './reviewEngine.ts';
 
-/** Phiên bản cấu trúc file đồng bộ Google Drive hiện tại (Chặng 6C.3 nâng lên 5 do thêm bảng stockAudits & Dexie v14) */
-export const CURRENT_SYNC_SCHEMA_VERSION = 5;
+/** Phiên bản cấu trúc file đồng bộ Google Drive hiện tại (Chặng 6D nâng lên 6 do thêm 5 bảng đăng bài nhóm & Dexie v15) */
+export const CURRENT_SYNC_SCHEMA_VERSION = 6;
 
 export interface SharedAppSettings {
   coreMonths: AppSettings['coreMonths'];
@@ -58,12 +59,14 @@ export interface SharedAppSettings {
   dailyBatchMessageLimit?: number;
   auditRemindDay?: number;
   activeAuditLock?: AppSettings['activeAuditLock'];
+  socialConfig?: AppSettings['socialConfig'];
   updatedAt: string;
   deviceId: string;
 }
 
 /** Metadata ảnh đồng bộ trong device-<id>.json (KHÔNG chứa Blob) */
 export type JobPhotoSyncRecord = Omit<JobPhoto, 'blob'>;
+export type SocialAssetSyncRecord = Omit<SocialAsset, 'blob'>;
 
 export interface DeviceSyncSnapshot {
   schemaVersion: number;
@@ -71,8 +74,9 @@ export interface DeviceSyncSnapshot {
   deviceName: string;
   exportedAt: string;
   appVersion?: string;
-  tables: Omit<SyncTablesDataset, 'jobPhotos'> & {
+  tables: Omit<SyncTablesDataset, 'jobPhotos' | 'socialAssets'> & {
     jobPhotos: JobPhotoSyncRecord[];
+    socialAssets?: SocialAssetSyncRecord[];
   };
   sharedSettings?: SharedAppSettings;
 }
@@ -223,6 +227,14 @@ export function extractSharedSettings(
     dailyBatchMessageLimit: settings.dailyBatchMessageLimit,
     auditRemindDay: settings.auditRemindDay,
     activeAuditLock: settings.activeAuditLock,
+    socialConfig: settings.socialConfig
+      ? {
+          ...settings.socialConfig,
+          defaultMethodByPlatform: { ...settings.socialConfig.defaultMethodByPlatform },
+          excludedProductIds: [...(settings.socialConfig.excludedProductIds ?? [])],
+          excludedPackageIds: [...(settings.socialConfig.excludedPackageIds ?? [])],
+        }
+      : undefined,
     updatedAt: settings.sharedSettingsUpdatedAt || '2020-01-01T00:00:00.000Z',
     deviceId: settings.sharedSettingsDeviceId || deviceId,
   };
@@ -298,6 +310,7 @@ export function mergeSharedSettings(
       auditRemindDay: remote.auditRemindDay ?? local.auditRemindDay,
       activeAuditLock:
         remote.activeAuditLock !== undefined ? remote.activeAuditLock : local.activeAuditLock,
+      socialConfig: remote.socialConfig ?? local.socialConfig,
       sharedSettingsUpdatedAt: remote.updatedAt,
       sharedSettingsDeviceId: remote.deviceId,
     },
@@ -320,6 +333,10 @@ export function buildDeviceSnapshot(params: {
     const { blob: _omitBlob, ...meta } = p;
     return meta;
   });
+  const socialAssetMetas: SocialAssetSyncRecord[] = (dataset.socialAssets ?? []).map((a) => {
+    const { blob: _omitBlob, ...meta } = a;
+    return meta;
+  });
 
   return {
     schemaVersion: CURRENT_SYNC_SCHEMA_VERSION,
@@ -330,6 +347,7 @@ export function buildDeviceSnapshot(params: {
     tables: {
       ...dataset,
       jobPhotos: photoMetas,
+      socialAssets: socialAssetMetas,
     },
     sharedSettings: extractSharedSettings(settings, deviceId),
   };
@@ -596,6 +614,11 @@ export function mergeAllRemoteSnapshots(params: {
     dailyBatchSendCounts: [...(params.localDataset.dailyBatchSendCounts ?? [])],
     reminderCycles: [...params.localDataset.reminderCycles],
     mergeCandidates: [...params.localDataset.mergeCandidates],
+    socialGroups: [...(params.localDataset.socialGroups ?? [])],
+    socialPromotions: [...(params.localDataset.socialPromotions ?? [])],
+    socialAssets: [...(params.localDataset.socialAssets ?? [])],
+    socialHolidays: [...(params.localDataset.socialHolidays ?? [])],
+    socialPostHistory: [...(params.localDataset.socialPostHistory ?? [])],
   };
 
   let currentSettings = localSettings;
@@ -626,6 +649,11 @@ export function mergeAllRemoteSnapshots(params: {
     dailyBatchSendCounts: new Map(),
     reminderCycles: new Map(),
     mergeCandidates: new Map(),
+    socialGroups: new Map(),
+    socialPromotions: new Map(),
+    socialAssets: new Map(),
+    socialHolidays: new Map(),
+    socialPostHistory: new Map(),
   };
 
   // Sắp xếp snapshot theo exportedAt tăng dần để gộp ổn định
@@ -649,7 +677,7 @@ export function mergeAllRemoteSnapshots(params: {
         remoteDeviceName: snap.deviceName || snap.deviceId.slice(0, 8),
         localDeviceName,
         lastSyncedAt,
-        preserveLocalBlob: key === 'jobPhotos',
+        preserveLocalBlob: key === 'jobPhotos' || key === 'socialAssets',
       });
 
       (currentDataset as unknown as Record<string, unknown>)[key] = res.mergedRows;

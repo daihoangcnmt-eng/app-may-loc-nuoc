@@ -118,6 +118,7 @@ export const DEFAULT_AI_FEATURES: AiFeatureToggles = {
   stats_voice_qa: true,
   knowledge_qa: true,
   report_commentary: true,
+  social_post_proposal: true,
 };
 
 export function getEffectiveAiFeatures(settings?: AppSettings): AiFeatureToggles {

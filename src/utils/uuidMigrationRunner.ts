@@ -37,6 +37,11 @@ export async function readAllSyncTables(): Promise<SyncTablesDataset> {
     dailyBatchSendCounts,
     reminderCycles,
     mergeCandidates,
+    socialGroups,
+    socialPromotions,
+    socialAssets,
+    socialHolidays,
+    socialPostHistory,
   ] = await Promise.all([
     db.apartments.toArray(),
     db.machines.toArray(),
@@ -61,6 +66,11 @@ export async function readAllSyncTables(): Promise<SyncTablesDataset> {
     db.dailyBatchSendCounts.toArray(),
     db.reminderCycles.toArray(),
     db.mergeCandidates.toArray(),
+    db.socialGroups.toArray(),
+    db.socialPromotions.toArray(),
+    db.socialAssets.toArray(),
+    db.socialHolidays.toArray(),
+    db.socialPostHistory.toArray(),
   ]);
 
   return {
@@ -87,6 +97,11 @@ export async function readAllSyncTables(): Promise<SyncTablesDataset> {
     dailyBatchSendCounts,
     reminderCycles,
     mergeCandidates,
+    socialGroups,
+    socialPromotions,
+    socialAssets,
+    socialHolidays,
+    socialPostHistory,
   };
 }
 
@@ -114,7 +129,8 @@ export async function ensureUuidMigrationOnDevice(options?: {
         !existingSettings!.stage6b1BackedUpAt ||
         !existingSettings!.stage6b2BackedUpAt ||
         !existingSettings!.stage6c2BackedUpAt ||
-        !existingSettings!.stage6c3BackedUpAt);
+        !existingSettings!.stage6c3BackedUpAt ||
+        !existingSettings!.stage6dBackedUpAt);
     if (
       existingSettings &&
       needsUpgradeBackup &&
@@ -135,7 +151,8 @@ export async function ensureUuidMigrationOnDevice(options?: {
         stage6b1BackedUpAt: existingSettings.stage6b1BackedUpAt || nowISO,
         stage6b2BackedUpAt: existingSettings.stage6b2BackedUpAt || nowISO,
         stage6c2BackedUpAt: existingSettings.stage6c2BackedUpAt || nowISO,
-        stage6c3BackedUpAt: nowISO,
+        stage6c3BackedUpAt: existingSettings.stage6c3BackedUpAt || nowISO,
+        stage6dBackedUpAt: nowISO,
         ...(!existingSettings.uuidMigratedAt ? { uuidMigratedAt: nowISO } : {}),
       });
     } else if (
@@ -147,7 +164,8 @@ export async function ensureUuidMigrationOnDevice(options?: {
         !existingSettings.stage6b1BackedUpAt ||
         !existingSettings.stage6b2BackedUpAt ||
         !existingSettings.stage6c2BackedUpAt ||
-        !existingSettings.stage6c3BackedUpAt)
+        !existingSettings.stage6c3BackedUpAt ||
+        !existingSettings.stage6dBackedUpAt)
     ) {
       await db.settings.update('main', {
         uuidMigratedAt: existingSettings.uuidMigratedAt || nowISO,
@@ -158,7 +176,8 @@ export async function ensureUuidMigrationOnDevice(options?: {
         stage6b1BackedUpAt: existingSettings.stage6b1BackedUpAt || nowISO,
         stage6b2BackedUpAt: existingSettings.stage6b2BackedUpAt || nowISO,
         stage6c2BackedUpAt: existingSettings.stage6c2BackedUpAt || nowISO,
-        stage6c3BackedUpAt: nowISO,
+        stage6c3BackedUpAt: existingSettings.stage6c3BackedUpAt || nowISO,
+        stage6dBackedUpAt: nowISO,
       });
     }
 

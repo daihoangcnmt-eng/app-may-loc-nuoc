@@ -190,6 +190,9 @@ export interface Contact extends SyncMeta {
   zaloName?: string;
   facebookName?: string;
   source: CustomerSource;
+  /** Nhóm đăng bài mang khách này về (Chặng 6D) */
+  sourceGroupId?: string;
+  sourceGroupName?: string;
   role: ContactRole;
   referrerId?: string;
   notes?: string;
@@ -349,6 +352,9 @@ export interface Job extends SyncMeta {
   thankYouSentAt?: string;
   /** Cờ đánh dấu việc được tạo từ Hàng chờ Nhập bù việc cũ (Chặng 6C.2): mặc định đã thu, không trừ kho, không tin cảm ơn, không Chậm thanh toán */
   isBackfill?: boolean;
+  /** Nhóm đăng bài mang khách/việc này về (Chặng 6D) */
+  sourceGroupId?: string;
+  sourceGroupName?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -715,7 +721,8 @@ export type AiFeatureKey =
   | 'customer_tagger'
   | 'stats_voice_qa'
   | 'knowledge_qa'
-  | 'report_commentary';
+  | 'report_commentary'
+  | 'social_post_proposal';
 
 export type AiFeatureToggles = Record<AiFeatureKey, boolean>;
 
@@ -933,6 +940,10 @@ export interface AppSettings {
   stage6c2BackedUpAt?: string;
   /** Đã tự sao lưu JSON 1 lần trước khi nâng lên Dexie v14 (Chặng 6C.3) */
   stage6c3BackedUpAt?: string;
+  /** Đã tự sao lưu JSON 1 lần trước khi nâng lên Dexie v15 (Chặng 6D) */
+  stage6dBackedUpAt?: string;
+  /** Cài đặt Trợ lý đăng bài nhóm (Chặng 6D — đồng bộ 2 máy qua sharedSettings) */
+  socialConfig?: SocialPostSettings;
   /** Ngày nhắc kiểm kho hàng tháng (1..28, mặc định 1 — đồng bộ qua sharedSettings) */
   auditRemindDay?: number;
   /** Hoãn nhắc kiểm kho đến hết ngày YYYY-MM-DD (lưu cục bộ trên máy) */
@@ -989,4 +1000,166 @@ export interface SyncLogEntry {
   photosDownloaded: number;
   conflicts: SyncConflictLog[];
   message?: string;
+}
+
+// =========================================================================
+// CHẶNG 6D: TRỢ LÝ ĐĂNG BÀI NHÓM (GẦN 1 CHẠM)
+// =========================================================================
+
+export type SocialPlatform = 'zalo' | 'facebook' | 'khac';
+export type SocialPostMethod = 'share_direct' | 'open_and_paste';
+export type SocialCardTheme = 'sky' | 'emerald' | 'amber';
+export type SocialPostTone = 'than_thien' | 'chuyen_nghiep' | 'vui_nhon';
+
+/** Nhóm đăng bài (đồng bộ 2 máy) */
+export interface SocialGroup extends SyncMeta {
+  id: string;
+  name: string;
+  platform: SocialPlatform;
+  url: string;
+  /** Chủ đề / thành viên (vd: cư dân chung cư Gò Vấp, chủ nhà cho thuê...) */
+  topic?: string;
+  /** Luật nhóm dạng chữ tự do */
+  rulesText?: string;
+  /** Các ngày trong tuần được phép đăng (0=CN, 1=T2..6=T7); để trống = mọi ngày */
+  allowedDaysOfWeek?: number[];
+  /** Cấm gắn link trong nội dung bài */
+  noLinks?: boolean;
+  /** Bắt buộc ghi rõ giá bán trong bài */
+  requirePrice?: boolean;
+  /** Số ngày tối thiểu giữa 2 lần đăng trong cùng nhóm (mặc định 3) */
+  minDaysBetweenPosts: number;
+  /** Ngày đăng gần nhất YYYY-MM-DD (tự cập nhật khi đăng thành công) */
+  lastPostedAt?: string;
+  /** Cách đăng mặc định cho nhóm này (tự nhớ theo lần dùng thành công gần nhất) */
+  postMethod: SocialPostMethod;
+  enabled: boolean;
+  createdAt: string;
+}
+
+/** Khuyến mãi đang chạy (đồng bộ 2 máy) */
+export interface SocialPromotion extends SyncMeta {
+  id: string;
+  title: string;
+  description: string;
+  promoPrice?: number;
+  productIds?: string[];
+  packageIds?: string[];
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD
+  active: boolean;
+  createdAt: string;
+}
+
+export type SocialAssetTargetKind = 'machine' | 'package' | 'general';
+
+/** Kho ảnh đăng bài (đồng bộ metadata + đồng bộ ảnh lười post-asset-<id>.jpg giống 4E) */
+export interface SocialAsset extends SyncMeta {
+  id: string;
+  targetKind: SocialAssetTargetKind;
+  targetId?: string;
+  caption?: string;
+  /** Nếu trích từ ảnh công việc khách -> BẮT BUỘC đã kéo che mờ và bấm xác nhận */
+  sourceJobPhotoId?: string;
+  privacyBlurredConfirmed?: boolean;
+  /** Blob JPEG ~1080px đã xóa EXIF/GPS (không đưa vào JSON sync, tải lười qua Drive) */
+  blob?: Blob;
+  driveUploaded?: boolean;
+  mimeType: string;
+  sizeBytes: number;
+  width?: number;
+  height?: number;
+  createdAt: string;
+}
+
+/** Dịp lễ / mùa vụ có sẵn trong app (sửa được, đồng bộ 2 máy) */
+export interface SocialHoliday extends SyncMeta {
+  id: string;
+  name: string;
+  kind: 'holiday' | 'season';
+  /** Với dịp lễ: MM-DD (lặp hàng năm) hoặc YYYY-MM-DD (vd Tết Nguyên Đán 2027-02-06) */
+  startDate?: string;
+  endDate?: string;
+  /** Với mùa vụ: tháng 1..12 */
+  startMonth?: number;
+  endMonth?: number;
+  /** Gợi ý trước ngày lễ bao nhiêu ngày (mặc định 7) */
+  leadDays?: number;
+  angleHint?: string;
+  enabled: boolean;
+}
+
+/** Lịch sử bài đã đăng lên nhóm (đồng bộ 2 máy, phục vụ học dần + Excel) */
+export interface SocialPostHistory extends SyncMeta {
+  id: string;
+  proposalId?: string;
+  groupId: string;
+  groupName: string;
+  platform: SocialPlatform;
+  postedDate: string; // YYYY-MM-DD
+  postedAt: string; // ISO UTC
+  cardTitle: string;
+  content: string;
+  theme: SocialCardTheme;
+  methodUsed: SocialPostMethod;
+  productIds?: string[];
+  packageIds?: string[];
+  contentStyle?: string;
+  undone?: boolean;
+  createdAt: string;
+}
+
+export interface SocialProposalGroupItem {
+  groupId: string;
+  groupName: string;
+  platform: SocialPlatform;
+  groupUrl: string;
+  postMethod: SocialPostMethod;
+  reason: string;
+  cardTitle: string;
+  cardSubtitle?: string;
+  priceText: string;
+  promoText?: string;
+  theme: SocialCardTheme;
+  content: string;
+  /** File ảnh thẻ 1080x1350 đã vẽ SẴN (lưu cục bộ để bấm Đăng gọi navigator.share ngay không await) */
+  cardBlob?: Blob;
+  extraAssetIds?: string[];
+  status: 'pending' | 'posted' | 'skipped';
+  postedHistoryId?: string;
+  postedAt?: string;
+}
+
+/** Đề xuất đăng bài chờ duyệt — lưu CỤC BỘ kèm cardBlob đã vẽ sẵn để đăng 1 chạm cả khi offline */
+export interface SocialPostProposal {
+  id: string;
+  periodKey: string; // YYYY-MM-DD
+  source: 'ai' | 'offline_template' | 'from_photo';
+  status: 'pending' | 'completed' | 'dismissed';
+  holidayName?: string;
+  promotionId?: string;
+  productIds?: string[];
+  packageIds?: string[];
+  contentStyle?: string;
+  items: SocialProposalGroupItem[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SocialPostSettings {
+  enabled: boolean;
+  /** Chu kỳ tạo đề xuất (ngày): 2, 3 hoặc tùy chỉnh */
+  cycleDays: number;
+  /** Giờ tạo đề xuất theo Asia/Ho_Chi_Minh (0..23, mặc định 8) */
+  generateHour: number;
+  /** Số nhóm gợi ý mỗi lần (mặc định 3) */
+  groupsPerProposal: number;
+  tone: SocialPostTone;
+  defaultCardTheme: SocialCardTheme;
+  defaultMethodByPlatform: Record<SocialPlatform, SocialPostMethod>;
+  /** Danh sách ID máy bán / gói dịch vụ KHÔNG quảng bá */
+  excludedProductIds: string[];
+  excludedPackageIds: string[];
+  /** Ngày tạo đề xuất gần nhất YYYY-MM-DD */
+  lastProposalDate?: string;
 }

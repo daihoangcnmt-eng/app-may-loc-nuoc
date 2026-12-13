@@ -9,6 +9,7 @@ import { DEFAULT_SETTINGS } from '../data/defaultCatalog';
 import type {
   AppSettings,
   JobPhoto,
+  SocialAsset,
   SyncConflictLog,
   SyncDeviceInfo,
   SyncLogEntry,
@@ -464,6 +465,11 @@ async function applyRemoteWritesToDexie(
         db.dailyBatchSendCounts,
         db.reminderCycles,
         db.mergeCandidates,
+        db.socialGroups,
+        db.socialPromotions,
+        db.socialAssets,
+        db.socialHolidays,
+        db.socialPostHistory,
         db.settings,
       ],
       async () => {
@@ -685,6 +691,38 @@ export async function runSyncNow(options?: {
       }
     }
 
+    // Đồng bộ lười ảnh Kho nội dung đăng bài (socialAssets — giống hệt jobPhotos 4E)
+    for (const asset of latestDataset.socialAssets ?? []) {
+      const drivePhotoId = `asset-${asset.id}`;
+      const fname = `photo-${drivePhotoId}.jpg`;
+      const existingDrivePhoto = photoFilesByName.get(fname);
+
+      if (asset.deleted) {
+        if (existingDrivePhoto) {
+          try {
+            await deleteDriveFile(accessToken, existingDrivePhoto.id);
+          } catch {
+            // Bỏ qua nếu đã xóa trước đó
+          }
+        }
+        continue;
+      }
+
+      if (asset.blob && !asset.driveUploaded && !existingDrivePhoto) {
+        const uploaded = await uploadPhotoBlobToDrive({
+          accessToken,
+          photoId: drivePhotoId,
+          blob: asset.blob,
+        });
+        photoFilesByName.set(fname, uploaded);
+        photosUploaded++;
+        await runWithRemoteSyncContext(async () => {
+          await db.socialAssets.update(asset.id, { driveUploaded: true });
+        });
+        asset.driveUploaded = true;
+      }
+    }
+
     // Bước 6: Quyết định có cần đẩy `device-<myDeviceId>.json` lên Drive không
     // Chống vòng lặp: nếu B vừa nhận bản ghi từ A và B KHÔNG có thay đổi cục bộ (`!pendingPush`)
     // và file của B đã có trên Drive -> KHÔNG đẩy thừa!
@@ -859,6 +897,11 @@ export async function resolveInitialMergeChoice(
       dailyBatchSendCounts: [],
       reminderCycles: [],
       mergeCandidates: [],
+      socialGroups: [],
+      socialPromotions: [],
+      socialAssets: [],
+      socialHolidays: [],
+      socialPostHistory: [],
     };
     const mergedFromDrive = mergeAllRemoteSnapshots({
       localDataset: emptyDs,
@@ -894,6 +937,11 @@ export async function resolveInitialMergeChoice(
           db.dailyBatchSendCounts,
           db.reminderCycles,
           db.mergeCandidates,
+          db.socialGroups,
+          db.socialPromotions,
+          db.socialAssets,
+          db.socialHolidays,
+          db.socialPostHistory,
           db.settings,
         ],
         async () => {
@@ -961,6 +1009,31 @@ export async function ensurePhotoBlobLoaded(photo: JobPhoto): Promise<Blob | nul
   const blob = await downloadPhotoBlobFromDrive(accessToken, file.id);
   await runWithRemoteSyncContext(async () => {
     await db.jobPhotos.update(photo.id, { blob, driveUploaded: true });
+  });
+  return blob;
+}
+
+/** Tải lười (lazy load) 1 ảnh Kho nội dung đăng bài `photo-asset-<id>.jpg` từ Drive */
+export async function ensureSocialAssetBlobLoaded(asset: SocialAsset): Promise<Blob | null> {
+  if (asset.blob) return asset.blob;
+  if (!engineState.enabled) return null;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return null;
+
+  const settings = await getSettingsSafe();
+  const accessToken = await ensureValidAccessToken(settings);
+  if (!accessToken) return null;
+
+  const fileName = `photo-asset-${asset.id}.jpg`;
+  let file = cachedDriveFiles.find((f) => f.name === fileName);
+  if (!file) {
+    cachedDriveFiles = await listAppDataFiles(accessToken);
+    file = cachedDriveFiles.find((f) => f.name === fileName);
+  }
+  if (!file) return null;
+
+  const blob = await downloadPhotoBlobFromDrive(accessToken, file.id);
+  await runWithRemoteSyncContext(async () => {
+    await db.socialAssets.update(asset.id, { blob, driveUploaded: true });
   });
   return blob;
 }

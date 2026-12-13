@@ -6,6 +6,8 @@ import type {
   MessageTemplate,
   ServicePackage,
   ServiceType,
+  SocialHoliday,
+  SocialPostSettings,
 } from '../types/models';
 
 export const DEFAULT_SERVICE_DURATIONS: Record<ServiceType, number> = {
@@ -25,6 +27,94 @@ export const DEFAULT_WORKING_HOURS: Record<DayOfWeekKey, DayWorkingHours> = {
   sat: { enabled: true, start: '08:00', end: '20:00' },
   sun: { enabled: true, start: '08:00', end: '20:00' },
 };
+
+export const DEFAULT_SOCIAL_SETTINGS: SocialPostSettings = {
+  enabled: true,
+  cycleDays: 3,
+  generateHour: 8,
+  groupsPerProposal: 3,
+  tone: 'than_thien',
+  defaultCardTheme: 'sky',
+  defaultMethodByPlatform: {
+    zalo: 'share_direct',
+    facebook: 'open_and_paste',
+    khac: 'open_and_paste',
+  },
+  excludedProductIds: [],
+  excludedPackageIds: [],
+};
+
+/** Lịch dịp lễ & mùa vụ mặc định có sẵn trong app (sửa được, AI không tự đoán ngày) */
+export const DEFAULT_SOCIAL_HOLIDAYS: SocialHoliday[] = [
+  {
+    id: 'hol_noel',
+    name: 'Giáng sinh (Noel)',
+    kind: 'holiday',
+    startDate: '12-24',
+    endDate: '12-25',
+    leadDays: 10,
+    angleHint: 'Ưu đãi cuối năm, vệ sinh & thay lõi đón Giáng sinh',
+    enabled: true,
+  },
+  {
+    id: 'hol_tet_dl',
+    name: 'Tết Dương lịch',
+    kind: 'holiday',
+    startDate: '01-01',
+    endDate: '01-01',
+    leadDays: 10,
+    angleHint: 'Đầu năm mới thay lõi sạch, nước tinh khiết cho cả gia đình',
+    enabled: true,
+  },
+  {
+    id: 'hol_tet_nd_2027',
+    name: 'Tết Nguyên Đán 2027',
+    kind: 'holiday',
+    startDate: '2027-02-06',
+    endDate: '2027-02-10',
+    leadDays: 20,
+    angleHint: 'Đón Tết Đinh Mùi 2027: thay lõi sớm tránh cận Tết kín lịch, ưu đãi lắp máy mới',
+    enabled: true,
+  },
+  {
+    id: 'hol_8_3',
+    name: 'Quốc tế Phụ nữ 8/3',
+    kind: 'holiday',
+    startDate: '03-08',
+    endDate: '03-08',
+    leadDays: 7,
+    angleHint: 'Quà tặng thiết thực cho gia đình: nước sạch, máy nóng lạnh tiện lợi',
+    enabled: true,
+  },
+  {
+    id: 'hol_30_4',
+    name: 'Nghỉ lễ 30/4 – 1/5',
+    kind: 'holiday',
+    startDate: '04-30',
+    endDate: '05-01',
+    leadDays: 10,
+    angleHint: 'Kiểm tra máy lọc nước & thay lõi trước kỳ nghỉ lễ',
+    enabled: true,
+  },
+  {
+    id: 'hol_mua_kho',
+    name: 'Mùa khô nắng nóng',
+    kind: 'season',
+    startMonth: 12,
+    endMonth: 4,
+    angleHint: 'Nắng nóng dùng nước uống nhiều — máy nóng lạnh / thay lõi giữ nước mát sạch',
+    enabled: true,
+  },
+  {
+    id: 'hol_mua_mua',
+    name: 'Mùa mưa nước đục',
+    kind: 'season',
+    startMonth: 5,
+    endMonth: 11,
+    angleHint: 'Mùa mưa nước cấp nhiều cặn đục — nên kiểm tra và thay bộ 3 lõi thô đúng hạn',
+    enabled: true,
+  },
+];
 
 export const DEFAULT_SETTINGS: AppSettings = {
   id: 'main',
@@ -63,6 +153,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
   travelMinutesSameBuilding: 5,
   calendarRemindHoursPrimary: 6,
   calendarRemindHoursSecondary: 1,
+  socialConfig: {
+    ...DEFAULT_SOCIAL_SETTINGS,
+    defaultMethodByPlatform: { ...DEFAULT_SOCIAL_SETTINGS.defaultMethodByPlatform },
+    excludedProductIds: [],
+    excludedPackageIds: [],
+  },
   calendarOpenMethod: 'K3',
   defaultMinStock: 2,
 };

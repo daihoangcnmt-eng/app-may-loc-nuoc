@@ -221,7 +221,7 @@ test('5. Xuất Excel toàn bộ (8 trang tính, tiếng Việt, ngày dd/mm/yyy
     notebook: parsed.notebook,
   });
 
-  // Đủ 13 trang tính tiếng Việt (Chặng 4C + Kho & Sổ nhập xuất 5 + Máy bán 5b + Sổ tay sự cố 6B + Kiểm kho 6C.3)
+  // Đủ 14 trang tính tiếng Việt (Chặng 4C + Kho & Sổ nhập xuất 5 + Máy bán 5b + Sổ tay sự cố 6B + Kiểm kho 6C.3 + Bài đăng nhóm 6D)
   assert.deepEqual(fullWb.SheetNames, [
     'Căn hộ',
     'Chủ nhà & Khách thuê',
@@ -236,6 +236,7 @@ test('5. Xuất Excel toàn bộ (8 trang tính, tiếng Việt, ngày dd/mm/yyy
     'Máy bán',
     'Sổ tay sự cố',
     'Kiểm kho',
+    'Bài đăng nhóm',
   ]);
 
   // Ghi ra binary .xlsx rồi đọc lại bằng SheetJS (đảm bảo mở tốt bằng Excel / Google Sheets)

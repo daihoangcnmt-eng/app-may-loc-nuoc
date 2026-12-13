@@ -17,6 +17,7 @@ import {
   FolderOpen,
   History,
   Image as ImageIcon,
+  Megaphone,
   MessageCircle,
   MessageSquareText,
   Package,
@@ -120,6 +121,7 @@ interface SettingsViewProps {
   onOpenReview: () => void;
   onOpenReceivables: () => void;
   onOpenBackfill: () => void;
+  onOpenSocialGroups: () => void;
   onOpenInventory: () => void;
   onOpenMachineCatalog: () => void;
   onOpenAiSettings: () => void;
@@ -139,6 +141,7 @@ export function SettingsView({
   onOpenReview,
   onOpenReceivables,
   onOpenBackfill,
+  onOpenSocialGroups,
   onOpenInventory,
   onOpenMachineCatalog,
   onOpenAiSettings,
@@ -244,6 +247,11 @@ export function SettingsView({
   const pendingBackfillCount =
     useLiveQuery(
       () => db.backfillDrafts.where('status').equals('pending').count(),
+      []
+    ) ?? 0;
+  const socialGroupsCount =
+    useLiveQuery(
+      () => db.socialGroups.filter((g) => !g.deleted && g.enabled).count(),
       []
     ) ?? 0;
 
@@ -1015,8 +1023,34 @@ export function SettingsView({
         )}
       </section>
 
-      {/* Danh mục Cần kiểm tra, Nhập bù việc cũ, Kho vật tư, Bảng giá & Gói mẫu */}
+      {/* Danh mục Cần kiểm tra, Nhóm đăng bài, Nhập bù việc cũ, Kho vật tư, Bảng giá & Gói mẫu */}
       <section className="rounded-3xl border border-slate-200 bg-white divide-y divide-slate-100 overflow-hidden shadow-xs">
+        <button
+          type="button"
+          onClick={onOpenSocialGroups}
+          className="flex min-h-[68px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-sky-100 text-sky-700">
+              <Megaphone className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-slate-900">Nhóm đăng bài</span>
+                {socialGroupsCount > 0 && (
+                  <span className="rounded-full bg-sky-600 px-2 py-0.5 text-[11px] font-extrabold text-white">
+                    {socialGroupsCount} nhóm
+                  </span>
+                )}
+              </div>
+              <div className="text-xs text-slate-500 truncate">
+                Quản lý nhóm Zalo/Facebook, kho ảnh, ưu đãi, lịch lễ & tạo thẻ 1 chạm
+              </div>
+            </div>
+          </div>
+          <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+        </button>
+
         <button
           type="button"
           onClick={onOpenBackfill}

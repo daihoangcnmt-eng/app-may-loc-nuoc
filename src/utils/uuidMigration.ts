@@ -19,6 +19,11 @@ import type {
   Referrer,
   ReminderCycle,
   ServicePackage,
+  SocialAsset,
+  SocialGroup,
+  SocialHoliday,
+  SocialPostHistory,
+  SocialPromotion,
   StockAudit,
   StockMovement,
   TroubleshootingLog,
@@ -54,6 +59,11 @@ export interface SyncTablesDataset {
   dailyBatchSendCounts?: DailyBatchSendCount[];
   reminderCycles: ReminderCycle[];
   mergeCandidates: MergeCandidate[];
+  socialGroups?: SocialGroup[];
+  socialPromotions?: SocialPromotion[];
+  socialAssets?: SocialAsset[];
+  socialHolidays?: SocialHoliday[];
+  socialPostHistory?: SocialPostHistory[];
 }
 
 export interface UuidMigrationResult {
@@ -332,6 +342,11 @@ export function migrateDatasetToUUIDs(
     dailyBatchSendCounts: (input.dailyBatchSendCounts ?? []).map((d) => stamp({ ...d }, false)),
     reminderCycles,
     mergeCandidates,
+    socialGroups: (input.socialGroups ?? []).map((g) => stamp({ ...g }, false)),
+    socialPromotions: (input.socialPromotions ?? []).map((p) => stamp({ ...p }, false)),
+    socialAssets: (input.socialAssets ?? []).map((a) => stamp({ ...a }, false)),
+    socialHolidays: (input.socialHolidays ?? []).map((h) => stamp({ ...h }, false)),
+    socialPostHistory: (input.socialPostHistory ?? []).map((h) => stamp({ ...h }, false)),
   };
 
   // Kiểm tra toàn vẹn khóa ngoại sau chuyển ID

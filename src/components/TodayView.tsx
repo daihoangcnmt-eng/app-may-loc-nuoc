@@ -81,6 +81,7 @@ import { getAiAvailability } from '../ai/aiActions';
 import { getMachinesNeedingRoCheck } from '../utils/tdsEngine';
 import { computeMorningBriefing } from '../utils/morningBriefingEngine';
 import { MorningBriefingCard } from './MorningBriefingCard';
+import { TodaySocialProposalCard } from './TodaySocialProposalCard';
 
 export interface QuickJobPrefill {
   jobId?: string;
@@ -118,6 +119,7 @@ interface TodayViewProps {
   onOpenKnowledgeQa: () => void;
   onOpenReceivables: () => void;
   onOpenReferrers: () => void;
+  onOpenSocialGroups?: () => void;
   onOpenStats: () => void;
   onNotify: (msg: string) => void;
 }
@@ -136,6 +138,7 @@ export function TodayView({
   onOpenKnowledgeQa,
   onOpenReceivables,
   onOpenReferrers,
+  onOpenSocialGroups,
   onOpenStats,
   onNotify,
 }: TodayViewProps) {
@@ -838,6 +841,14 @@ export function TodayView({
           onScrollToDue={() => {
             document.getElementById('today-due-section')?.scrollIntoView({ behavior: 'smooth' });
           }}
+          onNotify={onNotify}
+        />
+      )}
+
+      {/* Thẻ "📣 Đề xuất đăng bài hôm nay" ngay dưới Bản tin buổi sáng (Chặng 6D) */}
+      {!isEmptyDB && onOpenSocialGroups && (
+        <TodaySocialProposalCard
+          onOpenSocialGroups={onOpenSocialGroups}
           onNotify={onNotify}
         />
       )}

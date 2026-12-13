@@ -22,6 +22,7 @@ export const AI_FEATURE_LABELS: Record<AiFeatureKey, string> = {
   stats_voice_qa: 'Hỏi số liệu kinh doanh bằng lời',
   knowledge_qa: 'Hỏi đáp Sổ tay & Kỹ thuật',
   report_commentary: 'Nhận xét báo cáo thống kê & kho',
+  social_post_proposal: 'Đề xuất đăng bài nhóm',
 };
 
 export interface AiCallLogEntry {

@@ -12,6 +12,7 @@ import type {
   NotebookEntry,
   Referrer,
   ServicePackage,
+  SocialPostHistory,
   StockAudit,
   StockMovement,
   TroubleshootingLog,
@@ -71,6 +72,7 @@ export interface FullExcelExportDataset {
   inventory?: InventoryItem[];
   machineProducts?: MachineProduct[];
   troubleshootingLogs?: TroubleshootingLog[];
+  socialPostHistory?: SocialPostHistory[];
   settings?: Pick<AppSettings, 'defaultMinStock'>;
   todayISO?: string;
 }
@@ -732,6 +734,41 @@ export function buildFullExportWorkbook(dataset: FullExcelExportDataset): XLSX.W
     wb,
     createSheetFromAoA(auditHeaders, auditRows, [10, 11]),
     'Kiểm kho'
+  );
+
+  // 14. Bài đăng nhóm (Chặng 6D)
+  const activeSocialPosts = (dataset.socialPostHistory ?? [])
+    .filter((p) => !p.deleted && !p.undone)
+    .sort((a, b) => (b.postedAt || b.postedDate || '').localeCompare(a.postedAt || a.postedDate || ''));
+  const socialHeaders = [
+    'Ngày đăng',
+    'Nhóm',
+    'Nền tảng',
+    'Cách đăng',
+    'Tiêu đề thẻ',
+    'Nội dung',
+  ];
+  const platformLabelMap: Record<string, string> = {
+    zalo: 'Zalo',
+    facebook: 'Facebook',
+    khac: 'Khác',
+  };
+  const methodLabelMap: Record<string, string> = {
+    share_direct: 'Chia sẻ thẳng',
+    open_and_paste: 'Mở nhóm + Dán',
+  };
+  const socialRows: Array<Array<string | number>> = activeSocialPosts.map((p) => [
+    formatDateForExcel(p.postedDate),
+    p.groupName || '',
+    platformLabelMap[p.platform] || p.platform,
+    methodLabelMap[p.methodUsed] || p.methodUsed,
+    p.cardTitle || '',
+    p.content || '',
+  ]);
+  XLSX.utils.book_append_sheet(
+    wb,
+    createSheetFromAoA(socialHeaders, socialRows),
+    'Bài đăng nhóm'
   );
 
   return wb;

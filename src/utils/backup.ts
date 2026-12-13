@@ -10,7 +10,7 @@ export interface SerializedJobPhoto extends Omit<JobPhoto, 'blob'> {
 
 export interface FullBackupPayload {
   app: 'app-may-loc-nuoc';
-  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14;
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15;
   exportedAt: string;
   includesPhotos?: boolean;
   tables: {
@@ -37,6 +37,11 @@ export interface FullBackupPayload {
     dailyBatchSendCounts?: unknown[];
     reminderCycles?: unknown[];
     mergeCandidates: unknown[];
+    socialGroups?: unknown[];
+    socialPromotions?: unknown[];
+    socialAssets?: unknown[];
+    socialHolidays?: unknown[];
+    socialPostHistory?: unknown[];
     settings: unknown[];
   };
 }
@@ -79,7 +84,7 @@ export async function createFullBackupJSON(options?: {
 
   const payload: FullBackupPayload = {
     app: 'app-may-loc-nuoc',
-    version: 14,
+    version: 15,
     exportedAt,
     includesPhotos: includePhotos,
     tables: {
@@ -106,6 +111,11 @@ export async function createFullBackupJSON(options?: {
       dailyBatchSendCounts: await active(db.dailyBatchSendCounts.toArray()),
       reminderCycles: await active(db.reminderCycles.toArray()),
       mergeCandidates: await active(db.mergeCandidates.toArray()),
+      socialGroups: await active(db.socialGroups.toArray()),
+      socialPromotions: await active(db.socialPromotions.toArray()),
+      socialAssets: (await active(db.socialAssets.toArray())).map(({ blob: _omit, ...meta }) => meta),
+      socialHolidays: await active(db.socialHolidays.toArray()),
+      socialPostHistory: await active(db.socialPostHistory.toArray()),
       settings: sanitizeSettingsForExport(rawSettings),
     },
   };
@@ -232,6 +242,11 @@ export async function restoreFromBackupJSON(
       db.dailyBatchSendCounts,
       db.reminderCycles,
       db.mergeCandidates,
+      db.socialGroups,
+      db.socialPromotions,
+      db.socialAssets,
+      db.socialHolidays,
+      db.socialPostHistory,
       db.settings,
     ],
     async () => {
@@ -259,6 +274,11 @@ export async function restoreFromBackupJSON(
         dailyBatchSendCounts: stampRestored(t.dailyBatchSendCounts),
         reminderCycles: stampRestored(t.reminderCycles),
         mergeCandidates: stampRestored(t.mergeCandidates),
+        socialGroups: stampRestored(t.socialGroups),
+        socialPromotions: stampRestored(t.socialPromotions),
+        socialAssets: stampRestored(t.socialAssets),
+        socialHolidays: stampRestored(t.socialHolidays),
+        socialPostHistory: stampRestored(t.socialPostHistory),
         ...(hasPhotoTable ? { jobPhotos: restoredPhotos as unknown as Array<Record<string, unknown>> } : {}),
       };
 
