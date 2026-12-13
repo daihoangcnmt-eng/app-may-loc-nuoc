@@ -80,6 +80,7 @@ import {
   suggestAvailableSlots,
 } from '../utils/scheduler';
 import { buildCalendarEventFromJob, launchAddToCalendar } from '../utils/calendar';
+import { getRecentlyPostedGroups } from '../utils/socialPostEngine';
 import {
   formatMachineDisplayName,
   isMachineIncompleteForForm,
@@ -179,6 +180,10 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
     useLiveQuery(() => db.stockMovements.filter((x) => !x.deleted).toArray(), []) ?? [];
   const stockAudits =
     useLiveQuery(() => db.stockAudits.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const socialGroups =
+    useLiveQuery(() => db.socialGroups.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const socialPostHistory =
+    useLiveQuery(() => db.socialPostHistory.filter((x) => !x.deleted).toArray(), []) ?? [];
   const machineProducts =
     useLiveQuery(() => db.machineProducts.filter((x) => !x.deleted).toArray(), []) ?? [];
   const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
@@ -252,6 +257,18 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
   const [costTouched, setCostTouched] = useState(false);
 
   const [source, setSource] = useState<CustomerSource>(prefill?.newSource ?? 'quang_cao_zalo');
+  const [sourceGroupId, setSourceGroupId] = useState<string>('');
+  const [sourceGroupName, setSourceGroupName] = useState<string>('');
+  const recentPostedGroups14d = useMemo(
+    () =>
+      getRecentlyPostedGroups({
+        history: socialPostHistory,
+        groups: socialGroups,
+        todayISO: todayISO(),
+        withinDays: 14,
+      }),
+    [socialPostHistory, socialGroups]
+  );
   const [referrerId, setReferrerId] = useState<string>('');
   const [commissionInput, setCommissionInput] = useState('');
   const [commissionTouched, setCommissionTouched] = useState(false);
@@ -909,6 +926,8 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
           phone: cleanPhone,
           zaloName: newZaloName.trim() || (source.includes('zalo') ? finalContactName : undefined),
           source,
+          sourceGroupId: sourceGroupId || undefined,
+          sourceGroupName: sourceGroupName || undefined,
           role: newRole,
           referrerId: referrerId || undefined,
           createdAt: nowISO,
@@ -1058,6 +1077,8 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
         items,
         packageId: selectedPackageId || undefined,
         soldMachineProductId: soldMachineProductId || undefined,
+        sourceGroupId: sourceGroupId || existingJob?.sourceGroupId,
+        sourceGroupName: sourceGroupName || existingJob?.sourceGroupName,
         soldMachineCreatedId,
         quotedPrice: status === 'da_bao_gia' ? collectedNum : existingJob?.quotedPrice,
         useCostOverride: costTouched,
@@ -1940,6 +1961,57 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
             </select>
           </div>
         </div>
+
+        {/* Chặng 6D: Chip chọn nhanh "Khách từ đâu?" theo các nhóm vừa đăng trong 14 ngày */}
+        {recentPostedGroups14d.length > 0 && (
+          <div className="space-y-1.5 rounded-2xl border border-sky-200 bg-sky-50/70 p-2.5">
+            <div className="flex items-center justify-between text-[11px] font-bold text-sky-900">
+              <span>Khách từ nhóm vừa đăng (14 ngày):</span>
+              {sourceGroupId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSourceGroupId('');
+                    setSourceGroupName('');
+                  }}
+                  className="text-rose-600 underline"
+                >
+                  Bỏ chọn
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {recentPostedGroups14d.map((rg) => {
+                const selected = sourceGroupId === rg.groupId;
+                return (
+                  <button
+                    key={rg.groupId}
+                    type="button"
+                    onClick={() => {
+                      if (selected) {
+                        setSourceGroupId('');
+                        setSourceGroupName('');
+                      } else {
+                        setSourceGroupId(rg.groupId);
+                        setSourceGroupName(rg.groupName);
+                        if (rg.platform === 'zalo') setSource('zalo_tu_nhan');
+                        else if (rg.platform === 'facebook') setSource('fb_tu_nhan');
+                      }
+                    }}
+                    className={`rounded-xl px-2.5 py-1 text-[11px] font-extrabold ${
+                      selected
+                        ? 'bg-sky-600 text-white'
+                        : 'border border-sky-200 bg-white text-sky-900 active:bg-sky-100'
+                    }`}
+                  >
+                    {rg.platform === 'zalo' ? 'Zalo' : rg.platform === 'facebook' ? 'FB' : 'Nhóm'}:{' '}
+                    {rg.groupName}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {addingRef && (
           <div className="rounded-2xl border border-sky-200 bg-sky-50 p-3 space-y-2">

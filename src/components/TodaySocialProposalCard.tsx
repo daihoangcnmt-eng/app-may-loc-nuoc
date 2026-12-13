@@ -21,6 +21,8 @@ import type {
   SocialProposalGroupItem,
 } from '../types/models';
 import { copyToClipboard } from '../utils/messaging';
+import { maybeRunAutoSocialProposalOnOpen } from '../ai/socialPostAi';
+import { useSyncEngineState } from '../utils/syncEngine';
 import {
   dismissSocialProposal,
   downloadSocialFilesToDevice,
@@ -68,6 +70,18 @@ export function TodaySocialProposalCard({
     useLiveQuery(() => db.socialAssets.filter((a) => !a.deleted).toArray(), []) ?? [];
   const groups =
     useLiveQuery(() => db.socialGroups.filter((g) => !g.deleted && g.enabled).toArray(), []) ?? [];
+  const syncState = useSyncEngineState();
+
+  // Tự tạo đề xuất 1 lần khi mở app (SAU khi đồng bộ xong) nếu đủ chu kỳ + qua giờ cài đặt
+  useEffect(() => {
+    if (groups.length === 0) return;
+    const syncDone = !syncState.enabled || (syncState.status === 'synced' && Boolean(syncState.lastSyncedAt));
+    if (!syncDone) return;
+    void maybeRunAutoSocialProposalOnOpen({
+      syncEnabled: syncState.enabled,
+      syncCompletedAfterOpen: syncDone,
+    });
+  }, [groups.length, syncState.enabled, syncState.status, syncState.lastSyncedAt]);
 
   const proposal: SocialPostProposal | undefined = useMemo(() => {
     if (pendingProposals.length === 0) return undefined;

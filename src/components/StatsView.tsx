@@ -48,6 +48,7 @@ import {
   getJobStatsDate,
   shiftMonthKey,
 } from '../utils/statsEngine';
+import { computeSocialGroupPerformance, SOCIAL_PLATFORM_LABELS } from '../utils/socialPostEngine';
 import type { QuickJobPrefill } from './TodayView';
 import { WorkCalendarSection } from './WorkCalendarSection';
 
@@ -90,7 +91,22 @@ export function StatsView({ onOpenQuickJob, onOpenApartment, onNotify }: StatsVi
     useLiveQuery(() => db.contacts.filter((x) => !x.deleted).toArray(), []) ?? [];
   const packages =
     useLiveQuery(() => db.packages.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const socialGroups =
+    useLiveQuery(() => db.socialGroups.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const socialPostHistory =
+    useLiveQuery(() => db.socialPostHistory.filter((x) => !x.deleted).toArray(), []) ?? [];
   const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
+
+  const groupPerformance = useMemo(
+    () =>
+      computeSocialGroupPerformance({
+        groups: socialGroups,
+        contacts,
+        jobs,
+        history: socialPostHistory,
+      }),
+    [socialGroups, contacts, jobs, socialPostHistory]
+  );
 
   const currentMonthKey = todayISO().slice(0, 7);
   const currentYear = Number(currentMonthKey.slice(0, 4));
@@ -1013,6 +1029,43 @@ export function StatsView({ onOpenQuickJob, onOpenApartment, onNotify }: StatsVi
           </div>
         )}
       </section>
+
+      {/* Hiệu quả từng nhóm đăng bài (Chặng 6D — Học dần) */}
+      {groupPerformance.length > 0 && (
+        <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-2.5">
+          <div>
+            <h2 className="text-sm font-extrabold text-slate-900">
+              Hiệu quả đăng bài nhóm (Toàn bộ)
+            </h2>
+            <p className="text-[11px] text-slate-500">
+              Số bài đã đăng, số khách & doanh thu mang về theo từng nhóm
+            </p>
+          </div>
+          <div className="space-y-2">
+            {groupPerformance.map((g) => (
+              <div
+                key={g.groupId}
+                className="flex items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-xs"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-800">
+                      {SOCIAL_PLATFORM_LABELS[g.platform]}
+                    </span>
+                    <span className="truncate font-extrabold text-slate-900">{g.groupName}</span>
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-500">
+                    {g.postCount} bài đăng • {g.customerCount} khách
+                  </div>
+                </div>
+                <div className="shrink-0 text-right font-extrabold text-emerald-700">
+                  {formatMoney(g.revenue)}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Modal xem danh sách việc tạo nên 1 con số thống kê */}
       {drilldown && (

@@ -1284,6 +1284,7 @@ export const STATS_VOICE_QUERY_SCHEMA = {
         'top_materials_used',
         'top_customers',
         'best_customer_source',
+        'best_social_group',
         'unpaid_receivables',
         'machine_sales_count',
         'commission_owed',
@@ -1314,6 +1315,7 @@ export function validateStatsVoiceQueryJSON(raw: unknown): {
     | 'top_materials_used'
     | 'top_customers'
     | 'best_customer_source'
+    | 'best_social_group'
     | 'unpaid_receivables'
     | 'machine_sales_count'
     | 'commission_owed'
@@ -1338,6 +1340,7 @@ export function validateStatsVoiceQueryJSON(raw: unknown): {
     'top_materials_used',
     'top_customers',
     'best_customer_source',
+    'best_social_group',
     'unpaid_receivables',
     'machine_sales_count',
     'commission_owed',

@@ -1211,16 +1211,27 @@ export async function runStatsVoiceQueryAI(params: {
     });
     const query = validateStatsVoiceQueryJSON(res.json);
 
-    const [jobs, apartments, contacts, packages, materials, stockMovements, referrers] =
-      await Promise.all([
-        db.jobs.filter((x) => !x.deleted).toArray(),
-        db.apartments.filter((x) => !x.deleted).toArray(),
-        db.contacts.filter((x) => !x.deleted).toArray(),
-        db.packages.filter((x) => !x.deleted).toArray(),
-        db.materials.filter((x) => !x.deleted).toArray(),
-        db.stockMovements.filter((x) => !x.deleted).toArray(),
-        db.referrers.filter((x) => !x.deleted).toArray(),
-      ]);
+    const [
+      jobs,
+      apartments,
+      contacts,
+      packages,
+      materials,
+      stockMovements,
+      referrers,
+      socialGroups,
+      socialPostHistory,
+    ] = await Promise.all([
+      db.jobs.filter((x) => !x.deleted).toArray(),
+      db.apartments.filter((x) => !x.deleted).toArray(),
+      db.contacts.filter((x) => !x.deleted).toArray(),
+      db.packages.filter((x) => !x.deleted).toArray(),
+      db.materials.filter((x) => !x.deleted).toArray(),
+      db.stockMovements.filter((x) => !x.deleted).toArray(),
+      db.referrers.filter((x) => !x.deleted).toArray(),
+      db.socialGroups.filter((x) => !x.deleted).toArray(),
+      db.socialPostHistory.filter((x) => !x.deleted).toArray(),
+    ]);
 
     const result = executeStructuredStatsQuery({
       query,
@@ -1231,6 +1242,8 @@ export async function runStatsVoiceQueryAI(params: {
       materials,
       stockMovements,
       referrers,
+      socialGroups,
+      socialPostHistory,
       todayISO: today,
     });
 

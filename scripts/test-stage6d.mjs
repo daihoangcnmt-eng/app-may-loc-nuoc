@@ -9,15 +9,24 @@ import {
 } from '../src/data/defaultCatalog.ts';
 import {
   buildOfflineSocialProposal,
+  computeSocialGroupPerformance,
   detectPlatformFromGroupUrl,
   enforceExactAppPrice,
+  evaluateAutoProposalSchedule,
   executeOneTapGroupPost,
   findDuplicateSocialGroup,
   getActiveHolidayOrSeason,
+  getRecentlyPostedGroups,
   isGroupEligibleForDate,
   OFFLINE_POST_TEMPLATES,
   sanitizePostTextForPrivacyAndRules,
+  SOCIAL_PROPOSAL_PERIODIC_FEATURE,
 } from '../src/utils/socialPostEngine.ts';
+import {
+  buildSocialProposalAiPrompt,
+  validateAndBuildProposalFromAiJson,
+} from '../src/ai/socialPostAiPure.ts';
+import { executeStructuredStatsQuery } from '../src/utils/statsQueryEngine.ts';
 import { stripJpegExifBytes } from '../src/utils/socialCardRenderer.ts';
 import { buildFullExportWorkbook } from '../src/utils/excelExporter.ts';
 import {
@@ -463,5 +472,232 @@ check(
   `schemaVer=${CURRENT_SYNC_SCHEMA_VERSION}`
 );
 
-console.log(`\n=== KẾT QUẢ CHẶNG 6D-1: ${passed} ĐẠT / ${failed} THẤT BẠI ===`);
+// -------------------------------------------------------------------------
+// 6. CHẶNG 6D-2: LỊCH TỰ TẠO ĐỀ XUẤT (ĐỦ CHU KỲ, ĐÚNG GIỜ, 1 LẦN/2 MÁY)
+// -------------------------------------------------------------------------
+console.log('\n6. Lịch tự tạo đề xuất (chu kỳ, giờ VN, chống lặp 2 máy):');
+// 2026-12-13 07:30 VN = 00:30 UTC (chưa tới 8:00 VN -> KHÔNG chạy)
+const schedBeforeHour = evaluateAutoProposalSchedule({
+  nowDate: new Date('2026-12-13T00:30:00.000Z'),
+  settings: {
+    ...settingsWithShop,
+    socialConfig: { ...settingsWithShop.socialConfig, cycleDays: 3, generateHour: 8, lastProposalDate: '2026-12-09' },
+  },
+  groups: [gZaloOk],
+  existingPeriodicRuns: [],
+  hasPendingProposalToday: false,
+  syncEnabled: false,
+  syncCompletedAfterOpen: true,
+});
+// 2026-12-13 08:15 VN = 01:15 UTC, đủ 4 ngày >= 3 -> CHẠY
+const schedReady = evaluateAutoProposalSchedule({
+  nowDate: new Date('2026-12-13T01:15:00.000Z'),
+  settings: {
+    ...settingsWithShop,
+    socialConfig: { ...settingsWithShop.socialConfig, cycleDays: 3, generateHour: 8, lastProposalDate: '2026-12-09' },
+  },
+  groups: [gZaloOk],
+  existingPeriodicRuns: [],
+  hasPendingProposalToday: false,
+  syncEnabled: true,
+  syncCompletedAfterOpen: true,
+});
+// Chưa đủ chu kỳ (mới tạo ngày 12/12, chu kỳ 3 ngày) -> KHÔNG chạy
+const schedTooSoon = evaluateAutoProposalSchedule({
+  nowDate: new Date('2026-12-13T01:15:00.000Z'),
+  settings: {
+    ...settingsWithShop,
+    socialConfig: { ...settingsWithShop.socialConfig, cycleDays: 3, generateHour: 8, lastProposalDate: '2026-12-12' },
+  },
+  groups: [gZaloOk],
+  existingPeriodicRuns: [],
+  hasPendingProposalToday: false,
+  syncEnabled: false,
+  syncCompletedAfterOpen: true,
+});
+// Máy kia đã tạo kỳ 2026-12-13 trong aiPeriodicRuns -> KHÔNG chạy lặp!
+const schedOtherDeviceDone = evaluateAutoProposalSchedule({
+  nowDate: new Date('2026-12-13T01:15:00.000Z'),
+  settings: {
+    ...settingsWithShop,
+    socialConfig: { ...settingsWithShop.socialConfig, cycleDays: 3, generateHour: 8, lastProposalDate: '2026-12-09' },
+  },
+  groups: [gZaloOk],
+  existingPeriodicRuns: [
+    {
+      id: `${SOCIAL_PROPOSAL_PERIODIC_FEATURE}__2026-12-13`,
+      feature: SOCIAL_PROPOSAL_PERIODIC_FEATURE,
+      periodKey: '2026-12-13',
+      createdByDeviceId: 'dev-b',
+      createdAt: '2026-12-13T01:05:00.000Z',
+    },
+  ],
+  hasPendingProposalToday: false,
+  syncEnabled: true,
+  syncCompletedAfterOpen: true,
+});
+
+check(
+  'Chỉ tạo đề xuất khi đủ chu kỳ, đúng giờ (>=8:00 VN), và máy kia chưa tạo kỳ này',
+  schedBeforeHour.shouldGenerate === false &&
+    schedReady.shouldGenerate === true &&
+    schedTooSoon.shouldGenerate === false &&
+    schedOtherDeviceDone.shouldGenerate === false,
+  `before=${schedBeforeHour.shouldGenerate}, ready=${schedReady.shouldGenerate}, soon=${schedTooSoon.shouldGenerate}, other=${schedOtherDeviceDone.shouldGenerate}`
+);
+
+// -------------------------------------------------------------------------
+// 7. CHẶNG 6D-2: PROMPT AI SẠCH RIÊNG TƯ & HẬU KIỂM ĐẦU RA AI GIẢ LẬP
+// -------------------------------------------------------------------------
+console.log('\n7. Prompt AI sạch riêng tư/giá vốn & hậu kiểm đầu ra AI giả lập:');
+const activeProdForAi = {
+  id: 'prod-active-1',
+  brand: 'Karofi',
+  model: 'KAD-D66',
+  fullName: 'Karofi Nóng Lạnh KAD-D66',
+  machineType: 'nong_lanh',
+  dealerPrice: 5123456, // GIÁ NHẬP BÍ MẬT — TUYỆT ĐỐI KHÔNG VÀO PROMPT!
+  sellingPrice: 7500000,
+  status: 'dang_ban',
+  createdAt: '2026-01-01',
+};
+
+const aiPrompt = buildSocialProposalAiPrompt({
+  todayISO: '2026-12-13',
+  groups: [gZaloOk, gFbOk],
+  products: [...testProducts, activeProdForAi],
+  packages: DEFAULT_PACKAGES,
+  promotions: [],
+  holidays: DEFAULT_SOCIAL_HOLIDAYS,
+  recentHistory: [postHistSample],
+  settings: settingsWithShop,
+});
+
+check(
+  'Prompt AI KHÔNG chứa giá nhập (5.123.456), máy ngừng bán, máy bị loại, tên/SĐT khách, mã căn',
+  !aiPrompt.includes('5.123.456') &&
+    !aiPrompt.includes('5123456') &&
+    !aiPrompt.includes('Ngừng Bán') &&
+    !aiPrompt.includes('Loại Trừ') &&
+    aiPrompt.includes('7.500.000đ'),
+  aiPrompt.slice(0, 180)
+);
+
+// AI giả lập cố tình trả giá sai (6.999.000đ), kèm SĐT lạ, mã căn, link cấm và sản phẩm ngừng bán
+const fakeAiJson = {
+  tieu_de_the: 'MÁY KAROFI CHỈ 6.999.000Đ',
+  noi_dung: 'Lắp máy cho chị Trần Thị Lan căn B2.10.05 số 0909888777 giá 6.999.000đ xem https://evil.com',
+  san_pham_ids: ['prod-stopped', 'prod-active-1'],
+  goi_ids: [],
+  nhom_de_xuat: [
+    { group_id: gZaloOk.id, ly_do: 'Nhóm cư dân đông' },
+    { group_id: gFbOk.id, ly_do: 'Chủ nhà cho thuê' },
+  ],
+  bien_the: [
+    {
+      group_id: gZaloOk.id,
+      tieu_de_the: 'KAROFI KAD-D66 GIÁ 6.999.000Đ',
+      noi_dung: 'Máy Karofi KAD-D66 chỉ 6.999.000đ cho căn B2.10.05, gọi 0988111222',
+    },
+    {
+      group_id: gFbOk.id,
+      tieu_de_the: 'NÓNG LẠNH KAROFI 6.999.000Đ',
+      noi_dung: 'Chị Trần Thị Lan gọi 0909888777 xem https://evil.com giá 6.999.000đ liên hệ 0988111222',
+    },
+  ],
+};
+
+const validatedAiProp = validateAndBuildProposalFromAiJson({
+  rawJson: fakeAiJson,
+  todayISO: '2026-12-13',
+  groups: [gZaloOk, gZaloTooRecent, gFbOk],
+  products: [...testProducts, activeProdForAi],
+  packages: DEFAULT_PACKAGES,
+  promotions: [],
+  holidays: DEFAULT_SOCIAL_HOLIDAYS,
+  recentHistory: [postHistSample],
+  settings: settingsWithShop,
+  forbiddenCustomerNames: ['Trần Thị Lan'],
+});
+
+check(
+  'Hậu kiểm AI loại máy ngừng bán, sửa giá sai -> 7.500.000đ (cả thẻ & bài), xóa riêng tư & link cấm',
+  validatedAiProp.productIds?.length === 1 &&
+    validatedAiProp.productIds[0] === 'prod-active-1' &&
+    validatedAiProp.items.length === 2 &&
+    validatedAiProp.items.every(
+      (i) =>
+        i.priceText === '7.500.000đ' &&
+        !i.content.includes('6.999.000') &&
+        !i.cardTitle.includes('6.999.000') &&
+        !i.content.includes('Trần Thị Lan') &&
+        !i.content.includes('0909888777') &&
+        !i.content.includes('B2.10.05') &&
+        !i.content.includes('https://evil.com')
+    ),
+  JSON.stringify(validatedAiProp.items.map((i) => ({ p: i.priceText, t: i.cardTitle, c: i.content })))
+);
+
+// -------------------------------------------------------------------------
+// 8. CHẶNG 6D-2: HỌC DẦN — CHIP 14 NGÀY, THỐNG KÊ NHÓM & HỎI SỐ LIỆU 6C
+// -------------------------------------------------------------------------
+console.log('\n8. Học dần — Chip nhóm 14 ngày, Thống kê hiệu quả & Hỏi số liệu 6C:');
+const recent14 = getRecentlyPostedGroups({
+  history: [postHistSample],
+  groups: [gZaloOk, gFbOk],
+  todayISO: '2026-12-13',
+  withinDays: 14,
+});
+check(
+  'Chip "Khách từ đâu?" hiển thị nhóm vừa đăng trong 14 ngày',
+  recent14.length === 1 && recent14[0].groupId === gZaloOk.id
+);
+
+const sampleContacts = [
+  { id: 'c1', name: 'Khách 1', source: 'zalo_tu_nhan', sourceGroupId: gZaloOk.id, sourceGroupName: gZaloOk.name, role: 'chu_nha', createdAt: '2026-12-13', updatedAt: '2026-12-13' },
+  { id: 'c2', name: 'Khách 2', source: 'zalo_tu_nhan', sourceGroupId: gZaloOk.id, sourceGroupName: gZaloOk.name, role: 'khach_thue', createdAt: '2026-12-13', updatedAt: '2026-12-13' },
+  { id: 'c3', name: 'Khách 3', source: 'fb_tu_nhan', sourceGroupId: gFbOk.id, sourceGroupName: gFbOk.name, role: 'chu_nha', createdAt: '2026-12-13', updatedAt: '2026-12-13' },
+];
+const sampleJobs = [
+  { id: 'j1', apartmentId: 'a1', contactId: 'c1', status: 'da_xong', serviceTypes: ['thay_loi'], items: [], executionDate: '2026-12-13', collectedAmount: 950000, totalCost: 400000, commissionAmount: 0, profit: 550000, sourceGroupId: gZaloOk.id, sourceGroupName: gZaloOk.name, createdAt: '2026-12-13', updatedAt: '2026-12-13' },
+  { id: 'j2', apartmentId: 'a2', contactId: 'c2', status: 'da_xong', serviceTypes: ['thay_loi'], items: [], executionDate: '2026-12-13', collectedAmount: 350000, totalCost: 150000, commissionAmount: 0, profit: 200000, sourceGroupId: gZaloOk.id, sourceGroupName: gZaloOk.name, createdAt: '2026-12-13', updatedAt: '2026-12-13' },
+  { id: 'j3', apartmentId: 'a3', contactId: 'c3', status: 'da_xong', serviceTypes: ['thay_loi'], items: [], executionDate: '2026-12-13', collectedAmount: 400000, totalCost: 150000, commissionAmount: 0, profit: 250000, sourceGroupId: gFbOk.id, sourceGroupName: gFbOk.name, createdAt: '2026-12-13', updatedAt: '2026-12-13' },
+];
+
+const perfRows = computeSocialGroupPerformance({
+  groups: [gZaloOk, gFbOk],
+  contacts: sampleContacts,
+  jobs: sampleJobs,
+  history: [postHistSample],
+});
+check(
+  'Thống kê nhóm đếm đúng khách & doanh thu: Cư dân Rivana đứng đầu (2 khách, 1.300.000đ)',
+  perfRows[0]?.groupId === gZaloOk.id &&
+    perfRows[0]?.customerCount === 2 &&
+    perfRows[0]?.revenue === 1300000,
+  JSON.stringify(perfRows[0])
+);
+
+const qaRes = executeStructuredStatsQuery({
+  query: { metric: 'best_social_group', periodType: 'this_month' },
+  jobs: sampleJobs,
+  apartments: [],
+  contacts: sampleContacts,
+  packages: DEFAULT_PACKAGES,
+  materials: DEFAULT_MATERIALS,
+  stockMovements: [],
+  referrers: [],
+  socialGroups: [gZaloOk, gFbOk],
+  socialPostHistory: [postHistSample],
+  todayISO: '2026-12-13',
+});
+check(
+  'Hỏi số liệu bằng lời ("nhóm nào ra khách nhiều nhất") trả đúng Cư dân Rivana (2 khách)',
+  qaRes.supported === true &&
+    qaRes.primaryValueText.includes('Cư dân Rivana') &&
+    qaRes.jobs.length === 2,
+  qaRes.primaryValueText
+);
+
+console.log(`\n=== KẾT QUẢ CHẶNG 6D (ĐẦY ĐỦ): ${passed} ĐẠT / ${failed} THẤT BẠI ===`);
 if (failed > 0) process.exit(1);

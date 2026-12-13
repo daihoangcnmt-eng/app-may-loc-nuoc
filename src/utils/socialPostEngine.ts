@@ -1,5 +1,8 @@
 import type {
+  AiPeriodicRun,
   AppSettings,
+  Contact,
+  Job,
   MachineProduct,
   ServicePackage,
   SocialCardTheme,
@@ -13,7 +16,9 @@ import type {
   SocialPromotion,
   SocialProposalGroupItem,
 } from '../types/models.ts';
+import { shouldRunPeriodicAiTask } from '../ai/aiLogs.ts';
 import { DEFAULT_SOCIAL_HOLIDAYS, DEFAULT_SOCIAL_SETTINGS } from '../data/defaultCatalog.ts';
+import { getVNDateParts } from './driveBackupLogic.ts';
 import { diffDaysISO } from './dueEngine.ts';
 import { formatDateVN, formatMoney } from './format.ts';
 import { stripVietnameseAccents } from './templatesNotebookLogic.ts';
@@ -635,6 +640,7 @@ export function buildOfflineSocialProposal(params: {
   slowMovingProductIds?: string[];
   forbiddenCustomerNames?: string[];
   preferredTemplateIndex?: number;
+  groupPerformance?: SocialGroupPerformanceRow[];
   customFocus?: {
     itemName: string;
     price: number;
@@ -650,11 +656,16 @@ export function buildOfflineSocialProposal(params: {
   const shopArea = bp?.serviceArea?.trim() || 'khu vực của bạn';
   const shopPhones = [bp?.phone || '', bp?.zaloPhone || ''].filter(Boolean);
 
+  const perfByGroupId = new Map((params.groupPerformance ?? []).map((r) => [r.groupId, r]));
+
   // 1. Chọn nhóm hợp lệ (đang bật, không vi phạm tần suất 3 ngày, đúng luật ngày)
+  // Ưu tiên nhóm hiệu quả (từng ra nhiều khách) kết hợp nhóm lâu chưa đăng
   const eligibleGroups = params.groups
     .filter((g) => isGroupEligibleForDate(g, params.todayISO).eligible)
     .sort((a, b) => {
-      // Ưu tiên nhóm lâu chưa đăng nhất
+      const custA = perfByGroupId.get(a.id)?.customerCount ?? 0;
+      const custB = perfByGroupId.get(b.id)?.customerCount ?? 0;
+      if (custB !== custA) return custB - custA;
       const la = a.lastPostedAt || '0000-00-00';
       const lb = b.lastPostedAt || '0000-00-00';
       if (la !== lb) return la.localeCompare(lb);
@@ -920,4 +931,259 @@ export async function executeOneTapGroupPost(params: {
     fallbackFromShareDirect: wantDirect && !canDirect,
     toastMessage: 'Viết bài → Dán → Ảnh (ảnh mới nhất ở đầu)',
   };
+}
+
+// =========================================================================
+// CHẶNG 6D-2: LỊCH TỰ TẠO ĐỀ XUẤT & HỌC DẦN (HIỆU QUẢ THEO NHÓM)
+// =========================================================================
+
+export const SOCIAL_PROPOSAL_PERIODIC_FEATURE = 'social_post_proposal';
+
+export interface AutoProposalScheduleCheck {
+  shouldGenerate: boolean;
+  periodKey: string;
+  todayVN: string;
+  hourVN: number;
+  reason: string;
+}
+
+/**
+ * Kiểm tra đã đến lúc tự tạo đề xuất đăng bài nhóm chưa (Mục 4):
+ * - Chỉ chạy khi bật tính năng + có ít nhất 1 nhóm hợp lệ hôm nay
+ * - Đủ chu kỳ (`diffDaysISO(lastProposalDate, todayVN) >= cycleDays`)
+ * - Đã qua giờ cài đặt theo múi giờ Asia/Ho_Chi_Minh (mặc định 8:00)
+ * - Chưa có đề xuất pending trong ngày hôm nay
+ * - Sau khi đồng bộ xong & máy kia chưa tạo kỳ này (`aiPeriodicRuns`)
+ */
+export function evaluateAutoProposalSchedule(params: {
+  nowDate?: Date;
+  settings?: AppSettings;
+  groups: SocialGroup[];
+  existingPeriodicRuns: AiPeriodicRun[];
+  hasPendingProposalToday: boolean;
+  syncEnabled: boolean;
+  syncCompletedAfterOpen: boolean;
+}): AutoProposalScheduleCheck {
+  const vn = getVNDateParts(params.nowDate ?? new Date());
+  const todayVN = `${vn.year}-${vn.month}-${vn.day}`;
+  const hourVN = Number(vn.hour) || 0;
+  const cfg = getEffectiveSocialConfig(params.settings);
+
+  if (!cfg.enabled) {
+    return { shouldGenerate: false, periodKey: todayVN, todayVN, hourVN, reason: 'Đang tắt tự tạo đề xuất' };
+  }
+  if (params.hasPendingProposalToday) {
+    return { shouldGenerate: false, periodKey: todayVN, todayVN, hourVN, reason: 'Đã có đề xuất chờ duyệt hôm nay' };
+  }
+  if (hourVN < cfg.generateHour) {
+    return {
+      shouldGenerate: false,
+      periodKey: todayVN,
+      todayVN,
+      hourVN,
+      reason: `Chưa đến giờ tạo đề xuất (${cfg.generateHour}:00 giờ VN)`,
+    };
+  }
+  if (cfg.lastProposalDate) {
+    const daysSince = diffDaysISO(cfg.lastProposalDate.slice(0, 10), todayVN);
+    if (daysSince < cfg.cycleDays) {
+      return {
+        shouldGenerate: false,
+        periodKey: todayVN,
+        todayVN,
+        hourVN,
+        reason: `Chưa đủ chu kỳ ${cfg.cycleDays} ngày (mới tạo cách đây ${Math.max(0, daysSince)} ngày)`,
+      };
+    }
+  }
+  const hasEligibleGroup = params.groups.some((g) => isGroupEligibleForDate(g, todayVN).eligible);
+  if (!hasEligibleGroup) {
+    return {
+      shouldGenerate: false,
+      periodKey: todayVN,
+      todayVN,
+      hourVN,
+      reason: 'Không có nhóm nào đủ điều kiện đăng hôm nay',
+    };
+  }
+
+  const periodic = shouldRunPeriodicAiTask({
+    feature: SOCIAL_PROPOSAL_PERIODIC_FEATURE,
+    periodKey: todayVN,
+    syncEnabled: params.syncEnabled,
+    syncCompletedAfterOpen: params.syncCompletedAfterOpen,
+    existingRuns: params.existingPeriodicRuns,
+  });
+  if (!periodic.allowed) {
+    return {
+      shouldGenerate: false,
+      periodKey: todayVN,
+      todayVN,
+      hourVN,
+      reason: periodic.reason,
+    };
+  }
+
+  return {
+    shouldGenerate: true,
+    periodKey: todayVN,
+    todayVN,
+    hourVN,
+    reason: 'Đủ chu kỳ và đúng giờ',
+  };
+}
+
+/** Lấy danh sách nhóm vừa đăng trong `withinDays` ngày (mặc định 14 ngày) để hiện chip "Khách từ đâu?" */
+export function getRecentlyPostedGroups(params: {
+  history: SocialPostHistory[];
+  groups: SocialGroup[];
+  todayISO: string;
+  withinDays?: number;
+}): Array<{ groupId: string; groupName: string; platform: SocialPlatform; lastPostedDate: string }> {
+  const within = params.withinDays ?? 14;
+  const groupById = new Map(params.groups.filter((g) => !g.deleted).map((g) => [g.id, g]));
+  const latestByGroup = new Map<
+    string,
+    { groupId: string; groupName: string; platform: SocialPlatform; lastPostedDate: string }
+  >();
+
+  for (const h of params.history) {
+    if (h.deleted || h.undone || !h.groupId || !h.postedDate) continue;
+    const days = diffDaysISO(h.postedDate.slice(0, 10), params.todayISO);
+    if (days < 0 || days > within) continue;
+    const prev = latestByGroup.get(h.groupId);
+    if (!prev || h.postedDate > prev.lastPostedDate) {
+      const grp = groupById.get(h.groupId);
+      latestByGroup.set(h.groupId, {
+        groupId: h.groupId,
+        groupName: grp?.name || h.groupName,
+        platform: grp?.platform || h.platform,
+        lastPostedDate: h.postedDate.slice(0, 10),
+      });
+    }
+  }
+
+  return Array.from(latestByGroup.values()).sort((a, b) =>
+    b.lastPostedDate.localeCompare(a.lastPostedDate)
+  );
+}
+
+export interface SocialGroupPerformanceRow {
+  groupId: string;
+  groupName: string;
+  platform: SocialPlatform;
+  postCount: number;
+  customerCount: number;
+  doneJobCount: number;
+  revenue: number;
+  topStyle?: string;
+}
+
+/**
+ * Thống kê hiệu quả từng nhóm đăng bài (Mục 6 — Học dần):
+ * - Số bài đã đăng, số khách mang về (contact / job gắn sourceGroupId), doanh thu (việc Đã xong)
+ * - Dùng trong Thống kê, Hỏi số liệu bằng lời ("nhóm nào ra khách nhiều nhất"), và ưu tiên đề xuất sau!
+ */
+export function computeSocialGroupPerformance(params: {
+  groups: SocialGroup[];
+  contacts: Contact[];
+  jobs: Job[];
+  history: SocialPostHistory[];
+}): SocialGroupPerformanceRow[] {
+  const map = new Map<
+    string,
+    {
+      groupId: string;
+      groupName: string;
+      platform: SocialPlatform;
+      postCount: number;
+      customerIds: Set<string>;
+      doneJobCount: number;
+      revenue: number;
+      styleCounts: Map<string, number>;
+    }
+  >();
+
+  const ensure = (groupId: string, groupName: string, platform: SocialPlatform) => {
+    let row = map.get(groupId);
+    if (!row) {
+      row = {
+        groupId,
+        groupName,
+        platform,
+        postCount: 0,
+        customerIds: new Set(),
+        doneJobCount: 0,
+        revenue: 0,
+        styleCounts: new Map(),
+      };
+      map.set(groupId, row);
+    }
+    return row;
+  };
+
+  for (const g of params.groups) {
+    if (g.deleted) continue;
+    ensure(g.id, g.name, g.platform);
+  }
+
+  for (const h of params.history) {
+    if (h.deleted || h.undone || !h.groupId) continue;
+    const r = ensure(h.groupId, h.groupName, h.platform);
+    r.postCount++;
+    if (h.contentStyle) {
+      r.styleCounts.set(h.contentStyle, (r.styleCounts.get(h.contentStyle) ?? 0) + 1);
+    }
+  }
+
+  const contactById = new Map(params.contacts.filter((c) => !c.deleted).map((c) => [c.id, c]));
+  for (const c of params.contacts) {
+    if (c.deleted || !c.sourceGroupId) continue;
+    const r = ensure(
+      c.sourceGroupId,
+      c.sourceGroupName || map.get(c.sourceGroupId)?.groupName || 'Nhóm đăng bài',
+      map.get(c.sourceGroupId)?.platform || 'zalo'
+    );
+    r.customerIds.add(c.id);
+  }
+
+  for (const j of params.jobs) {
+    if (j.deleted || j.status !== 'da_xong') continue;
+    const ct = contactById.get(j.contactId);
+    const gid = j.sourceGroupId || ct?.sourceGroupId;
+    if (!gid) continue;
+    const gname = j.sourceGroupName || ct?.sourceGroupName || map.get(gid)?.groupName || 'Nhóm đăng bài';
+    const r = ensure(gid, gname, map.get(gid)?.platform || 'zalo');
+    r.doneJobCount++;
+    r.revenue += Number(j.collectedAmount) || 0;
+    if (j.contactId) r.customerIds.add(j.contactId);
+  }
+
+  return Array.from(map.values())
+    .map((r) => {
+      let topStyle: string | undefined;
+      let bestCnt = 0;
+      for (const [st, cnt] of r.styleCounts.entries()) {
+        if (cnt > bestCnt) {
+          bestCnt = cnt;
+          topStyle = st;
+        }
+      }
+      return {
+        groupId: r.groupId,
+        groupName: r.groupName,
+        platform: r.platform,
+        postCount: r.postCount,
+        customerCount: r.customerIds.size,
+        doneJobCount: r.doneJobCount,
+        revenue: r.revenue,
+        topStyle,
+      };
+    })
+    .filter((r) => r.postCount > 0 || r.customerCount > 0 || r.doneJobCount > 0)
+    .sort((a, b) => {
+      if (b.customerCount !== a.customerCount) return b.customerCount - a.customerCount;
+      if (b.revenue !== a.revenue) return b.revenue - a.revenue;
+      return b.postCount - a.postCount;
+    });
 }

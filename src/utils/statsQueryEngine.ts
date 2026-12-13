@@ -5,10 +5,13 @@ import type {
   Material,
   Referrer,
   ServicePackage,
+  SocialGroup,
+  SocialPostHistory,
   StockMovement,
 } from '../types/models.ts';
 import { formatMoney, SOURCE_LABELS } from './format.ts';
 import { computeReceivablesSummary } from './paymentEngine.ts';
+import { computeSocialGroupPerformance } from './socialPostEngine.ts';
 import {
   computePeriodStats,
   getJobStatsDate,
@@ -21,6 +24,7 @@ export type AllowedStatsMetric =
   | 'top_materials_used'
   | 'top_customers'
   | 'best_customer_source'
+  | 'best_social_group'
   | 'unpaid_receivables'
   | 'machine_sales_count'
   | 'commission_owed'
@@ -157,6 +161,8 @@ export function executeStructuredStatsQuery(params: {
   materials: Material[];
   stockMovements: StockMovement[];
   referrers: Referrer[];
+  socialGroups?: SocialGroup[];
+  socialPostHistory?: SocialPostHistory[];
   todayISO: string;
 }): StatsQueryExecutionResult {
   const { query, todayISO } = params;
@@ -344,6 +350,43 @@ export function executeStructuredStatsQuery(params: {
               )
           : [`Chưa có dữ liệu nguồn khách trong ${period.label}.`],
       jobs: top ? top.jobs : [],
+      suggestedQuestions: SAMPLE_STATS_QUESTIONS,
+    };
+  }
+
+  // 4b. Nhóm đăng bài ra khách nhiều nhất (Chặng 6D)
+  if (query.metric === 'best_social_group') {
+    const perf = computeSocialGroupPerformance({
+      groups: params.socialGroups ?? [],
+      contacts: params.contacts,
+      jobs: inPeriodDoneJobs,
+      history: params.socialPostHistory ?? [],
+    });
+    const top = perf[0];
+    const topGroupJobs = top
+      ? inPeriodDoneJobs.filter(
+          (j) =>
+            j.sourceGroupId === top.groupId ||
+            ctById.get(j.contactId)?.sourceGroupId === top.groupId
+        )
+      : [];
+    return {
+      supported: true,
+      periodLabel: period.label,
+      headline: `Nhóm đăng bài ra khách nhiều nhất (${period.label})`,
+      primaryValueText: top
+        ? `${top.groupName} (${top.customerCount} khách)`
+        : 'Chưa có khách gắn từ nhóm',
+      details:
+        perf.length > 0
+          ? perf
+              .slice(0, 5)
+              .map(
+                (r, i) =>
+                  `${i + 1}. ${r.groupName}: ${r.customerCount} khách • ${r.postCount} bài đăng • Thu ${formatMoney(r.revenue)}`
+              )
+          : ['Chưa có khách nào được gắn nguồn từ nhóm đăng bài trong kỳ này.'],
+      jobs: topGroupJobs,
       suggestedQuestions: SAMPLE_STATS_QUESTIONS,
     };
   }

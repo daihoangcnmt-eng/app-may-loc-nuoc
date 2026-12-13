@@ -8,23 +8,28 @@ import {
   Edit3,
   EyeOff,
   Gift,
+  History,
   ImagePlus,
   Megaphone,
   Plus,
+  Settings2,
   Sparkles,
   Trash2,
   Users,
 } from 'lucide-react';
+import { runSocialPostProposalWithAiFallback } from '../ai/socialPostAi';
 import { db, notifyLocalDataMutated } from '../db/database';
 import { DEFAULT_SETTINGS, DEFAULT_SOCIAL_HOLIDAYS } from '../data/defaultCatalog';
 import type {
   JobPhoto,
   SocialAsset,
   SocialAssetTargetKind,
+  SocialCardTheme,
   SocialGroup,
   SocialHoliday,
   SocialPlatform,
   SocialPostMethod,
+  SocialPostTone,
   SocialPromotion,
 } from '../types/models';
 import { formatDateVN, formatMoney, todayISO } from '../utils/format';
@@ -36,7 +41,6 @@ import {
   SOCIAL_PLATFORM_LABELS,
 } from '../utils/socialPostEngine';
 import {
-  generateAndStoreOfflineProposal,
   saveSocialAssetFromFile,
   saveSocialGroup,
   saveSocialHoliday,
@@ -49,7 +53,6 @@ import {
 import { ensurePhotoBlobLoaded, ensureSocialAssetBlobLoaded } from '../utils/syncEngine';
 import { getLocalDeviceId } from '../utils/uuid';
 import { PrivacyBlurEditorModal } from './PrivacyBlurEditorModal';
-import { prepareSocialImageStripExifAndBlur } from '../utils/socialCardRenderer';
 
 interface SocialGroupsViewProps {
   onBack: () => void;
@@ -57,7 +60,7 @@ interface SocialGroupsViewProps {
   onNotify: (msg: string) => void;
 }
 
-type SubTab = 'groups' | 'assets' | 'promos' | 'holidays';
+type SubTab = 'groups' | 'assets' | 'promos' | 'holidays' | 'history' | 'settings';
 
 const DOW_LABELS = [
   { d: 1, label: 'T2' },
@@ -140,6 +143,11 @@ export function SocialGroupsView({
     useLiveQuery(() => db.socialAssets.filter((a) => !a.deleted).toArray(), []) ?? [];
   const holidaysRaw =
     useLiveQuery(() => db.socialHolidays.filter((h) => !h.deleted).toArray(), []) ?? [];
+  const postHistory =
+    useLiveQuery(
+      () => db.socialPostHistory.filter((h) => !h.deleted && !h.undone).toArray(),
+      []
+    ) ?? [];
   const products =
     useLiveQuery(() => db.machineProducts.filter((p) => !p.deleted).toArray(), []) ?? [];
   const packages =
@@ -282,12 +290,16 @@ export function SocialGroupsView({
     }
     setBusyGen(true);
     try {
-      const prop = await generateAndStoreOfflineProposal();
-      if (prop.items.length === 0) {
+      const res = await runSocialPostProposalWithAiFallback({ recordPeriodicRun: false });
+      if (res.proposal.items.length === 0) {
         onNotify('Hiện chưa có nhóm nào đủ điều kiện hôm nay (đang trong thời gian chờ 3 ngày hoặc khác ngày luật nhóm).');
         return;
       }
-      onNotify(`Đã tạo đề xuất + vẽ sẵn thẻ cho ${prop.items.length} nhóm!`);
+      onNotify(
+        res.usedAi
+          ? `AI đã tạo đề xuất + vẽ sẵn thẻ cho ${res.proposal.items.length} nhóm!`
+          : `Đã tạo đề xuất bằng mẫu offline (${res.fallbackReason || 'không dùng AI'}) cho ${res.proposal.items.length} nhóm!`
+      );
       onGoToTodayProposal();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Không thể tạo đề xuất.');
@@ -304,26 +316,39 @@ export function SocialGroupsView({
     }
     setBusyGen(true);
     try {
-      const stripped = await prepareSocialImageStripExifAndBlur({
-        fileOrBlob: file,
-        maxLongEdge: 1080,
-        quality: 0.82,
+      const res = await runSocialPostProposalWithAiFallback({
+        photoFile: file,
+        recordPeriodicRun: false,
       });
-      const prop = await generateAndStoreOfflineProposal({
-        customHeroBlob: stripped.blob,
-        source: 'from_photo',
-      });
-      if (prop.items.length === 0) {
+      if (res.proposal.items.length === 0) {
         onNotify('Chưa có nhóm nào đủ điều kiện đăng hôm nay.');
         return;
       }
-      onNotify(`Đã tạo đề xuất từ ảnh (đã xóa EXIF/GPS) cho ${prop.items.length} nhóm!`);
+      onNotify(
+        res.usedAi
+          ? `AI đã viết bài từ ảnh (đã xóa EXIF/GPS) cho ${res.proposal.items.length} nhóm!`
+          : `Đã tạo đề xuất từ ảnh bằng mẫu offline cho ${res.proposal.items.length} nhóm!`
+      );
       onGoToTodayProposal();
     } catch {
       onNotify('Không đọc được ảnh vừa chọn.');
     } finally {
       setBusyGen(false);
     }
+  }
+
+  async function saveSocialSettingsPatch(patch: Partial<typeof socialCfg>) {
+    const nextCfg = { ...socialCfg, ...patch };
+    const nowISO = new Date().toISOString();
+    await db.settings.put({
+      ...DEFAULT_SETTINGS,
+      ...settings,
+      id: 'main',
+      socialConfig: nextCfg,
+      sharedSettingsUpdatedAt: nowISO,
+      sharedSettingsDeviceId: getLocalDeviceId(),
+    });
+    notifyLocalDataMutated('settings');
   }
 
   async function handleToggleExclude(kind: 'product' | 'package', id: string) {
@@ -413,14 +438,16 @@ export function SocialGroupsView({
         </div>
       </div>
 
-      {/* 4 Tab con */}
-      <div className="grid grid-cols-4 gap-1 rounded-2xl bg-slate-200/80 p-1">
+      {/* 6 Tab con gọn 2 hàng */}
+      <div className="grid grid-cols-3 gap-1 rounded-2xl bg-slate-200/80 p-1">
         {(
           [
             { key: 'groups', label: `Nhóm (${groups.length})`, icon: Users },
             { key: 'assets', label: `Kho ảnh (${assets.length})`, icon: ImagePlus },
             { key: 'promos', label: 'Ưu đãi', icon: Gift },
             { key: 'holidays', label: 'Dịp lễ', icon: CalendarHeart },
+            { key: 'history', label: `Lịch sử (${postHistory.length})`, icon: History },
+            { key: 'settings', label: 'Cài đặt', icon: Settings2 },
           ] as const
         ).map((t) => {
           const Icon = t.icon;
@@ -430,12 +457,12 @@ export function SocialGroupsView({
               key={t.key}
               type="button"
               onClick={() => setSubTab(t.key)}
-              className={`flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-extrabold ${
+              className={`flex min-h-[42px] items-center justify-center gap-1 rounded-xl px-1.5 text-[11px] font-extrabold ${
                 active ? 'bg-white text-sky-700 shadow-xs' : 'text-slate-600'
               }`}
             >
-              <Icon className="h-4 w-4" />
-              <span>{t.label}</span>
+              <Icon className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{t.label}</span>
             </button>
           );
         })}
@@ -1263,6 +1290,171 @@ export function SocialGroupsView({
             ))}
           </div>
         </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* TAB 5: LỊCH SỬ BÀI ĐÃ ĐĂNG                                        */}
+      {/* ================================================================= */}
+      {subTab === 'history' && (
+        <div className="space-y-2.5">
+          {postHistory.length === 0 ? (
+            <div className="rounded-3xl border border-slate-200 bg-white p-6 text-center text-xs text-slate-500">
+              Chưa có bài đăng nào được ghi nhận.
+            </div>
+          ) : (
+            [...postHistory]
+              .sort((a, b) => (b.postedAt || b.postedDate).localeCompare(a.postedAt || a.postedDate))
+              .slice(0, 30)
+              .map((h) => (
+                <div
+                  key={h.id}
+                  className="rounded-2xl border border-slate-200 bg-white p-3.5 text-xs space-y-1.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-800">
+                        {SOCIAL_PLATFORM_LABELS[h.platform]}
+                      </span>
+                      <span className="font-extrabold text-slate-900">{h.groupName}</span>
+                    </div>
+                    <span className="text-[11px] font-bold text-slate-400">
+                      {formatDateVN(h.postedDate)} • {SOCIAL_METHOD_LABELS[h.methodUsed]}
+                    </span>
+                  </div>
+                  <div className="font-bold text-sky-800">{h.cardTitle}</div>
+                  <p className="line-clamp-3 text-slate-600 whitespace-pre-line">{h.content}</p>
+                </div>
+              ))
+          )}
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* TAB 6: CÀI ĐẶT TRỢ LÝ ĐĂNG BÀI NHÓM (Mục 7 — đồng bộ 2 máy)       */}
+      {/* ================================================================= */}
+      {subTab === 'settings' && (
+        <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-3.5 text-xs">
+          <div className="flex items-center justify-between">
+            <div>
+              <div className="text-sm font-extrabold text-slate-900">Tự tạo đề xuất theo chu kỳ</div>
+              <div className="text-[11px] text-slate-500">
+                Chạy 1 lần/kỳ cho cả 2 máy khi mở app (sau khi đồng bộ xong)
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={socialCfg.enabled}
+              onChange={(e) => void saveSocialSettingsPatch({ enabled: e.target.checked })}
+              className="h-5 w-5 accent-sky-600"
+            />
+          </div>
+
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <label className="mb-1 block font-bold text-slate-600">Chu kỳ (ngày)</label>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={30}
+                value={socialCfg.cycleDays}
+                onChange={(e) =>
+                  void saveSocialSettingsPatch({
+                    cycleDays: Math.max(1, Math.min(30, Number(e.target.value) || 3)),
+                  })
+                }
+                className="h-10 w-full rounded-xl border border-slate-300 px-2.5 text-center font-bold"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-bold text-slate-600">Giờ tạo (VN)</label>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={23}
+                value={socialCfg.generateHour}
+                onChange={(e) =>
+                  void saveSocialSettingsPatch({
+                    generateHour: Math.max(0, Math.min(23, Number(e.target.value) || 8)),
+                  })
+                }
+                className="h-10 w-full rounded-xl border border-slate-300 px-2.5 text-center font-bold"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-bold text-slate-600">Số nhóm/lần</label>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={6}
+                value={socialCfg.groupsPerProposal}
+                onChange={(e) =>
+                  void saveSocialSettingsPatch({
+                    groupsPerProposal: Math.max(1, Math.min(6, Number(e.target.value) || 3)),
+                  })
+                }
+                className="h-10 w-full rounded-xl border border-slate-300 px-2.5 text-center font-bold"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="mb-1 block font-bold text-slate-600">Giọng văn mặc định</label>
+              <select
+                value={socialCfg.tone}
+                onChange={(e) =>
+                  void saveSocialSettingsPatch({ tone: e.target.value as SocialPostTone })
+                }
+                className="h-10 w-full rounded-xl border border-slate-300 bg-white px-2 font-bold"
+              >
+                <option value="than_thien">Thân thiện</option>
+                <option value="chuyen_nghiep">Chuyên nghiệp</option>
+                <option value="vui_nhon">Vui nhộn</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block font-bold text-slate-600">Mẫu thẻ mặc định</label>
+              <select
+                value={socialCfg.defaultCardTheme}
+                onChange={(e) =>
+                  void saveSocialSettingsPatch({ defaultCardTheme: e.target.value as SocialCardTheme })
+                }
+                className="h-10 w-full rounded-xl border border-slate-300 bg-white px-2 font-bold"
+              >
+                <option value="sky">Xanh nước sạch</option>
+                <option value="emerald">Xanh ngọc tươi</option>
+                <option value="amber">Vàng cam ưu đãi</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="space-y-2 rounded-2xl bg-slate-50 p-3">
+            <div className="font-extrabold text-slate-700">Cách đăng mặc định theo nền tảng</div>
+            {(['zalo', 'facebook', 'khac'] as const).map((pf) => (
+              <div key={pf} className="flex items-center justify-between gap-2">
+                <span className="font-bold text-slate-700">{SOCIAL_PLATFORM_LABELS[pf]}</span>
+                <select
+                  value={socialCfg.defaultMethodByPlatform[pf]}
+                  onChange={(e) =>
+                    void saveSocialSettingsPatch({
+                      defaultMethodByPlatform: {
+                        ...socialCfg.defaultMethodByPlatform,
+                        [pf]: e.target.value as SocialPostMethod,
+                      },
+                    })
+                  }
+                  className="h-9 rounded-xl border border-slate-300 bg-white px-2 text-xs font-bold"
+                >
+                  <option value="share_direct">Chia sẻ thẳng</option>
+                  <option value="open_and_paste">Mở nhóm + Dán</option>
+                </select>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
 
       {/* Modal kéo làm mờ ảnh khách */}

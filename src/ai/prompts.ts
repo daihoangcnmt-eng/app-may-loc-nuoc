@@ -319,6 +319,7 @@ DANH SÁCH CHỈ SỐ ĐƯỢC PHÉP (CHỈ CHỌN 1):
 - "top_materials_used": hỏi lõi lọc / vật tư nào dùng nhiều nhất, bán chạy nhất.
 - "top_customers": hỏi khách hàng / căn hộ nào làm nhiều nhất, chi nhiều tiền nhất.
 - "best_customer_source": hỏi nguồn khách nào hiệu quả nhất (Zalo, Facebook, giới thiệu...).
+- "best_social_group": hỏi nhóm đăng bài nào (nhóm Zalo / nhóm Facebook cư dân) ra khách nhiều nhất, hiệu quả nhất.
 - "unpaid_receivables": hỏi còn bao nhiêu tiền chưa thu, khách nào còn nợ.
 - "machine_sales_count": hỏi bán được bao nhiêu máy lọc nước mới, doanh thu bán máy.
 - "commission_owed": hỏi còn nợ bao nhiêu hoa hồng người giới thiệu.
