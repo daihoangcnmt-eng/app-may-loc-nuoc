@@ -28,11 +28,12 @@ import {
 import {
   apartmentHasReferrer,
   evaluateApartmentCores,
+  getApartmentLastDoneSortKey,
   matchesApartmentSearch,
   resolveApartmentContactBundle,
 } from '../utils/apartmentActions';
 import type { DueBucket } from '../utils/dueEngine';
-import { ROLE_LABELS, todayISO } from '../utils/format';
+import { formatDateVN, ROLE_LABELS, todayISO } from '../utils/format';
 import { ApartmentFormModal } from './ApartmentFormModal';
 
 interface ApartmentsViewProps {
@@ -85,6 +86,7 @@ export function ApartmentsView({
   const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
 
   const [search, setSearch] = useState('');
+  const [sortMode, setSortMode] = useState<'due_priority' | 'recent_done'>('due_priority');
   const [roleFilter, setRoleFilter] = useState<'all' | ContactRole>(initialRoleFilter);
   const [tagFilter, setTagFilter] = useState<'all' | CustomerTag>('all');
   const [taggingBusy, setTaggingBusy] = useState(false);
@@ -142,6 +144,8 @@ export function ApartmentsView({
           todayISO: today,
         });
 
+        const lastDoneSortKey = getApartmentLastDoneSortKey(aptJobs);
+
         return {
           apartment: apt,
           machineCount: aptMachines.length,
@@ -150,9 +154,18 @@ export function ApartmentsView({
           coreSummary,
           hasReferrer: hasRef,
           tags: tagEval.effectiveTags,
+          lastDoneSortKey,
         };
       })
       .sort((a, b) => {
+        if (sortMode === 'recent_done') {
+          if (a.lastDoneSortKey !== b.lastDoneSortKey) {
+            return b.lastDoneSortKey.localeCompare(a.lastDoneSortKey);
+          }
+          return (a.apartment.normalizedUnitCode || a.apartment.detailAddress || '').localeCompare(
+            b.apartment.normalizedUnitCode || b.apartment.detailAddress || ''
+          );
+        }
         const bo =
           BUCKET_SORT_ORDER[a.coreSummary.worstBucket] -
           BUCKET_SORT_ORDER[b.coreSummary.worstBucket];
@@ -164,7 +177,7 @@ export function ApartmentsView({
           b.apartment.normalizedUnitCode || b.apartment.detailAddress || ''
         );
       });
-  }, [apartments, machines, contacts, jobs, reminderCycles, referrers, settings, today]);
+  }, [apartments, machines, contacts, jobs, reminderCycles, referrers, settings, today, sortMode]);
 
   const counts = useMemo(() => {
     let due = 0;
@@ -235,7 +248,7 @@ export function ApartmentsView({
               setSearch(e.target.value);
               setVisibleLimit(30);
             }}
-            placeholder="Mã căn (A22308), tên, SĐT, Zalo, tòa..."
+            placeholder="Mã căn (A22308), tên, vài số cuối SĐT, Zalo..."
             className="h-12 w-full rounded-2xl border border-slate-300 bg-white pl-10 pr-9 text-sm font-medium text-slate-900 shadow-xs focus:border-sky-500 focus:outline-none"
           />
           {search && (
@@ -260,8 +273,39 @@ export function ApartmentsView({
         </button>
       </div>
 
-      {/* Bộ lọc vai trò & trạng thái */}
+      {/* Bộ lọc vai trò, sắp xếp & trạng thái */}
       <div className="space-y-2">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          <button
+            type="button"
+            onClick={() => {
+              setSortMode('due_priority');
+              setVisibleLimit(30);
+            }}
+            className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-extrabold ${
+              sortMode === 'due_priority'
+                ? 'bg-slate-900 text-white'
+                : 'border border-slate-200 bg-white text-slate-600'
+            }`}
+          >
+            Sắp xếp: Đến hạn trước
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSortMode('recent_done');
+              setVisibleLimit(30);
+            }}
+            className={`flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-[11px] font-extrabold ${
+              sortMode === 'recent_done'
+                ? 'bg-emerald-600 text-white'
+                : 'border border-emerald-200 bg-emerald-50 text-emerald-800'
+            }`}
+          >
+            <Clock className="h-3 w-3" />
+            Làm gần đây nhất
+          </button>
+        </div>
         <div className="flex gap-1.5 overflow-x-auto pb-0.5">
           {(
             [
@@ -442,6 +486,11 @@ export function ApartmentsView({
                       <span className="text-base font-extrabold text-slate-900 truncate max-w-[190px]">
                         {unitLabel}
                       </span>
+                      {sortMode === 'recent_done' && row.lastDoneSortKey && (
+                        <span className="rounded-md bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                          Làm: {formatDateVN(row.lastDoneSortKey.slice(0, 10))}
+                        </span>
+                      )}
                       <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
                         {apt.project}
                       </span>

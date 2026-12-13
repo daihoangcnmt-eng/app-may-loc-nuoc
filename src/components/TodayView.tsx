@@ -11,6 +11,7 @@ import {
   CalendarDays,
   CalendarPlus,
   Check,
+  CheckCircle2,
   ChevronDown,
   ClipboardCheck,
   Clock,
@@ -82,6 +83,7 @@ import {
   getMachinesNeedingFunctionalCheck,
   getMachinesNeedingRoCheck,
 } from '../utils/tdsEngine';
+import { getRecentlyCompletedJobs } from '../utils/apartmentLogic';
 import { computeMorningBriefing } from '../utils/morningBriefingEngine';
 import { MorningBriefingCard } from './MorningBriefingCard';
 import { TodaySocialProposalCard } from './TodaySocialProposalCard';
@@ -112,6 +114,7 @@ export interface QuickJobPrefill {
 
 interface TodayViewProps {
   onOpenQuickJob: (prefill?: QuickJobPrefill) => void;
+  onOpenApartment?: (apartmentId: string) => void;
   onOpenSchedule: () => void;
   onOpenExcelImport: () => void;
   onOpenInventory: (tab?: 'stock' | 'audit') => void;
@@ -131,6 +134,7 @@ type DueTab = 'qua_han' | 'trong_7_ngay' | 'trong_30_ngay';
 
 export function TodayView({
   onOpenQuickJob,
+  onOpenApartment,
   onOpenSchedule,
   onOpenExcelImport,
   onOpenInventory,
@@ -275,6 +279,20 @@ export function TodayView({
         settings,
       }),
     [machines, apartments, contacts, jobs, settings]
+  );
+
+  const [showAllRecentDone, setShowAllRecentDone] = useState(false);
+
+  const recentlyCompleted = useMemo(
+    () =>
+      getRecentlyCompletedJobs({
+        jobs,
+        apartments,
+        contacts,
+        todayISO: today,
+        daysWindow: 7,
+      }),
+    [jobs, apartments, contacts, today]
   );
 
   const morningBriefing = useMemo(
@@ -1231,6 +1249,103 @@ export function TodayView({
                 </button>
               </div>
             ))}
+          </div>
+        </section>
+      )}
+
+      {/* Mục "Vừa làm xong" (hôm nay + 7 ngày gần nhất, mới nhất ở trên — Chặng 6D.1) */}
+      {!isEmptyDB && recentlyCompleted.length > 0 && (
+        <section className="rounded-3xl border border-emerald-200 bg-white p-4 shadow-xs space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
+                <CheckCircle2 className="h-4 w-4" />
+              </span>
+              <div>
+                <h2 className="text-sm font-extrabold text-slate-900">
+                  Vừa làm xong ({recentlyCompleted.length})
+                </h2>
+                <p className="text-[11px] text-slate-500">Hôm nay &amp; 7 ngày gần nhất</p>
+              </div>
+            </div>
+            {recentlyCompleted.length > 4 && (
+              <button
+                type="button"
+                onClick={() => setShowAllRecentDone((v) => !v)}
+                className="rounded-lg bg-emerald-50 px-2.5 py-1 text-[11px] font-extrabold text-emerald-700"
+              >
+                {showAllRecentDone ? 'Thu gọn' : `Xem hết (${recentlyCompleted.length})`}
+              </button>
+            )}
+          </div>
+
+          <div className="space-y-2">
+            {(showAllRecentDone ? recentlyCompleted : recentlyCompleted.slice(0, 4)).map((item) => {
+              const isUnpaid =
+                item.paymentStatus === 'chua_thu' || item.paymentStatus === 'thu_mot_phan';
+              return (
+                <div
+                  key={item.job.id}
+                  className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-2.5 space-y-1.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onOpenQuickJob({ jobId: item.job.id })}
+                      className="min-w-0 flex-1 text-left"
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="rounded-md bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">
+                          {item.isToday ? item.timeLabel : `${item.dateLabel} ${item.timeLabel}`}
+                        </span>
+                        <span className="truncate text-sm font-extrabold text-slate-900">
+                          {item.unitLabel}
+                        </span>
+                        {item.projectLabel && (
+                          <span className="truncate text-[11px] text-slate-500">
+                            • {item.projectLabel}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
+                        <span className="font-semibold">{item.serviceLabel}</span>
+                        <span>•</span>
+                        <span className="font-extrabold text-slate-900">
+                          {formatMoney(item.collectedAmount)}
+                        </span>
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                            isUnpaid
+                              ? 'bg-rose-100 text-rose-700'
+                              : 'bg-emerald-100 text-emerald-800'
+                          }`}
+                        >
+                          {item.paymentStatusLabel}
+                        </span>
+                      </div>
+                    </button>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onOpenQuickJob({ jobId: item.job.id })}
+                        className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 active:bg-slate-100"
+                      >
+                        Mở việc
+                      </button>
+                      {onOpenApartment && item.job.apartmentId && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenApartment(item.job.apartmentId)}
+                          className="rounded-xl bg-sky-600 px-2.5 py-1.5 text-[11px] font-extrabold text-white active:bg-sky-700"
+                        >
+                          Mở căn
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </section>
       )}

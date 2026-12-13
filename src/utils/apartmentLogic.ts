@@ -11,6 +11,7 @@ import type {
 } from '../types/models.ts';
 import {
   ALL_CORE_GROUPS,
+  diffDaysISO,
   evaluateMachineCoreDue,
   formatOverdueLabel,
   makeReminderCycleId,
@@ -18,7 +19,8 @@ import {
   type DueBucket,
 } from './dueEngine.ts';
 import { normalizeUnitCode } from './excelImporter.ts';
-import { formatDateVN } from './format.ts';
+import { formatDateVN, SERVICE_LABELS } from './format.ts';
+import { getEffectivePaymentStatus, PAYMENT_STATUS_LABELS } from './paymentEngine.ts';
 import { slugText } from './reviewEngine.ts';
 import { normalizePhoneVN } from './zalo.ts';
 
@@ -235,6 +237,7 @@ export function matchesApartmentSearch(params: {
   const qCompact = qLower.replace(/[\s.,-]+/g, '');
   const qNormUnit = normalizeUnitCode(q).toLowerCase();
   const qPhone = normalizePhoneVN(q);
+  const qDigits = q.replace(/\D/g, '');
 
   const apt = params.apartment;
   const unitCompact = (apt.normalizedUnitCode || apt.unitCode || '')
@@ -261,10 +264,123 @@ export function matchesApartmentSearch(params: {
     if (c.facebookName && slugText(c.facebookName).includes(qSlug)) return true;
     if (c.phone) {
       const cPhone = normalizePhoneVN(c.phone);
-      if ((qPhone && cPhone.includes(qPhone)) || cPhone.includes(qCompact)) return true;
+      const cRawDigits = c.phone.replace(/\D/g, '');
+      if (
+        (qPhone && cPhone.includes(qPhone)) ||
+        cPhone.includes(qCompact) ||
+        (qDigits.length >= 3 && (cPhone.includes(qDigits) || cRawDigits.includes(qDigits)))
+      ) {
+        return true;
+      }
     }
   }
   return false;
+}
+
+export interface RecentlyCompletedJobItem {
+  job: Job;
+  apartment?: Apartment;
+  contact?: Contact;
+  unitLabel: string;
+  projectLabel: string;
+  dateISO: string;
+  dateLabel: string;
+  /** Giờ hoàn thành dạng HH:mm (giờ VN) */
+  timeLabel: string;
+  serviceLabel: string;
+  collectedAmount: number;
+  paymentStatus: ReturnType<typeof getEffectivePaymentStatus>;
+  paymentStatusLabel: string;
+  isToday: boolean;
+}
+
+function formatTimeHHmmVN(isoStr?: string, fallbackHHmm?: string): string {
+  if (isoStr && /T\d{2}:\d{2}/.test(isoStr)) {
+    const ms = Date.parse(isoStr);
+    if (Number.isFinite(ms)) {
+      const vn = new Date(ms + 7 * 60 * 60 * 1000);
+      const hh = String(vn.getUTCHours()).padStart(2, '0');
+      const mm = String(vn.getUTCMinutes()).padStart(2, '0');
+      return `${hh}:${mm}`;
+    }
+  }
+  if (fallbackHHmm && /^\d{1,2}:\d{2}/.test(fallbackHHmm)) {
+    return fallbackHHmm.slice(0, 5);
+  }
+  return '—';
+}
+
+/**
+ * Mục "Vừa làm xong" trên màn Hôm nay (Chặng 6D.1):
+ * Lấy các việc Đã xong trong hôm nay + `daysWindow` (mặc định 7) ngày gần nhất, mới nhất lên trên.
+ */
+export function getRecentlyCompletedJobs(params: {
+  jobs: Job[];
+  apartments: Apartment[];
+  contacts: Contact[];
+  todayISO: string;
+  daysWindow?: number;
+}): RecentlyCompletedJobItem[] {
+  const daysWindow = Math.max(0, params.daysWindow ?? 7);
+  const aptMap = new Map(params.apartments.filter((a) => !a.deleted).map((a) => [a.id, a]));
+  const ctMap = new Map(params.contacts.filter((c) => !c.deleted).map((c) => [c.id, c]));
+
+  const rows: Array<{ sortKey: string; item: RecentlyCompletedJobItem }> = [];
+
+  for (const job of params.jobs) {
+    if (job.deleted || job.status !== 'da_xong') continue;
+    const dateISO = (job.executionDate || job.contactDate || job.updatedAt || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateISO)) continue;
+    const daysAgo = diffDaysISO(dateISO, params.todayISO);
+    if (daysAgo < 0 || daysAgo > daysWindow) continue;
+
+    const apt = aptMap.get(job.apartmentId);
+    const ct = ctMap.get(job.contactId);
+    const unitLabel =
+      apt?.normalizedUnitCode || apt?.unitCode || apt?.detailAddress || ct?.name || 'Khách hàng';
+    const projectLabel = apt?.project || '';
+    const serviceLabel =
+      (job.serviceTypes ?? []).map((s) => SERVICE_LABELS[s] || s).join(', ') || 'Bảo trì';
+    const paymentStatus = getEffectivePaymentStatus(job);
+    const paymentStatusLabel = PAYMENT_STATUS_LABELS[paymentStatus];
+    const ts = job.updatedAt || job.createdAt || '';
+    const timeLabel = formatTimeHHmmVN(ts, job.scheduledTime);
+
+    rows.push({
+      sortKey: `${dateISO}|${ts}|${job.id}`,
+      item: {
+        job,
+        apartment: apt,
+        contact: ct,
+        unitLabel,
+        projectLabel,
+        dateISO,
+        dateLabel: dateISO === params.todayISO ? 'Hôm nay' : formatDateVN(dateISO),
+        timeLabel,
+        serviceLabel,
+        collectedAmount: Math.max(0, Math.round(Number(job.collectedAmount) || 0)),
+        paymentStatus,
+        paymentStatusLabel,
+        isToday: dateISO === params.todayISO,
+      },
+    });
+  }
+
+  rows.sort((a, b) => b.sortKey.localeCompare(a.sortKey));
+  return rows.map((r) => r.item);
+}
+
+/** Khóa sắp xếp "Làm gần đây nhất" cho Tab Căn hộ (mới làm gần nhất lớn nhất; chưa làm = '') */
+export function getApartmentLastDoneSortKey(aptJobs: Job[]): string {
+  let best = '';
+  for (const j of aptJobs) {
+    if (j.deleted || j.status !== 'da_xong') continue;
+    const d = (j.executionDate || j.contactDate || j.updatedAt || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
+    const key = `${d}|${j.updatedAt || j.createdAt || ''}`;
+    if (key > best) best = key;
+  }
+  return best;
 }
 
 export function apartmentHasReferrer(

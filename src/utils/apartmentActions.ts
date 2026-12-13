@@ -21,10 +21,13 @@ export {
   buildMergedApartmentPlan,
   evaluateApartmentCores,
   formatApproxDateVN,
+  getApartmentLastDoneSortKey,
+  getRecentlyCompletedJobs,
   matchesApartmentSearch,
   resolveApartmentContactBundle,
   type ApartmentContactBundle,
   type ApartmentCoreSummary,
+  type RecentlyCompletedJobItem,
 } from './apartmentLogic';
 
 /**

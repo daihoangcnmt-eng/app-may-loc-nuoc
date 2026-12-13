@@ -119,7 +119,7 @@ import type { QuickJobPrefill } from './TodayView';
 
 interface QuickJobFormProps {
   prefill?: QuickJobPrefill;
-  onDone: () => void;
+  onDone: (info?: { savedDoneJob?: Job }) => void;
   onCancel?: () => void;
   onOpenSettingsSection?: (section: 'default_cores' | 'bank') => void;
   onNotify: (msg: string) => void;
@@ -215,6 +215,7 @@ export function QuickJobForm({
 
   const isEditing = Boolean(prefill?.jobId);
   const [loadedJobId, setLoadedJobId] = useState<string | null>(null);
+  const lastSavedDoneJobRef = useRef<Job | null>(null);
 
   // Mode chọn căn có sẵn hay tạo căn mới
   const [aptMode, setAptMode] = useState<'existing' | 'new'>(
@@ -1192,7 +1193,12 @@ export function QuickJobForm({
         return;
       }
 
-      // 2) Trạng thái "Đã xong" -> hỏi SĐT/Vai trò nếu thiếu, rồi mở màn hình "Chụp ảnh hiện trạng" (bỏ qua được)
+      // 2) Trạng thái "Đã xong" -> lưu lại bản ghi để hiện thanh nhanh "Đã lưu – Mở căn / Gửi phiếu"
+      if (status === 'da_xong') {
+        lastSavedDoneJobRef.current = jobRecord;
+      } else {
+        lastSavedDoneJobRef.current = null;
+      }
       const transitionedToDone =
         status === 'da_xong' && (!existingJob || existingJob.status !== 'da_xong');
       const needPhone = status === 'da_xong' && !finalContactPhone;
@@ -1216,7 +1222,9 @@ export function QuickJobForm({
         onNotify('Đã lưu việc "Đã xong"! Bạn có thể chụp ảnh hiện trạng hoặc bỏ qua.');
       } else {
         onNotify(isEditing ? 'Đã cập nhật công việc!' : 'Đã lưu công việc mới!');
-        onDone();
+        onDone(
+          lastSavedDoneJobRef.current ? { savedDoneJob: lastSavedDoneJobRef.current } : undefined
+        );
       }
     } finally {
       setSaving(false);
@@ -3299,7 +3307,11 @@ export function QuickJobForm({
           showSkip={true}
           onClose={() => {
             setPostDonePhotoModal(null);
-            onDone();
+            onDone(
+              lastSavedDoneJobRef.current
+                ? { savedDoneJob: lastSavedDoneJobRef.current }
+                : undefined
+            );
           }}
           onNotify={onNotify}
         />

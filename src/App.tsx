@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertTriangle,
@@ -41,6 +41,8 @@ import { ReceivablesView } from './components/ReceivablesView';
 import { BackfillQueueView } from './components/BackfillQueueView';
 import { SocialGroupsView } from './components/SocialGroupsView';
 import { DailyPackingModal } from './components/DailyPackingModal';
+import { ServiceReceiptModal } from './components/ServiceReceiptModal';
+import type { Job } from './types/models';
 import { TroubleshooterModal } from './components/TroubleshooterModal';
 import { CareCenterModal } from './components/CareCenterModal';
 import { KnowledgeQaModal } from './components/KnowledgeQaModal';
@@ -120,6 +122,9 @@ export default function App() {
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const [toast, setToast] = useState<string | null>(null);
+  const [recentDoneBarJob, setRecentDoneBarJob] = useState<Job | null>(null);
+  const [quickReceiptJob, setQuickReceiptJob] = useState<Job | null>(null);
+  const recentDoneBarTimerRef = useRef<number | null>(null);
   const [showCalendarHint, setShowCalendarHint] = useState(false);
   const pwaUpdate = usePwaUpdateState();
   const syncState = useSyncEngineState();
@@ -281,7 +286,7 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
-  function finishJobForm() {
+  function finishJobForm(info?: { savedDoneJob?: Job }) {
     setJobPrefill(undefined);
     if (returnAfterJob) {
       setActiveTab(returnAfterJob.tab);
@@ -293,6 +298,16 @@ export default function App() {
       setReturnAfterJob(null);
     } else {
       setActiveTab('today');
+    }
+    if (info?.savedDoneJob) {
+      setRecentDoneBarJob(info.savedDoneJob);
+      if (recentDoneBarTimerRef.current !== null) {
+        window.clearTimeout(recentDoneBarTimerRef.current);
+      }
+      recentDoneBarTimerRef.current = window.setTimeout(() => {
+        setRecentDoneBarJob(null);
+        recentDoneBarTimerRef.current = null;
+      }, 8000);
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -636,6 +651,7 @@ export default function App() {
           ) : (
             <TodayView
               onOpenQuickJob={(prefill) => openQuickJob(prefill, { tab: 'today' })}
+              onOpenApartment={(aptId) => openApartmentDetail(aptId)}
               onOpenSchedule={() => {
                 setShowScheduleView(true);
                 window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -801,6 +817,55 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Thanh nhỏ ngay sau khi bấm Đã xong: "Đã lưu – Mở căn / Gửi phiếu" (Chặng 6D.1) */}
+      {recentDoneBarJob && (
+        <div className="fixed bottom-20 left-1/2 z-50 flex w-[94%] max-w-md -translate-x-1/2 items-center justify-between gap-2 rounded-2xl border border-emerald-400 bg-emerald-950 px-3.5 py-2.5 text-white shadow-2xl">
+          <span className="truncate text-xs font-extrabold text-emerald-100">
+            ✓ Đã lưu xong
+          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                const aptId = recentDoneBarJob.apartmentId;
+                setRecentDoneBarJob(null);
+                openApartmentDetail(aptId);
+              }}
+              className="rounded-xl bg-white/15 px-3 py-1.5 text-xs font-extrabold text-white active:bg-white/25"
+            >
+              Mở căn
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const j = recentDoneBarJob;
+                setRecentDoneBarJob(null);
+                setQuickReceiptJob(j);
+              }}
+              className="rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-extrabold text-white active:bg-emerald-600"
+            >
+              Gửi phiếu
+            </button>
+            <button
+              type="button"
+              onClick={() => setRecentDoneBarJob(null)}
+              className="rounded-lg px-1.5 py-1 text-xs font-bold text-emerald-200"
+              aria-label="Đóng"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
+
+      {quickReceiptJob && (
+        <ServiceReceiptModal
+          job={quickReceiptJob}
+          onClose={() => setQuickReceiptJob(null)}
+          onNotify={notify}
+        />
       )}
 
       {/* Thông báo nổi (Toast) */}

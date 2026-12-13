@@ -56,6 +56,7 @@ import {
   findUniqueMaterialByFuzzyQuery,
   resolveDefaultMaterialForCoreGroup,
 } from '../src/utils/defaultCoreMaterials.ts';
+import * as apartmentLogic from '../src/utils/apartmentLogic.ts';
 
 let passed = 0;
 let failed = 0;
@@ -940,6 +941,219 @@ console.log('\n=== LỖI 4: Vật tư mặc định khớp bền trên danh mụ
     'Chọn nhanh gói "Thay 3 lõi thô" và "Thay lõi RO" đều lấy đúng vật tư từ defaultCoreMaterials (kể cả khi đổi trong Cài đặt)',
     hasPkgResolver && pkgResolverOk,
     `hasPkgResolver=${hasPkgResolver}, pkgResolverOk=${pkgResolverOk}`
+  );
+}
+
+// =========================================================================
+// LỖI 5 – KHÔNG TÌM LẠI ĐƯỢC KHÁCH VỪA LÀM (VỪA LÀM XONG, SẮP XẾP GẦN ĐÂY, TÌM SĐT)
+// =========================================================================
+console.log('\n=== LỖI 5: Mục "Vừa làm xong" (7 ngày), sắp xếp "Làm gần đây nhất" & tìm vài số cuối SĐT ===');
+{
+  const aptToday = {
+    id: 'apt-r1',
+    project: 'Rivana',
+    unitCode: 'A1.05.02',
+    normalizedUnitCode: 'A1.05.02',
+    detailAddress: 'A1.05.02 Rivana',
+    ownerContactId: 'ct-r1',
+    occupancyHistory: [{ contactId: 'ct-r1', role: 'chu_nha', isCurrent: true }],
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z',
+  };
+  const apt3d = {
+    id: 'apt-r2',
+    project: 'Rivana',
+    unitCode: 'B2.11.09',
+    normalizedUnitCode: 'B2.11.09',
+    detailAddress: 'B2.11.09 Rivana',
+    ownerContactId: 'ct-r2',
+    occupancyHistory: [{ contactId: 'ct-r2', role: 'chu_nha', isCurrent: true }],
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z',
+  };
+  const apt10d = {
+    id: 'apt-r3',
+    project: 'Ehome 4',
+    unitCode: 'C1.02.04',
+    normalizedUnitCode: 'C1.02.04',
+    detailAddress: 'C1.02.04 Ehome 4',
+    ownerContactId: 'ct-r3',
+    occupancyHistory: [{ contactId: 'ct-r3', role: 'chu_nha', isCurrent: true }],
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z',
+  };
+  const ctR1 = { id: 'ct-r1', name: 'Anh Hùng', phone: '0909.123.8901', source: 'zalo_tu_nhan', role: 'chu_nha', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' };
+  const ctR2 = { id: 'ct-r2', name: 'Chị Mai', phone: '+84 912 555 4321', source: 'zalo_tu_nhan', role: 'chu_nha', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' };
+  const ctR3 = { id: 'ct-r3', name: 'Anh Tuấn', phone: '0988777666', source: 'zalo_tu_nhan', role: 'chu_nha', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' };
+
+  const recentJobs = [
+    {
+      id: 'j-today-am',
+      apartmentId: apt3d.id,
+      contactId: ctR2.id,
+      executionDate: '2026-12-13',
+      serviceTypes: ['sua_chua'],
+      items: [],
+      totalCost: 0,
+      totalRefPrice: 0,
+      collectedAmount: 200000,
+      commissionAmount: 0,
+      profit: 200000,
+      status: 'da_xong',
+      paymentStatus: 'da_thu_tien_mat',
+      paidAmount: 200000,
+      coreGroupsReplaced: [],
+      createdAt: '2026-12-13T02:00:00Z',
+      updatedAt: '2026-12-13T02:15:00Z',
+    },
+    {
+      id: 'j-today-pm',
+      apartmentId: aptToday.id,
+      contactId: ctR1.id,
+      executionDate: '2026-12-13',
+      serviceTypes: ['thay_loi'],
+      items: [],
+      totalCost: 120000,
+      totalRefPrice: 170000,
+      collectedAmount: 300000,
+      commissionAmount: 0,
+      profit: 180000,
+      status: 'da_xong',
+      paymentStatus: 'chua_thu',
+      coreGroupsReplaced: ['loi_tho'],
+      createdAt: '2026-12-13T08:00:00Z',
+      updatedAt: '2026-12-13T08:20:00Z',
+    },
+    {
+      id: 'j-5d',
+      apartmentId: apt3d.id,
+      contactId: ctR2.id,
+      executionDate: '2026-12-08',
+      serviceTypes: ['thay_loi'],
+      items: [],
+      totalCost: 0,
+      totalRefPrice: 0,
+      collectedAmount: 350000,
+      commissionAmount: 0,
+      profit: 350000,
+      status: 'da_xong',
+      paymentStatus: 'da_chuyen_khoan',
+      paidAmount: 350000,
+      coreGroupsReplaced: ['loi_tho'],
+      createdAt: '2026-12-08T03:00:00Z',
+      updatedAt: '2026-12-08T03:00:00Z',
+    },
+    {
+      id: 'j-10d-old',
+      apartmentId: apt10d.id,
+      contactId: ctR3.id,
+      executionDate: '2026-12-03',
+      serviceTypes: ['thay_loi'],
+      items: [],
+      totalCost: 0,
+      totalRefPrice: 0,
+      collectedAmount: 300000,
+      commissionAmount: 0,
+      profit: 300000,
+      status: 'da_xong',
+      coreGroupsReplaced: ['loi_tho'],
+      createdAt: '2026-12-03T03:00:00Z',
+      updatedAt: '2026-12-03T03:00:00Z',
+    },
+    {
+      id: 'j-hen-today',
+      apartmentId: apt10d.id,
+      contactId: ctR3.id,
+      scheduledDate: '2026-12-13',
+      serviceTypes: ['thay_loi'],
+      items: [],
+      totalCost: 0,
+      totalRefPrice: 0,
+      collectedAmount: 0,
+      commissionAmount: 0,
+      profit: 0,
+      status: 'hen',
+      coreGroupsReplaced: [],
+      createdAt: '2026-12-13T09:00:00Z',
+      updatedAt: '2026-12-13T09:00:00Z',
+    },
+  ];
+
+  // 5.1: Mục "Vừa làm xong" (hôm nay + 7 ngày gần nhất, mới nhất ở trên, đủ giờ/mã căn/loại việc/tiền/trạng thái thu)
+  const hasRecentHelper = typeof apartmentLogic.getRecentlyCompletedJobs === 'function';
+  let recentOk = false;
+  let recentDetail = 'Chưa có getRecentlyCompletedJobs';
+  if (hasRecentHelper) {
+    const list = apartmentLogic.getRecentlyCompletedJobs({
+      jobs: recentJobs,
+      apartments: [aptToday, apt3d, apt10d],
+      contacts: [ctR1, ctR2, ctR3],
+      todayISO: '2026-12-13',
+      daysWindow: 7,
+    });
+    recentOk =
+      list.length === 3 &&
+      list[0].job.id === 'j-today-pm' &&
+      list[1].job.id === 'j-today-am' &&
+      list[2].job.id === 'j-5d' &&
+      list[0].unitLabel === 'A1.05.02' &&
+      Boolean(list[0].timeLabel) &&
+      list[0].collectedAmount === 300000 &&
+      list[0].paymentStatusLabel === 'Chưa thu';
+    recentDetail = `len=${list.length}, ids=${list.map((x) => x.job.id).join(',')}, first=${JSON.stringify({
+      unit: list[0]?.unitLabel,
+      time: list[0]?.timeLabel,
+      pay: list[0]?.paymentStatusLabel,
+    })}`;
+  }
+  check(
+    'Mục "Vừa làm xong" lọc đúng việc Đã xong hôm nay + 7 ngày gần nhất, mới nhất lên đầu, đủ giờ/mã căn/loại việc/tiền/trạng thái thu',
+    hasRecentHelper && recentOk,
+    recentDetail
+  );
+
+  // 5.2: Sắp xếp Tab Căn hộ theo "Làm gần đây nhất"
+  const hasLastDoneHelper = typeof apartmentLogic.getApartmentLastDoneSortKey === 'function';
+  let sortRecentOk = false;
+  if (hasLastDoneHelper) {
+    const k1 = apartmentLogic.getApartmentLastDoneSortKey(
+      recentJobs.filter((j) => j.apartmentId === aptToday.id)
+    );
+    const k2 = apartmentLogic.getApartmentLastDoneSortKey(
+      recentJobs.filter((j) => j.apartmentId === apt3d.id)
+    );
+    const k3 = apartmentLogic.getApartmentLastDoneSortKey(
+      recentJobs.filter((j) => j.apartmentId === apt10d.id)
+    );
+    const kNone = apartmentLogic.getApartmentLastDoneSortKey([]);
+    sortRecentOk = k1 > k2 && k2 > k3 && k3 > kNone;
+  }
+  check(
+    'Tab Căn hộ có khóa sắp xếp "Làm gần đây nhất" đưa căn vừa làm lên đầu (A1.05.02 > B2.11.09 > C1.02.04 > chưa làm)',
+    hasLastDoneHelper && sortRecentOk,
+    `hasLastDoneHelper=${hasLastDoneHelper}, sortRecentOk=${sortRecentOk}`
+  );
+
+  // 5.3: Tìm theo vài số cuối SĐT (không chỉ tên/mã căn)
+  const phoneHit1 = apartmentLogic.matchesApartmentSearch({
+    apartment: aptToday,
+    contacts: [ctR1],
+    query: '8901',
+  });
+  const phoneHit2 = apartmentLogic.matchesApartmentSearch({
+    apartment: apt3d,
+    contacts: [ctR2],
+    query: '555 4321',
+  });
+  const phoneMiss = apartmentLogic.matchesApartmentSearch({
+    apartment: aptToday,
+    contacts: [ctR1],
+    query: '4321',
+  });
+  check(
+    'Tìm kiếm Căn hộ khớp chính xác khi gõ vài số cuối SĐT ("8901", "555 4321")',
+    phoneHit1 && phoneHit2 && !phoneMiss,
+    `hit1=${phoneHit1}, hit2=${phoneHit2}, miss=${phoneMiss}`
   );
 }
 
