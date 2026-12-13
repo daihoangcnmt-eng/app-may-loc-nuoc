@@ -15,6 +15,7 @@ import {
   FileSpreadsheet,
   FlaskConical,
   FolderOpen,
+  History,
   Image as ImageIcon,
   MessageCircle,
   MessageSquareText,
@@ -118,6 +119,7 @@ interface SettingsViewProps {
   onStorageStatusChange: (status: StorageProtectionStatus) => void;
   onOpenReview: () => void;
   onOpenReceivables: () => void;
+  onOpenBackfill: () => void;
   onOpenInventory: () => void;
   onOpenMachineCatalog: () => void;
   onOpenAiSettings: () => void;
@@ -136,6 +138,7 @@ export function SettingsView({
   onStorageStatusChange,
   onOpenReview,
   onOpenReceivables,
+  onOpenBackfill,
   onOpenInventory,
   onOpenMachineCatalog,
   onOpenAiSettings,
@@ -235,6 +238,12 @@ export function SettingsView({
     ]);
     return computeReceivablesSummary({ jobs: allJobs, apartments: allApts, contacts: allCts });
   }, []) ?? { items: [], totalUnpaidAmount: 0, totalJobs: 0 };
+
+  const pendingBackfillCount =
+    useLiveQuery(
+      () => db.backfillDrafts.where('status').equals('pending').count(),
+      []
+    ) ?? 0;
 
   const allMaterials =
     useLiveQuery(() => db.materials.filter((x) => !x.deleted && x.active).toArray(), []) ?? [];
@@ -1001,8 +1010,34 @@ export function SettingsView({
         )}
       </section>
 
-      {/* Danh mục Cần kiểm tra, Nhập Excel, Bảng giá & Gói mẫu */}
+      {/* Danh mục Cần kiểm tra, Nhập bù việc cũ, Kho vật tư, Bảng giá & Gói mẫu */}
       <section className="rounded-3xl border border-slate-200 bg-white divide-y divide-slate-100 overflow-hidden shadow-xs">
+        <button
+          type="button"
+          onClick={onOpenBackfill}
+          className="flex min-h-[68px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-indigo-100 text-indigo-700">
+              <History className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-slate-900">Nhập bù việc cũ</span>
+                {pendingBackfillCount > 0 && (
+                  <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-[11px] font-extrabold text-white">
+                    {pendingBackfillCount} chờ duyệt
+                  </span>
+                )}
+              </div>
+              <div className="text-xs text-slate-500 truncate">
+                Nạp ảnh điện thoại (EXIF), ảnh Zalo, sao kê ngân hàng → duyệt nhanh
+              </div>
+            </div>
+          </div>
+          <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+        </button>
+
         <button
           type="button"
           onClick={onOpenReceivables}

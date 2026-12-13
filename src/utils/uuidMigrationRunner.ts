@@ -109,7 +109,8 @@ export async function ensureUuidMigrationOnDevice(options?: {
         !existingSettings!.stage6aBackedUpAt ||
         !existingSettings!.stage6bBackedUpAt ||
         !existingSettings!.stage6b1BackedUpAt ||
-        !existingSettings!.stage6b2BackedUpAt);
+        !existingSettings!.stage6b2BackedUpAt ||
+        !existingSettings!.stage6c2BackedUpAt);
     if (
       existingSettings &&
       needsUpgradeBackup &&
@@ -128,7 +129,8 @@ export async function ensureUuidMigrationOnDevice(options?: {
         stage6aBackedUpAt: existingSettings.stage6aBackedUpAt || nowISO,
         stage6bBackedUpAt: existingSettings.stage6bBackedUpAt || nowISO,
         stage6b1BackedUpAt: existingSettings.stage6b1BackedUpAt || nowISO,
-        stage6b2BackedUpAt: nowISO,
+        stage6b2BackedUpAt: existingSettings.stage6b2BackedUpAt || nowISO,
+        stage6c2BackedUpAt: nowISO,
         ...(!existingSettings.uuidMigratedAt ? { uuidMigratedAt: nowISO } : {}),
       });
     } else if (
@@ -138,7 +140,8 @@ export async function ensureUuidMigrationOnDevice(options?: {
         !existingSettings.stage6aBackedUpAt ||
         !existingSettings.stage6bBackedUpAt ||
         !existingSettings.stage6b1BackedUpAt ||
-        !existingSettings.stage6b2BackedUpAt)
+        !existingSettings.stage6b2BackedUpAt ||
+        !existingSettings.stage6c2BackedUpAt)
     ) {
       await db.settings.update('main', {
         uuidMigratedAt: existingSettings.uuidMigratedAt || nowISO,
@@ -147,7 +150,8 @@ export async function ensureUuidMigrationOnDevice(options?: {
         stage6aBackedUpAt: existingSettings.stage6aBackedUpAt || nowISO,
         stage6bBackedUpAt: existingSettings.stage6bBackedUpAt || nowISO,
         stage6b1BackedUpAt: existingSettings.stage6b1BackedUpAt || nowISO,
-        stage6b2BackedUpAt: nowISO,
+        stage6b2BackedUpAt: existingSettings.stage6b2BackedUpAt || nowISO,
+        stage6c2BackedUpAt: nowISO,
       });
     }
 

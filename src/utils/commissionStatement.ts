@@ -12,6 +12,9 @@ export interface CommissionStatementResult {
   paidCommission: number;
   unpaidCommission: number;
   includeCollectedAmount: boolean;
+  /** Số việc nhập bù (6C.2) nằm trong bảng đối soát -> cảnh báo kiểm tra trước khi gửi */
+  backfillJobCount: number;
+  hasBackfillWarning: boolean;
   messageText: string;
 }
 
@@ -66,9 +69,11 @@ export function buildReferrerCommissionStatement(params: {
   let totalCommission = 0;
   let paidCommission = 0;
   let unpaidCommission = 0;
+  let backfillJobCount = 0;
 
   const lines: string[] = [];
   refJobs.forEach((j, idx) => {
+    if (j.isBackfill) backfillJobCount++;
     const apt = aptMap.get(j.apartmentId);
     const ct = ctMap.get(j.contactId);
     const unitCode = (apt?.normalizedUnitCode || apt?.unitCode || '').trim();
@@ -134,6 +139,8 @@ export function buildReferrerCommissionStatement(params: {
     paidCommission,
     unpaidCommission,
     includeCollectedAmount,
+    backfillJobCount,
+    hasBackfillWarning: backfillJobCount > 0,
     messageText,
   };
 }

@@ -186,8 +186,8 @@ console.log('\n=== 1. Migration dữ liệu TDS 6B.1 -> 3 ô (đủ 4 trường 
 console.log('\n=== 2. Merge với máy chưa migrate & máy schema 2 bị chặn đẩy ===');
 {
   check(
-    'CURRENT_SYNC_SCHEMA_VERSION đã nâng lên 3',
-    CURRENT_SYNC_SCHEMA_VERSION === 3,
+    'CURRENT_SYNC_SCHEMA_VERSION đã nâng từ 2 lên >= 3 (6B.2 = 3, 6C.2 = 4)',
+    CURRENT_SYNC_SCHEMA_VERSION >= 3,
     `actual=${CURRENT_SYNC_SCHEMA_VERSION}`
   );
 

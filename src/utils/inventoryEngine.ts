@@ -218,7 +218,18 @@ export function computeJobStockDeltaMovements(params: {
 
   const hasEverDeducted = Array.from(deductedByMat.values()).some((v) => v > 0);
 
-  // Quy tắc mục 3.7: KHÔNG trừ ngược kho cho việc cũ nhập từ Excel đã "Đã xong" trước Chặng 5!
+  // Quy tắc mục 3.7 & Chặng 6C.2:
+  // - KHÔNG trừ ngược kho cho việc cũ nhập từ Excel đã "Đã xong" trước Chặng 5!
+  // - Việc nhập bù (`isBackfill`) mặc định KHÔNG trừ kho trừ khi người dùng chủ động bật công tắc Trừ kho (`inventoryTracked = true`).
+  if (
+    job.isBackfill &&
+    !job.inventoryTracked &&
+    !hasEverDeducted &&
+    !job.deleted
+  ) {
+    return { movementsToAdd: [], markInventoryTracked: false };
+  }
+
   if (
     job.importedFromExcel &&
     !job.inventoryTracked &&

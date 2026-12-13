@@ -16,8 +16,8 @@ import { migrateJobLegacyTdsFields } from './tdsEngine.ts';
 import type { SyncTablesDataset } from './uuidMigration.ts';
 import { slugText } from './reviewEngine.ts';
 
-/** Phiên bản cấu trúc file đồng bộ Google Drive hiện tại (Chặng 6B.2 nâng lên 3 để chặn máy 6B.1 đẩy đè) */
-export const CURRENT_SYNC_SCHEMA_VERSION = 3;
+/** Phiên bản cấu trúc file đồng bộ Google Drive hiện tại (Chặng 6C.2 nâng lên 4 do thêm cờ isBackfill & Dexie v13) */
+export const CURRENT_SYNC_SCHEMA_VERSION = 4;
 
 export interface SharedAppSettings {
   coreMonths: AppSettings['coreMonths'];

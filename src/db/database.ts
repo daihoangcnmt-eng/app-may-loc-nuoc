@@ -4,6 +4,7 @@ import type {
   AiPeriodicRun,
   Apartment,
   AppSettings,
+  BackfillDraft,
   BankReceiptFingerprint,
   Contact,
   DailyBatchSendCount,
@@ -114,6 +115,8 @@ export class WaterPurifierDB extends Dexie {
   dailyBatchSendCounts!: EntityTable<DailyBatchSendCount, 'id'>;
   reminderCycles!: EntityTable<ReminderCycle, 'id'>;
   mergeCandidates!: EntityTable<MergeCandidate, 'id'>;
+  /** Hàng chờ Nhập bù việc cũ — CHỈ lưu cục bộ trên máy đang nhập, KHÔNG đồng bộ (Chặng 6C.2) */
+  backfillDrafts!: EntityTable<BackfillDraft, 'id'>;
   settings!: EntityTable<AppSettings, 'id'>;
 
   constructor(dbName = 'MayLocNuocOfflineDB') {
@@ -370,6 +373,35 @@ export class WaterPurifierDB extends Dexie {
       dailyBatchSendCounts: 'id, dateISO, deviceId, updatedAt',
       reminderCycles: 'id, machineId, apartmentId, coreGroup, forDueDate, updatedAt',
       mergeCandidates: 'id, normalizedKey, resolved, updatedAt',
+      settings: 'id',
+    });
+
+    // Version 13: giữ nguyên toàn bộ dữ liệu cũ, thêm bảng cục bộ backfillDrafts (KHÔNG đồng bộ)
+    // và hỗ trợ cờ isBackfill trên việc nhập bù (Chặng 6C.2)
+    this.version(13).stores({
+      apartments: 'id, project, normalizedUnitCode, ownerContactId, currentTenantContactId, updatedAt',
+      machines: 'id, apartmentId, brand, machineType, updatedAt',
+      contacts: 'id, name, phone, zaloName, role, source, referrerId, updatedAt',
+      jobs: 'id, apartmentId, machineId, contactId, status, paymentStatus, contactDate, executionDate, scheduledDate, referrerId, commissionStatus, updatedAt',
+      jobPhotos: 'id, jobId, machineId, apartmentId, category, takenAt, updatedAt',
+      materials: 'id, name, group, active, updatedAt',
+      packages: 'id, name, targetRole, isFullSet, active, updatedAt',
+      referrers: 'id, name, phone, updatedAt',
+      templates: 'id, key, updatedAt',
+      notebook: 'id, updatedAt',
+      inventory: 'id, name, materialId, updatedAt',
+      stockMovements: 'id, materialId, type, date, jobId, receiptId, updatedAt',
+      purchaseReceipts: 'id, date, supplier, updatedAt',
+      materialAliases: 'id, aliasKey, materialId, updatedAt',
+      machineProducts: 'id, brand, model, machineType, status, updatedAt',
+      aiLearningExamples: 'id, feature, createdAt, updatedAt',
+      aiPeriodicRuns: 'id, feature, periodKey, updatedAt',
+      troubleshootingLogs: 'id, jobId, machineId, apartmentId, date, updatedAt',
+      bankReceiptFingerprints: 'id, referenceCode, imageHash, amount, updatedAt',
+      dailyBatchSendCounts: 'id, dateISO, deviceId, updatedAt',
+      reminderCycles: 'id, machineId, apartmentId, coreGroup, forDueDate, updatedAt',
+      mergeCandidates: 'id, normalizedKey, resolved, updatedAt',
+      backfillDrafts: 'id, dateISO, status, updatedAt',
       settings: 'id',
     });
 

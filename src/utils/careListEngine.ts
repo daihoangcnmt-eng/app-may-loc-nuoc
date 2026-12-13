@@ -105,7 +105,7 @@ export function buildCareList(params: {
   // 1. Tin cảm ơn sau khi làm xong 1–2 ngày (bật/tắt được)
   if (settings.thankYouFollowUpEnabled !== false) {
     const thankYouCandidates = activeJobs.filter((j) => {
-      if (j.status !== 'da_xong' || j.thankYouSentAt) return false;
+      if (j.status !== 'da_xong' || j.thankYouSentAt || j.isBackfill) return false;
       const doneDate = (j.executionDate || j.contactDate || '').slice(0, 10);
       if (!doneDate) return false;
       const diff = diffDaysISO(doneDate, todayISO);

@@ -38,6 +38,7 @@ import { MachineCatalogView, type MachineCatalogSubTab } from './components/Mach
 import { AiSettingsView } from './components/AiSettingsView';
 import { AiQuickHubModal, type AiHubTab } from './components/AiQuickHubModal';
 import { ReceivablesView } from './components/ReceivablesView';
+import { BackfillQueueView } from './components/BackfillQueueView';
 import { DailyPackingModal } from './components/DailyPackingModal';
 import { TroubleshooterModal } from './components/TroubleshooterModal';
 import { CareCenterModal } from './components/CareCenterModal';
@@ -60,6 +61,7 @@ type MoreSubView =
   | 'excel_import'
   | 'review'
   | 'receivables'
+  | 'backfill'
   | 'inventory'
   | 'machine_catalog'
   | 'ai_settings'
@@ -302,7 +304,9 @@ export default function App() {
   };
 
   const headerTitle =
-    activeTab === 'more' && moreSubView === 'review'
+    activeTab === 'more' && moreSubView === 'backfill'
+      ? 'Nhập bù việc cũ'
+      : activeTab === 'more' && moreSubView === 'review'
       ? 'Cần kiểm tra'
       : activeTab === 'more' && moreSubView === 'inventory'
         ? 'Kho vật tư'
@@ -473,7 +477,13 @@ export default function App() {
 
       {/* Nội dung chính */}
       <main className="mx-auto max-w-md px-4 pt-4">
-        {activeTab === 'more' && moreSubView === 'receivables' ? (
+        {activeTab === 'more' && moreSubView === 'backfill' ? (
+          <BackfillQueueView
+            onBack={() => setMoreSubView(null)}
+            onOpenInventory={() => openInventorySubView('stock')}
+            onNotify={notify}
+          />
+        ) : activeTab === 'more' && moreSubView === 'receivables' ? (
           <ReceivablesView
             onBack={() => setMoreSubView(null)}
             onOpenQuickJob={(prefill) =>
@@ -580,6 +590,7 @@ export default function App() {
             onStorageStatusChange={setStorageStatus}
             onOpenReview={() => setMoreSubView('review')}
             onOpenReceivables={() => setMoreSubView('receivables')}
+            onOpenBackfill={() => setMoreSubView('backfill')}
             onOpenInventory={() => openInventorySubView('stock')}
             onOpenMachineCatalog={() => openMachineCatalogSubView('catalog')}
             onOpenAiSettings={() => setMoreSubView('ai_settings')}

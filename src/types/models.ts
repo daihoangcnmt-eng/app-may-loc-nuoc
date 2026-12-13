@@ -347,6 +347,92 @@ export interface Job extends SyncMeta {
   warrantyText?: string;
   /** Thời điểm đã gửi tin cảm ơn sau khi làm xong 1–2 ngày (Chặng 6C) */
   thankYouSentAt?: string;
+  /** Cờ đánh dấu việc được tạo từ Hàng chờ Nhập bù việc cũ (Chặng 6C.2): mặc định đã thu, không trừ kho, không tin cảm ơn, không Chậm thanh toán */
+  isBackfill?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type BackfillSourceType = 'photo' | 'zalo' | 'bank';
+export type BackfillDraftStatus = 'pending' | 'saved' | 'skipped';
+
+export interface BackfillPhotoAttachment {
+  id: string;
+  fileName: string;
+  takenAtISO?: string;
+  takenDateISO: string; // YYYY-MM-DD
+  takenTimeHHmm?: string;
+  dateUncertain: boolean;
+  /** Ảnh nén <= 300KB (chỉ lưu cục bộ trong bảng backfillDrafts) */
+  blob?: Blob;
+  mimeType: string;
+  sizeBytes: number;
+  width?: number;
+  height?: number;
+  category?: JobPhotoCategory;
+}
+
+export interface BackfillBankTransaction {
+  id: string;
+  dateISO: string; // YYYY-MM-DD
+  amount: number;
+  content: string;
+  senderName?: string;
+  referenceCode?: string;
+}
+
+/** Nháp trong Hàng chờ Nhập bù việc cũ (Chặng 6C.2 — CHỈ lưu cục bộ trên máy đang nhập, KHÔNG đồng bộ) */
+export interface BackfillDraft {
+  id: string;
+  sources: BackfillSourceType[];
+  status: BackfillDraftStatus;
+  /** Ngày thi công dự kiến YYYY-MM-DD */
+  dateISO?: string;
+  dateUncertain: boolean;
+  /** Khớp căn / khách hiện có hoặc thông tin trích xuất chờ tạo căn */
+  matchedApartmentId?: string;
+  matchedMachineId?: string;
+  matchedContactId?: string;
+  project?: string;
+  unitCode?: string;
+  normalizedUnitCode?: string;
+  customerName?: string;
+  customerPhone?: string;
+  customerRole?: ContactRole;
+  /** Thông tin thiết bị / TDS trích xuất (tùy chọn từ AI ảnh) */
+  machineBrand?: string;
+  machineModel?: string;
+  tdsFeed?: number;
+  tdsAfterRo?: number;
+  tdsAfterFunctional?: number;
+  /** Công việc & vật tư */
+  serviceTypes: ServiceType[];
+  coreGroupsReplaced: CoreGroup[];
+  items: JobItem[];
+  collectedAmount: number;
+  /** Thanh toán mặc định cho việc nhập bù (có thể đổi tay) */
+  paymentStatus: PaymentStatus;
+  paidDate?: string;
+  paymentNote?: string;
+  /** Công tắc trừ kho cho việc nhập bù này (mặc định false) */
+  deductInventory: boolean;
+  /** Đính kèm tối đa 2 ảnh vào việc thật khi Lưu (mặc định true nếu có ảnh) */
+  attachPhotos: boolean;
+  photos: BackfillPhotoAttachment[];
+  /** Giao dịch ngân hàng khớp (nếu có nguồn bank) */
+  bankTransaction?: BackfillBankTransaction;
+  /** Thông tin trích từ Zalo (nếu có nguồn zalo) */
+  zaloSummary?: string;
+  /** Người giới thiệu (nếu căn/việc có gắn -> hiện cảnh báo kiểm tra trước khi đối soát) */
+  referrerId?: string;
+  notes?: string;
+  /** Cờ phát hiện có thể đã nhập trùng với việc đã có (kể cả việc đồng bộ từ máy kia) */
+  possibleDuplicate?: boolean;
+  duplicateJobId?: string;
+  duplicateReason?: string;
+  /** Đã chạy AI đọc nội dung ảnh chưa */
+  aiPhotoAnalyzed?: boolean;
+  savedJobId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -740,6 +826,10 @@ export interface AppSettings {
   stage6b1BackedUpAt?: string;
   /** Đã tự sao lưu JSON 1 lần trước khi nâng lên Dexie v12 (Chặng 6B.2) */
   stage6b2BackedUpAt?: string;
+  /** Đã tự sao lưu JSON 1 lần trước khi nâng lên Dexie v13 (Chặng 6C.2) */
+  stage6c2BackedUpAt?: string;
+  /** Danh sách tên người chuyển ngân hàng đã đánh dấu "Không phải khách" (chuẩn hóa, lưu cục bộ để tự bỏ qua lần sau) */
+  ignoredBankSenders?: string[];
   /** Tài khoản ngân hàng nhận tiền VietQR (đồng bộ qua sharedSettings) */
   bankAccount?: BankAccountConfig;
   /** Ngưỡng TDS Nước sau lõi RO cảnh báo kiểm tra màng RO (ppm, mặc định 50) */

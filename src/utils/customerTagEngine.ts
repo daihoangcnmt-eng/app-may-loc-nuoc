@@ -228,9 +228,9 @@ export function evaluateApartmentTags(params: {
     }
   }
 
-  // 5. Chậm thanh toán (dùng duy nhất paymentEngine; việc 0đ KHÔNG BAO GIỜ bị gắn Chậm thanh toán)
+  // 5. Chậm thanh toán (dùng duy nhất paymentEngine; việc 0đ & việc Nhập bù 6C.2 KHÔNG BAO GIỜ bị gắn Chậm thanh toán)
   const hasSlowPayment = aptJobs.some((j) => {
-    if (isZeroAmountJob(j)) return false;
+    if (isZeroAmountJob(j) || j.isBackfill) return false;
     const rem = getJobRemainingDebt(j);
     const baseDate = j.executionDate || j.scheduledDate || j.contactDate || '';
     if (rem > 0 && baseDate && diffDaysISO(baseDate, todayISO) >= 3) return true;

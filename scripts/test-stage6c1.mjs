@@ -685,8 +685,8 @@ console.log('\n=== 5. Xác nhận nguyên tắc CHỈ ĐỌC (không đổi sche
     : 0;
 
   check(
-    'Giữ nguyên Dexie v12 (không thêm v13, giữ đúng 22 bảng synced + 1 bảng settings = 23 bảng) và giữ nguyên CURRENT_SYNC_SCHEMA_VERSION = 3',
-    hasVersion12 && !hasVersion13 && syncedTableCount === 22 && CURRENT_SYNC_SCHEMA_VERSION === 3,
+    '6C.1 không tự thêm bảng đồng bộ (giữ đúng 22 bảng synced) & giữ lịch sử Dexie v12, CURRENT_SYNC_SCHEMA_VERSION >= 3',
+    hasVersion12 && syncedTableCount === 22 && CURRENT_SYNC_SCHEMA_VERSION >= 3,
     `v12=${hasVersion12}, v13=${hasVersion13}, syncedTables=${syncedTableCount}, syncSchema=${CURRENT_SYNC_SCHEMA_VERSION}`
   );
 }
