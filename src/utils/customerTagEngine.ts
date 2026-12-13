@@ -7,7 +7,7 @@ import type {
   Machine,
   Referrer,
 } from '../types/models.ts';
-import { diffDaysISO, evaluateMachineCoreDue } from './dueEngine.ts';
+import { diffDaysISO } from './dueEngine.ts';
 import {
   getJobRemainingDebt,
   getLatestPaymentDate,
@@ -246,7 +246,7 @@ export function evaluateApartmentTags(params: {
     autoSet.add('cham_thanh_toan');
   }
 
-  // 6. Máy cần thay màng (TDS RO cảnh báo HOẶC lõi RO quá hạn) & Lõi chức năng hết khoáng (TDS chức năng < 10 ppm)
+  // 6. Máy cần thay màng (CHỈ gắn khi tdsEngine báo cần kiểm tra màng RO dựa trên SỐ ĐO TDS) & Lõi chức năng hết khoáng
   let needsMembrane = false;
   let needsMineralCore = false;
   let oldMachine = false;
@@ -255,14 +255,6 @@ export function evaluateApartmentTags(params: {
     const tds = evaluateMachineTdsHealth({ machineId: m.id, jobs: mJobs, settings });
     if (tds.needsRoCheck) needsMembrane = true;
     if (tds.functionalTooLow) needsMineralCore = true;
-    const roEval = evaluateMachineCoreDue({
-      machine: m,
-      coreGroup: 'loi_ro',
-      machineJobs: mJobs,
-      settings,
-      today: todayISO,
-    });
-    if (roEval.bucket === 'qua_han') needsMembrane = true;
     if (m.purchaseDate?.isoDate && diffDaysISO(m.purchaseDate.isoDate, todayISO) >= 5 * 365) {
       oldMachine = true;
     }
