@@ -109,7 +109,11 @@ import {
   TDS_FIELD_ORDER,
   TDS_LEGACY_UNCERTAIN_NOTE,
 } from '../utils/tdsEngine';
-import { buildDefaultJobItemForCoreGroup } from '../utils/defaultCoreMaterials';
+import {
+  buildDefaultJobItemForCoreGroup,
+  buildJobItemsForPackage,
+  type DefaultCoreSlot,
+} from '../utils/defaultCoreMaterials';
 import { buildDefaultTransferNote } from '../utils/vietqr';
 import type { QuickJobPrefill } from './TodayView';
 
@@ -117,6 +121,7 @@ interface QuickJobFormProps {
   prefill?: QuickJobPrefill;
   onDone: () => void;
   onCancel?: () => void;
+  onOpenSettingsSection?: (section: 'default_cores' | 'bank') => void;
   onNotify: (msg: string) => void;
 }
 
@@ -161,7 +166,13 @@ const ALL_SOURCES: CustomerSource[] = [
   'khac',
 ];
 
-export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFormProps) {
+export function QuickJobForm({
+  prefill,
+  onDone,
+  onCancel,
+  onOpenSettingsSection,
+  onNotify,
+}: QuickJobFormProps) {
   const apartments =
     useLiveQuery(() => db.apartments.filter((x) => !x.deleted).toArray(), []) ?? [];
   const machines =
@@ -238,6 +249,7 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
         : ['thay_loi']
   );
   const [selectedPackageId, setSelectedPackageId] = useState<string>('');
+  const [missingDefaultCore, setMissingDefaultCore] = useState<DefaultCoreSlot | null>(null);
   const [soldMachineProductId, setSoldMachineProductId] = useState<string>(
     prefill?.soldMachineProductId ?? ''
   );
@@ -768,25 +780,28 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
     const turningOn = !coreGroups.includes(cg);
     setCoreGroups((prev) => (prev.includes(cg) ? prev.filter((x) => x !== cg) : [...prev, cg]));
 
-    // Chặng 6B.2 mục 5: Khi tạo việc MỚI và chọn Thay 3 lõi thô / Thay lõi RO -> điền sẵn vật tư mặc định (vẫn đổi tay được)
-    if (
-      turningOn &&
-      !isEditing &&
-      !selectedPackageId &&
-      (cg === 'loi_tho' || cg === 'loi_ro')
-    ) {
-      setItems((prevItems) => {
-        if (prevItems.some((it) => it.group === cg)) return prevItems;
+    // Chặng 6B.2 + 6D.1: Khi chọn Thay 3 lõi thô / Thay lõi RO -> điền sẵn vật tư mặc định từ defaultCoreMaterials
+    if (turningOn && !isEditing && (cg === 'loi_tho' || cg === 'loi_ro')) {
+      const alreadyHasGroup = items.some((it) => it.group === cg);
+      if (!alreadyHasGroup) {
         const built = buildDefaultJobItemForCoreGroup({
           coreGroup: cg,
           materials,
           avgCostByMaterial,
           settings,
         });
-        if (!built) return prevItems;
-        setCostTouched(false);
-        return [...prevItems, built];
-      });
+        if (built) {
+          setMissingDefaultCore(null);
+          setCostTouched(false);
+          setItems((prevItems) =>
+            prevItems.some((it) => it.group === cg) ? prevItems : [...prevItems, built]
+          );
+        } else {
+          setMissingDefaultCore(cg);
+        }
+      }
+    } else if (!turningOn && missingDefaultCore === cg) {
+      setMissingDefaultCore(null);
     }
   }
 
@@ -794,33 +809,25 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
     setSelectedPackageId(pkg.id);
     setCollectedInput(String(pkg.price));
 
-    const matMap = new Map(materials.map((m) => [m.id, m]));
-    const pkgItems: JobItem[] = [];
-    const nextCores = new Set<CoreGroup>(coreGroups);
+    const built = buildJobItemsForPackage({
+      pkg,
+      materials,
+      avgCostByMaterial,
+      settings,
+    });
 
-    for (const comp of getPackageComponents(pkg)) {
-      const m = matMap.get(comp.materialId);
-      if (!m) continue;
-      const effectiveImport = avgCostByMaterial.get(m.id) || m.importPrice;
-      pkgItems.push({
-        materialId: m.id,
-        name: m.name,
-        group: m.group,
-        quantity: comp.quantity,
-        importPrice: effectiveImport,
-        refPrice: m.refPrice,
-        missingImportPrice: effectiveImport <= 0 && m.missingImportPrice,
-      });
-      if (m.group === 'loi_tho' || m.group === 'loi_ro' || m.group === 'cum_chuc_nang') {
-        nextCores.add(m.group);
-      }
-    }
-
-    if (pkgItems.length > 0) {
-      setItems(pkgItems);
+    if (built.items.length > 0) {
+      setItems(built.items);
       setCostTouched(false);
+      setMissingDefaultCore(null);
+    } else if (built.missingDefaultCore) {
+      setMissingDefaultCore(built.missingDefaultCore);
     }
+
+    const nextCores = new Set<CoreGroup>(coreGroups);
+    for (const cg of built.coreGroups) nextCores.add(cg);
     setCoreGroups(Array.from(nextCores));
+
     if (pkg.id === 'pkg_cong_lap_dat') {
       setServiceTypes(['lap_dat']);
     } else if (!serviceTypes.includes('thay_loi')) {
@@ -1846,6 +1853,24 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
                 );
               })}
             </div>
+            {missingDefaultCore && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (onOpenSettingsSection) {
+                    onOpenSettingsSection('default_cores');
+                  } else {
+                    onNotify('Vào tab Thêm → Vật tư mặc định khi thay lõi để chọn vật tư mặc định.');
+                  }
+                }}
+                className="mt-2 flex w-full items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-left text-xs font-bold text-amber-900 active:bg-amber-100"
+              >
+                <span className="flex items-center gap-1.5">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                  Chưa cài vật tư mặc định ({CORE_GROUP_LABELS[missingDefaultCore]}) – chạm để chọn
+                </span>
+              </button>
+            )}
           </div>
         </div>
       </section>

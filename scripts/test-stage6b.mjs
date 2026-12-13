@@ -427,7 +427,7 @@ console.log('\n=== 6. Đồ cần mang hôm nay (offline) & báo thiếu tồn k
     },
   ];
   const todayJobs = [
-    // Job 1: chọn gói Thay 3 lõi thô máy thường (cần 1 mat_tho_kangaroo_thuong)
+    // Job 1: chọn gói Thay 3 lõi thô máy thường (cần 1 mat_tho_karofi_duo theo defaultCoreMaterials)
     {
       id: 'j-pack-1',
       apartmentId: 'a1',
@@ -446,7 +446,7 @@ console.log('\n=== 6. Đồ cần mang hôm nay (offline) & báo thiếu tồn k
       createdAt: '2026-12-11T00:00:00Z',
       updatedAt: '2026-12-11T00:00:00Z',
     },
-    // Job 2: sửa chữa có vật tư gợi ý Van áp cao (cần 1) + 1 bộ Kangaroo thường trong items (tổng Kangaroo cần = 2!)
+    // Job 2: sửa chữa có vật tư gợi ý Van áp cao (cần 1) + 1 bộ Karofi Duo trong items (cùng Job 1 + Job 3 => tổng Karofi Duo cần = 3!)
     {
       id: 'j-pack-2',
       apartmentId: 'a2',
@@ -454,7 +454,7 @@ console.log('\n=== 6. Đồ cần mang hôm nay (offline) & báo thiếu tồn k
       status: 'hen',
       scheduledDate: '2026-12-12',
       serviceTypes: ['sua_chua'],
-      items: [{ materialId: 'mat_tho_kangaroo_thuong', name: 'Kangaroo thường 1-2-3', group: 'loi_tho', quantity: 1, importPrice: 85_000, refPrice: 150_000 }],
+      items: [{ materialId: 'mat_tho_kangaroo_thuong', name: 'Kangaroo thường 1-2-3', group: 'loi_tho', quantity: 2, importPrice: 85_000, refPrice: 150_000 }],
       suggestedMaterialIds: ['mat_pk_van_ap_cao'],
       coreGroupsReplaced: [],
       totalCost: 0,

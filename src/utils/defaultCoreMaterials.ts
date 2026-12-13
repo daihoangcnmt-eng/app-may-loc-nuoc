@@ -3,8 +3,9 @@ import type {
   CoreGroup,
   JobItem,
   Material,
+  ServicePackage,
 } from '../types/models.ts';
-import { getDefaultUnitForGroup } from './inventoryEngine.ts';
+import { getDefaultUnitForGroup, getPackageComponents } from './inventoryEngine.ts';
 import { stripVietnameseAccents } from './templatesNotebookLogic.ts';
 
 export type DefaultCoreSlot = 'loi_tho' | 'loi_ro';
@@ -37,11 +38,17 @@ const TOKEN_TYPO_CANONICAL: Record<string, string> = {
   kangaroo: 'kangaroo',
 };
 
+const FILLER_TOKENS = new Set(['loi', 'bo', 'mang', 'thuong', 'may', 'loc', 'cum']);
+
 function normalizeTokens(raw: string): string[] {
-  return stripVietnameseAccents(raw || '')
+  const cleaned = stripVietnameseAccents(raw || '')
     .toLowerCase()
+    // Tách "123" thành "1 2 3" để "Karofi Duo 123" ~ "lõi 1,2,3 karofi duo" ~ "Karofi thường Duo 1-2-3"
+    .replace(/\b123\b/g, '1 2 3')
     .replace(/[^a-z0-9]+/g, ' ')
-    .trim()
+    .trim();
+  if (!cleaned) return [];
+  return cleaned
     .split(/\s+/)
     .filter(Boolean)
     .map((t) => TOKEN_TYPO_CANONICAL[t] ?? t);
@@ -83,23 +90,31 @@ export function findUniqueMaterialByFuzzyQuery(params: {
   preferredGroup?: CoreGroup;
 }): FuzzyMatchResult {
   const active = params.materials.filter((m) => !m.deleted && m.active);
-  const pool = params.preferredGroup
-    ? active.filter((m) => m.group === params.preferredGroup)
-    : active;
-  const searchPool = pool.length > 0 ? pool : active;
-
-  // Bỏ từ chung chung "loi" khi khớp để "Lõi Karofi Duo" khớp được "Karofi thường Duo 1-2-3"
   const rawTokens = normalizeTokens(params.query);
-  const coreTokens = rawTokens.filter((t) => t !== 'loi');
+  // Bỏ từ chung chung ("loi", "bo", "mang", "thuong", "may"...) khi khớp để
+  // "lõi 1,2,3 karofi duo" ~ "Karofi thường Duo 1-2-3" và "lõi Ro Mỹ filmtech" ~ "RO Mỹ Filmtec"
+  const coreTokens = rawTokens.filter((t) => !FILLER_TOKENS.has(t));
   const tokensToUse = coreTokens.length > 0 ? coreTokens : rawTokens;
   if (tokensToUse.length === 0) {
     return { status: 'not_found', candidates: [] };
   }
 
-  const matched = searchPool.filter((m) => {
-    const mTokens = normalizeTokens(m.name);
-    return tokensToUse.every((qt) => tokenFuzzyMatch(qt, mTokens));
-  });
+  const runSearch = (pool: Material[]): Material[] =>
+    pool.filter((m) => {
+      const mTokens = normalizeTokens(m.name);
+      return tokensToUse.every((qt) => tokenFuzzyMatch(qt, mTokens));
+    });
+
+  // Ưu tiên tìm trong đúng nhóm lõi trước; nếu không thấy trong nhóm đó (vd vật tư nhập từ Sheet 3 Excel nằm ở phu_kien),
+  // tự tìm tiếp trên toàn bộ danh mục đang dùng (vẫn giữ quy tắc chỉ nhận khi khớp DUY NHẤT 1 món!).
+  let matched: Material[] = [];
+  if (params.preferredGroup) {
+    const groupPool = active.filter((m) => m.group === params.preferredGroup);
+    matched = runSearch(groupPool);
+  }
+  if (matched.length === 0) {
+    matched = runSearch(active);
+  }
 
   if (matched.length === 1) {
     return { status: 'matched', material: matched[0], candidates: matched };
@@ -277,6 +292,94 @@ export function buildDefaultJobItemForCoreGroup(params: {
     importPrice: unitCost,
     refPrice: m.refPrice,
     missingImportPrice: m.missingImportPrice,
+  };
+}
+
+/**
+ * Xác định xem 1 gói mẫu có đại diện cho gói thay lõi mặc định ("Thay 3 lõi thô" / "Thay lõi RO")
+ * để lấy vật tư từ CÙNG NGUỒN `defaultCoreMaterials` hay không.
+ * Nếu chủ app đã tự chỉnh gói thành nhiều dòng vật tư (>= 2 món) -> tôn trọng đúng danh sách thành phần của gói!
+ */
+export function getPackageDefaultCoreSlot(
+  pkg: Pick<ServicePackage, 'id' | 'name' | 'isFullSet' | 'components' | 'defaultMaterialIds'>
+): DefaultCoreSlot | null {
+  if (pkg.isFullSet) return null;
+  const comps = getPackageComponents(pkg);
+  if (comps.length >= 2) return null;
+  if (pkg.id === 'pkg_3_loi_tho_thuong') return 'loi_tho';
+  if (pkg.id === 'pkg_thay_loi_ro') return 'loi_ro';
+  return null;
+}
+
+/**
+ * NGUỒN DUY NHẤT dựng danh sách `JobItem[]` khi áp dụng 1 Gói mẫu vào công việc (Chặng 6D.1):
+ * - Gói "Thay 3 lõi thô" & "Thay lõi RO" lấy từ cùng nguồn `defaultCoreMaterials` (như chip lõi ở form việc).
+ * - Các gói khác (kể cả gói nhiều dòng vật tư tự tạo) lấy ĐỦ toàn bộ thành phần & số lượng (cộng dồn nếu trùng materialId).
+ */
+export function buildJobItemsForPackage(params: {
+  pkg: ServicePackage;
+  materials: Material[];
+  avgCostByMaterial?: Map<string, number>;
+  settings?: Pick<AppSettings, 'defaultCoreMaterials'>;
+}): {
+  items: JobItem[];
+  coreGroups: CoreGroup[];
+  missingDefaultCore?: DefaultCoreSlot;
+} {
+  const { pkg, materials, avgCostByMaterial, settings } = params;
+  const defaultSlot = getPackageDefaultCoreSlot(pkg);
+
+  if (defaultSlot) {
+    const built = buildDefaultJobItemForCoreGroup({
+      coreGroup: defaultSlot,
+      materials,
+      avgCostByMaterial,
+      settings,
+    });
+    if (built) {
+      return {
+        items: [built],
+        coreGroups: [defaultSlot],
+      };
+    }
+    return {
+      items: [],
+      coreGroups: [defaultSlot],
+      missingDefaultCore: defaultSlot,
+    };
+  }
+
+  const matMap = new Map(materials.filter((m) => !m.deleted).map((m) => [m.id, m]));
+  const itemsByMatId = new Map<string, JobItem>();
+  const coreGroups = new Set<CoreGroup>();
+
+  for (const comp of getPackageComponents(pkg)) {
+    const m = matMap.get(comp.materialId);
+    if (!m) continue;
+    const qty = Math.max(1, Math.round(Number(comp.quantity) || 1));
+    const existing = itemsByMatId.get(m.id);
+    if (existing) {
+      existing.quantity += qty;
+    } else {
+      const effectiveImport = avgCostByMaterial?.get(m.id) || m.importPrice;
+      itemsByMatId.set(m.id, {
+        materialId: m.id,
+        name: m.name,
+        group: m.group,
+        quantity: qty,
+        importPrice: effectiveImport,
+        refPrice: m.refPrice,
+        missingImportPrice: effectiveImport <= 0 && m.missingImportPrice,
+      });
+    }
+    if (m.group === 'loi_tho' || m.group === 'loi_ro' || m.group === 'cum_chuc_nang') {
+      coreGroups.add(m.group);
+    }
+  }
+
+  return {
+    items: Array.from(itemsByMatId.values()),
+    coreGroups: Array.from(coreGroups),
   };
 }
 

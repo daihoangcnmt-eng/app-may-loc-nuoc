@@ -566,6 +566,19 @@ export function ensureInitialized(): Promise<void> {
             deviceId: 'default',
           }))
         );
+      } else {
+        // Chặng 6D.1: bổ sung gói "Thay lõi RO" cho máy đã có sẵn dữ liệu mà chưa có gói này
+        const roPkgDef = DEFAULT_PACKAGES.find((p) => p.id === 'pkg_thay_loi_ro');
+        if (roPkgDef) {
+          const existingRoPkg = await db.packages.get('pkg_thay_loi_ro');
+          if (!existingRoPkg) {
+            await db.packages.put({
+              ...roPkgDef,
+              updatedAt: DEFAULT_SEED_TIMESTAMP,
+              deviceId: 'default',
+            });
+          }
+        }
       }
 
       const tplCount = await db.templates.count();

@@ -51,6 +51,11 @@ import {
 } from '../src/utils/tdsEngine.ts';
 import { computeMorningBriefing } from '../src/utils/morningBriefingEngine.ts';
 import { evaluateApartmentTags } from '../src/utils/customerTagEngine.ts';
+import {
+  buildDefaultJobItemForCoreGroup,
+  findUniqueMaterialByFuzzyQuery,
+  resolveDefaultMaterialForCoreGroup,
+} from '../src/utils/defaultCoreMaterials.ts';
 
 let passed = 0;
 let failed = 0;
@@ -822,6 +827,119 @@ console.log('\n=== LỖI 3: Quy tắc TDS mới (Sau RO <= 20 luôn đạt; Sau 
       custTextFunc1.includes('Lõi bổ sung khoáng cần thay') &&
       !custTextFunc1.includes('Đạt'),
     `receiptSummary="${receiptFunc1.tdsAssessmentSummary}", custHas=${custTextFunc1.includes('Lõi bổ sung khoáng cần thay')}`
+  );
+}
+
+// =========================================================================
+// LỖI 4 – VẬT TƯ MẶC ĐỊNH KHÔNG TỰ ĐIỀN + THÊM GÓI "THAY LÕI RO"
+// =========================================================================
+console.log('\n=== LỖI 4: Vật tư mặc định khớp bền trên danh mục thật & gói "Thay lõi RO" ===');
+{
+  // 4.1: Danh mục giống dữ liệu thật nhập từ Sheet 3 Excel ("lõi 1,2,3 karofi duo", "lõi Ro Mỹ filmtech", thậm chí nhóm phu_kien)
+  const realSheet3LikeMaterials = [
+    { id: 'excel_kang', name: 'lõi 1,2,3 kagaroo', group: 'loi_tho', unit: 'bộ', importPrice: 85000, refPrice: 150000, active: true },
+    { id: 'excel_duo', name: 'lõi 1,2,3 karofi duo', group: 'phu_kien', unit: 'bộ', importPrice: 120000, refPrice: 170000, active: true },
+    { id: 'excel_ro', name: 'lõi Ro Mỹ filmtech', group: 'phu_kien', unit: 'cái', importPrice: 270000, refPrice: 370000, active: true },
+    { id: 'excel_ro_other', name: 'Màng RO Purifim', group: 'loi_ro', unit: 'cái', importPrice: 450000, refPrice: 650000, active: true },
+  ];
+  const resThoExcel = resolveDefaultMaterialForCoreGroup({
+    coreGroup: 'loi_tho',
+    materials: realSheet3LikeMaterials,
+    settings: DEFAULT_SETTINGS,
+  });
+  const resRoExcel = resolveDefaultMaterialForCoreGroup({
+    coreGroup: 'loi_ro',
+    materials: realSheet3LikeMaterials,
+    settings: DEFAULT_SETTINGS,
+  });
+  check(
+    'Khớp bền trên danh mục Excel thật ("lõi 1,2,3 karofi duo" & "lõi Ro Mỹ filmtech" kể cả khác group)',
+    resThoExcel?.material.id === 'excel_duo' &&
+      resThoExcel.quantity === 1 &&
+      resRoExcel?.material.id === 'excel_ro' &&
+      resRoExcel.quantity === 1,
+    `tho=${resThoExcel?.material.name}, ro=${resRoExcel?.material.name}`
+  );
+
+  // 4.2: Khớp 2 chiều tên thật ("lõi 1,2,3 karofi duo" ~ "Karofi thường Duo 1-2-3"; "lõi Ro Mỹ filmtech" ~ "RO Mỹ Filmtec")
+  const matchDuoReverse = findUniqueMaterialByFuzzyQuery({
+    query: 'lõi 1,2,3 karofi duo',
+    materials: realMaterials,
+    preferredGroup: 'loi_tho',
+  });
+  const matchRoReverse = findUniqueMaterialByFuzzyQuery({
+    query: 'lõi Ro Mỹ filmtech',
+    materials: realMaterials,
+    preferredGroup: 'loi_ro',
+  });
+  check(
+    'Khớp tên bền bỏ dấu/ký tự thừa: "lõi 1,2,3 karofi duo" ~ "Karofi thường Duo 1-2-3" & "lõi Ro Mỹ filmtech" ~ "RO Mỹ Filmtec"',
+    matchDuoReverse.status === 'matched' &&
+      matchDuoReverse.material?.id === 'mat_tho_karofi_duo' &&
+      matchRoReverse.status === 'matched' &&
+      matchRoReverse.material?.id === 'mat_ro_filmtec',
+    `duo=${matchDuoReverse.status}:${matchDuoReverse.material?.id}, ro=${matchRoReverse.status}:${matchRoReverse.material?.id}`
+  );
+
+  // 4.3: Gói mẫu "Thay 3 lõi thô" và gói MỚI "Thay lõi RO" đều dùng chung nguồn defaultCoreMaterials
+  const pkgTho = DEFAULT_PACKAGES.find((p) => p.id === 'pkg_3_loi_tho_thuong');
+  const pkgRo = DEFAULT_PACKAGES.find(
+    (p) => p.id === 'pkg_thay_loi_ro' || /thay\s+lõi\s+ro/i.test(p.name)
+  );
+  check(
+    'Danh mục gói mẫu có gói "Thay lõi RO" & gói "Thay 3 lõi thô" mặc định dùng Karofi Duo (cùng nguồn defaultCoreMaterials)',
+    Boolean(pkgRo) &&
+      pkgRo?.components?.[0]?.materialId === 'mat_ro_filmtec' &&
+      pkgTho?.components?.[0]?.materialId === 'mat_tho_karofi_duo',
+    `pkgRo=${pkgRo?.id}/${pkgRo?.name}, pkgThoMat=${pkgTho?.components?.[0]?.materialId}`
+  );
+
+  // 4.4: Khi dùng helper resolve gói mẫu -> cùng nguồn defaultCoreMaterials (tự đổi theo Cài đặt)
+  const dcmMod = await import('../src/utils/defaultCoreMaterials.ts');
+  const hasPkgResolver = typeof dcmMod.buildJobItemsForPackage === 'function';
+  let pkgResolverOk = false;
+  if (hasPkgResolver && pkgTho && pkgRo) {
+    const thoItemsDefault = dcmMod.buildJobItemsForPackage({
+      pkg: pkgTho,
+      materials: realMaterials,
+      settings: DEFAULT_SETTINGS,
+    });
+    const roItemsDefault = dcmMod.buildJobItemsForPackage({
+      pkg: pkgRo,
+      materials: realMaterials,
+      settings: DEFAULT_SETTINGS,
+    });
+    const customSettings = {
+      ...DEFAULT_SETTINGS,
+      defaultCoreMaterials: {
+        loiThoMaterialId: 'mat_tho_sunhouse_thuong',
+        loiRoMaterialId: 'mat_ro_purifim',
+      },
+    };
+    const thoItemsCustom = dcmMod.buildJobItemsForPackage({
+      pkg: pkgTho,
+      materials: realMaterials,
+      settings: customSettings,
+    });
+    const roItemsCustom = dcmMod.buildJobItemsForPackage({
+      pkg: pkgRo,
+      materials: realMaterials,
+      settings: customSettings,
+    });
+    pkgResolverOk =
+      thoItemsDefault.items.length === 1 &&
+      thoItemsDefault.items[0].materialId === 'mat_tho_karofi_duo' &&
+      thoItemsDefault.items[0].quantity === 1 &&
+      roItemsDefault.items.length === 1 &&
+      roItemsDefault.items[0].materialId === 'mat_ro_filmtec' &&
+      roItemsDefault.items[0].quantity === 1 &&
+      thoItemsCustom.items[0]?.materialId === 'mat_tho_sunhouse_thuong' &&
+      roItemsCustom.items[0]?.materialId === 'mat_ro_purifim';
+  }
+  check(
+    'Chọn nhanh gói "Thay 3 lõi thô" và "Thay lõi RO" đều lấy đúng vật tư từ defaultCoreMaterials (kể cả khi đổi trong Cài đặt)',
+    hasPkgResolver && pkgResolverOk,
+    `hasPkgResolver=${hasPkgResolver}, pkgResolverOk=${pkgResolverOk}`
   );
 }
 

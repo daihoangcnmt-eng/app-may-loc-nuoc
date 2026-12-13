@@ -22,7 +22,7 @@ import { performBackupNow } from './utils/driveBackup';
 import type { ContactRole } from './types/models';
 import { BottomNav, type TabKey } from './components/BottomNav';
 import { CatalogManager } from './components/CatalogManager';
-import { SettingsView } from './components/SettingsView';
+import { SettingsView, type SettingsFocusSection } from './components/SettingsView';
 import { ExcelImportView } from './components/ExcelImportView';
 import { TodayView, type QuickJobPrefill } from './components/TodayView';
 import { ScheduleView } from './components/ScheduleView';
@@ -83,6 +83,10 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('today');
   const [showScheduleView, setShowScheduleView] = useState(false);
   const [moreSubView, setMoreSubView] = useState<MoreSubView>(null);
+  const [settingsFocus, setSettingsFocus] = useState<{
+    section: SettingsFocusSection;
+    nonce: number;
+  } | null>(null);
   const [inventoryInitialTab, setInventoryInitialTab] = useState<InventorySubTab>('stock');
   const [machineCatalogSeed, setMachineCatalogSeed] = useState<{
     tab: MachineCatalogSubTab;
@@ -238,6 +242,13 @@ export default function App() {
     setActiveTab('more');
     setMoreSubView(sub);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function openSettingsSection(section: SettingsFocusSection) {
+    setShowScheduleView(false);
+    setMoreSubView(null);
+    setActiveTab('more');
+    setSettingsFocus((prev) => ({ section, nonce: (prev?.nonce ?? 0) + 1 }));
   }
 
   function openInventorySubView(tab: InventorySubTab = 'stock') {
@@ -597,6 +608,7 @@ export default function App() {
             storageStatus={storageStatus}
             urgentReviewCount={urgentReviewCount}
             unpaidJobsCount={unpaidJobsCount}
+            focusSection={settingsFocus}
             onStorageStatusChange={setStorageStatus}
             onOpenReview={() => setMoreSubView('review')}
             onOpenReceivables={() => setMoreSubView('receivables')}
@@ -670,6 +682,7 @@ export default function App() {
             prefill={jobPrefill}
             onDone={finishJobForm}
             onCancel={returnAfterJob ? finishJobForm : undefined}
+            onOpenSettingsSection={openSettingsSection}
             onNotify={notify}
           />
         ) : (

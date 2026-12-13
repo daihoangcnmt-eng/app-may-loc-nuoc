@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertTriangle,
@@ -113,10 +113,13 @@ import {
 import { computeReceivablesSummary } from '../utils/paymentEngine';
 import { findBankByBin, isBankAccountConfigured, VIETNAM_BANKS } from '../utils/vietqr';
 
+export type SettingsFocusSection = 'default_cores' | 'bank';
+
 interface SettingsViewProps {
   storageStatus: StorageProtectionStatus;
   urgentReviewCount: number;
   unpaidJobsCount: number;
+  focusSection?: { section: SettingsFocusSection; nonce: number } | null;
   onStorageStatusChange: (status: StorageProtectionStatus) => void;
   onOpenReview: () => void;
   onOpenReceivables: () => void;
@@ -137,6 +140,7 @@ export function SettingsView({
   storageStatus,
   urgentReviewCount,
   unpaidJobsCount,
+  focusSection,
   onStorageStatusChange,
   onOpenReview,
   onOpenReceivables,
@@ -505,6 +509,29 @@ export function SettingsView({
   const [bankBin, setBankBin] = useState(settings.bankAccount?.bankBin ?? '970436');
   const [bankAccountNumber, setBankAccountNumber] = useState(settings.bankAccount?.accountNumber ?? '');
   const [bankAccountName, setBankAccountName] = useState(settings.bankAccount?.accountName ?? '');
+
+  useEffect(() => {
+    if (!focusSection) return;
+    if (focusSection.section === 'default_cores') {
+      const cfg = settings.defaultCoreMaterials;
+      setDefThoMatId(cfg?.loiThoMaterialId === undefined ? '__auto__' : cfg.loiThoMaterialId);
+      setDefThoQty(cfg?.loiThoQty ? String(cfg.loiThoQty) : '');
+      setDefRoMatId(cfg?.loiRoMaterialId === undefined ? '__auto__' : cfg.loiRoMaterialId);
+      setDefRoQty(cfg?.loiRoQty ? String(cfg.loiRoQty) : '');
+      setShowDefaultCoreEditor(true);
+      setTimeout(() => {
+        document.getElementById('settings-default-cores')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 120);
+    } else if (focusSection.section === 'bank') {
+      setBankBin(settings.bankAccount?.bankBin ?? VIETNAM_BANKS[0].bin);
+      setBankAccountNumber(settings.bankAccount?.accountNumber ?? '');
+      setBankAccountName(settings.bankAccount?.accountName ?? '');
+      setShowBankEditor(true);
+      setTimeout(() => {
+        document.getElementById('settings-bank-vietqr')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 120);
+    }
+  }, [focusSection?.nonce]);
 
   function openBankEditor() {
     setBankBin(settings.bankAccount?.bankBin ?? '970436');
@@ -1695,7 +1722,10 @@ export function SettingsView({
             : allMaterials.find((m) => m.id === defRoMatId);
 
         return (
-          <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs">
+          <section
+            id="settings-default-cores"
+            className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs"
+          >
             <button
               type="button"
               onClick={openDefaultCoreEditor}
@@ -1859,7 +1889,10 @@ export function SettingsView({
       })()}
 
       {/* Cài đặt Tài khoản ngân hàng nhận tiền VietQR (Chặng 6B) */}
-      <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs">
+      <section
+        id="settings-bank-vietqr"
+        className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs"
+      >
         <button
           type="button"
           onClick={openBankEditor}
