@@ -19,6 +19,7 @@ import {
   parseBackupFileMeta,
 } from './driveBackupLogic';
 import { DriveApiError } from './driveClient';
+import { formatDriveHttpErrorVN } from './friendlyError';
 import {
   DEFAULT_GOOGLE_CLIENT_ID,
   formatGoogleAuthErrorVN,
@@ -86,7 +87,7 @@ async function driveJsonFetch<T>(
   });
   if (!res.ok) {
     const bodyText = await res.text().catch(() => '');
-    throw new DriveApiError(res.status, bodyText || `HTTP ${res.status}`, bodyText);
+    throw new DriveApiError(res.status, formatDriveHttpErrorVN(res.status, bodyText), bodyText);
   }
   if (res.status === 204) return undefined as unknown as T;
   return (await res.json()) as T;
@@ -243,7 +244,7 @@ async function downloadFileTextFromDrive(accessToken: string, fileId: string): P
   });
   if (!res.ok) {
     const t = await res.text().catch(() => '');
-    throw new DriveApiError(res.status, t || `HTTP ${res.status}`, t);
+    throw new DriveApiError(res.status, formatDriveHttpErrorVN(res.status, t), t);
   }
   return res.text();
 }

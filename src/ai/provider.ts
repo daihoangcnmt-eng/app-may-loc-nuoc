@@ -1,4 +1,5 @@
 import type { AiModelOption } from '../types/models.ts';
+import { formatFriendlyErrorVN } from '../utils/friendlyError.ts';
 
 export type AiErrorCode =
   | 'missing_api_key'
@@ -203,20 +204,20 @@ export function mapHttpErrorToFriendly(status: number, bodyText: string): AiFrie
   if (status === 429) {
     return new AiFriendlyError(
       'quota_exceeded',
-      'Khóa Gemini miễn phí đang hết hạn mức tạm thời (429). Đợi 1 phút rồi thử lại hoặc đổi model nhẹ hơn nhé!',
+      'Khóa Gemini miễn phí đang hết hạn mức tạm thời. Đợi 1 phút rồi thử lại hoặc đổi model nhẹ hơn nhé!',
       { httpStatus: status, rawDetail: bodyText.slice(0, 300) }
     );
   }
   if (status >= 500) {
     return new AiFriendlyError(
       'server_error',
-      'Máy chủ Google Gemini đang quá tải tạm thời (5xx). Bạn thử lại sau vài giây nhé!',
+      'Máy chủ Google Gemini đang quá tải tạm thời. Bạn thử lại sau vài giây nhé!',
       { httpStatus: status, rawDetail: bodyText.slice(0, 300) }
     );
   }
   return new AiFriendlyError(
     'unknown_error',
-    `Không gọi được AI (mã lỗi ${status}). Bạn thử lại sau nhé!`,
+    'Không gọi được AI lúc này. Bạn kiểm tra mạng rồi thử lại sau nhé!',
     { httpStatus: status, rawDetail: bodyText.slice(0, 300) }
   );
 }
@@ -373,7 +374,7 @@ export class GeminiProvider implements AIProvider {
             ? err
             : new AiFriendlyError(
                 'unknown_error',
-                err instanceof Error ? err.message : 'Lỗi không xác định khi gọi AI.'
+                formatFriendlyErrorVN(err, 'Không gọi được AI lúc này. Bạn thử lại nhé!')
               );
         if (friendly.code === 'network_error' && attempt === 0) {
           lastErr = friendly;

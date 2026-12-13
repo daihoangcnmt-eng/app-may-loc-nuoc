@@ -1,4 +1,5 @@
 import type { DeviceSyncSnapshot } from './syncMerge';
+import { formatDriveHttpErrorVN } from './friendlyError';
 import { evaluateClockSkew, type ClockSkewEvaluation } from './syncMerge';
 
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
@@ -58,9 +59,7 @@ async function driveFetch(
     const bodyText = await resp.text().catch(() => '');
     throw new DriveApiError(
       resp.status,
-      resp.status === 401
-        ? 'Phiên đăng nhập Google đã hết hạn (401).'
-        : `Lỗi Google Drive API (${resp.status}): ${bodyText.slice(0, 180)}`,
+      formatDriveHttpErrorVN(resp.status, bodyText),
       bodyText
     );
   }

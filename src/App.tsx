@@ -18,6 +18,7 @@ import { applyPwaUpdate, usePwaUpdateState } from './utils/pwaUpdate';
 import { useSyncEngineState } from './utils/syncStore';
 import type { ContactRole, Job } from './types/models';
 import { BottomNav, type TabKey } from './components/BottomNav';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import type { SettingsFocusSection } from './components/SettingsView';
 import { TodayView, type QuickJobPrefill } from './components/TodayView';
 import type { InventorySubTab } from './components/InventoryView';
@@ -573,6 +574,15 @@ export default function App() {
 
       {/* Nội dung chính */}
       <main className="mx-auto max-w-md px-4 pt-4">
+        <ErrorBoundary
+          resetKey={`${activeTab}:${moreSubView || ''}:${selectedApartmentId || ''}:${showScheduleView ? 1 : 0}`}
+          onGoHome={() => {
+            setShowScheduleView(false);
+            setMoreSubView(null);
+            setSelectedApartmentId(null);
+            setActiveTab('today');
+          }}
+        >
         <Suspense fallback={<ScreenLoadingFallback />}>
         {activeTab === 'more' && moreSubView === 'backfill' ? (
           <BackfillQueueView
@@ -776,6 +786,7 @@ export default function App() {
           />
         )}
         </Suspense>
+        </ErrorBoundary>
       </main>
 
       {/* Modal Trợ lý AI Nói / Chụp / Dán (Chặng 6A) */}
