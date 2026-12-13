@@ -40,6 +40,7 @@ import type { Apartment, Contact, Job } from '../types/models';
 import {
   computeTodayDashboard,
   formatOverdueLabel,
+  groupDueItemsByApartment,
   type EnrichedDueItem,
 } from '../utils/dueEngine';
 import {
@@ -225,12 +226,29 @@ export function TodayView({
     initialMessage?: string;
   } | null>(null);
 
+  const groupedOverdueItems = useMemo(
+    () => groupDueItemsByApartment(dashboard.overdueItems),
+    [dashboard.overdueItems]
+  );
+  const groupedDue7Items = useMemo(
+    () => groupDueItemsByApartment(dashboard.due7Items),
+    [dashboard.due7Items]
+  );
+  const groupedDue30Items = useMemo(
+    () => groupDueItemsByApartment(dashboard.due30Items),
+    [dashboard.due30Items]
+  );
+  const groupedNeedOwnerItems = useMemo(
+    () => groupDueItemsByApartment(dashboard.needOwnerContactItems),
+    [dashboard.needOwnerContactItems]
+  );
+
   const currentDueList =
     dueTab === 'qua_han'
-      ? dashboard.overdueItems
+      ? groupedOverdueItems
       : dueTab === 'trong_7_ngay'
-        ? dashboard.due7Items
-        : dashboard.due30Items;
+        ? groupedDue7Items
+        : groupedDue30Items;
 
   const batchQueue = useMemo(
     () => [
@@ -374,9 +392,14 @@ export function TodayView({
 
   async function handleMarkReminded(item: EnrichedDueItem) {
     const { markReminderSent } = await import('../utils/reminderActions');
-    const count = await markReminderSent(item, today);
+    const targets = item.mergedCoreItems ?? [item];
+    let maxCount = 0;
+    for (const t of targets) {
+      const c = await markReminderSent(t, today);
+      if (c > maxCount) maxCount = c;
+    }
     onNotify(
-      count >= 2
+      maxCount >= 2
         ? 'Đã ghi "Đã nhắc lần 2" — nếu 7 ngày không phản hồi sẽ tự dừng.'
         : `Đã ghi "Đã nhắc lần 1" — ẩn ${settings.reminderFollowUpDays} ngày.`
     );
@@ -384,18 +407,26 @@ export function TodayView({
 
   async function handleSnooze(item: EnrichedDueItem, days: number) {
     const { snoozeReminder } = await import('../utils/reminderActions');
-    const until = await snoozeReminder(item, days, today);
+    const targets = item.mergedCoreItems ?? [item];
+    let until = today;
+    for (const t of targets) {
+      until = await snoozeReminder(t, days, today);
+    }
     setSnoozeTargetId(null);
     onNotify(`Đã hoãn nhắc đến ${formatDateVN(until)}.`);
   }
 
   async function handleNoNeed(item: EnrichedDueItem) {
+    const coreLabel = item.mergedReasonLabel || CORE_GROUP_LABELS[item.coreGroup];
     const ok = window.confirm(
-      `Dừng nhắc đợt này cho ${item.apartment.normalizedUnitCode || item.apartment.detailAddress || item.contact?.name || 'máy này'} (${CORE_GROUP_LABELS[item.coreGroup]})?`
+      `Dừng nhắc đợt này cho ${item.apartment.normalizedUnitCode || item.apartment.detailAddress || item.contact?.name || 'máy này'} (${coreLabel})?`
     );
     if (!ok) return;
     const { stopReminderNoNeed } = await import('../utils/reminderActions');
-    await stopReminderNoNeed(item, today);
+    const targets = item.mergedCoreItems ?? [item];
+    for (const t of targets) {
+      await stopReminderNoNeed(t, today);
+    }
     onNotify('Đã chuyển vào danh sách "Đã dừng nhắc".');
   }
 
@@ -489,7 +520,7 @@ export function TodayView({
           }`}
         >
           <div className="flex items-center gap-1.5">
-            <span>{CORE_GROUP_LABELS[item.coreGroup]}</span>
+            <span>{item.mergedReasonLabel || CORE_GROUP_LABELS[item.coreGroup]}</span>
             {item.isEstimated && (
               <span className="rounded bg-white/80 px-1.5 py-0.5 text-[10px] font-semibold">
                 ước tính
@@ -1455,7 +1486,7 @@ export function TodayView({
             2. Cần nhắc thay lõi
           </h2>
           <span className="text-xs font-semibold text-slate-500">
-            {currentDueList.length} nhóm lõi
+            {currentDueList.length} căn
           </span>
         </div>
 
@@ -1463,9 +1494,9 @@ export function TodayView({
         <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-slate-200/70 p-1">
           {(
             [
-              { key: 'qua_han', label: `Quá hạn (${dashboard.overdueItems.length})` },
-              { key: 'trong_7_ngay', label: `7 ngày (${dashboard.due7Items.length})` },
-              { key: 'trong_30_ngay', label: `30 ngày (${dashboard.due30Items.length})` },
+              { key: 'qua_han', label: `Quá hạn (${groupedOverdueItems.length})` },
+              { key: 'trong_7_ngay', label: `7 ngày (${groupedDue7Items.length})` },
+              { key: 'trong_30_ngay', label: `30 ngày (${groupedDue30Items.length})` },
             ] as const
           ).map((t) => (
             <button
@@ -1516,20 +1547,20 @@ export function TodayView({
             3. Cần liên hệ chủ nhà
           </h2>
           <span className="rounded-full bg-violet-100 px-2.5 py-0.5 text-xs font-extrabold text-violet-800">
-            {dashboard.needOwnerContactItems.length}
+            {groupedNeedOwnerItems.length}
           </span>
         </div>
         <p className="text-xs text-slate-500">
           Căn đang có khách thuê nhưng lõi RO hoặc Cụm chức năng 5-10 đã đến hạn / quá hạn.
         </p>
 
-        {dashboard.needOwnerContactItems.length === 0 ? (
+        {groupedNeedOwnerItems.length === 0 ? (
           <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-500">
             Hiện chưa có căn khách thuê nào đến hạn RO / Cụm chức năng.
           </div>
         ) : (
           <div className="space-y-2.5">
-            {dashboard.needOwnerContactItems.map((item) => renderDueCard(item, 'owner'))}
+            {groupedNeedOwnerItems.map((item) => renderDueCard(item, 'owner'))}
           </div>
         )}
       </section>

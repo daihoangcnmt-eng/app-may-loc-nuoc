@@ -4,6 +4,7 @@ import XLSX from 'xlsx';
 import { DEFAULT_MATERIALS, DEFAULT_SETTINGS } from '../src/data/defaultCatalog.ts';
 import { parseExcelWorkbook } from '../src/utils/excelImporter.ts';
 import { evaluateApartmentTags } from '../src/utils/customerTagEngine.ts';
+import * as dueEngineMod from '../src/utils/dueEngine.ts';
 
 let passed = 0;
 let failed = 0;
@@ -118,6 +119,103 @@ console.log('\n=== MỤC 1: Nhãn "Máy cần thay màng" chỉ gắn theo TDS (
     'Có số đo TDS Sau RO cảnh báo (65/150 ppm) -> PHẢI gắn "Máy cần thay màng"',
     evHighTds.effectiveTags.includes('may_can_thay_mang'),
     `evHighTds=${evHighTds.effectiveTags.join(',')}`
+  );
+}
+
+// =========================================================================
+// MỤC 2 – GỘP THẺ TRÙNG "CẦN LIÊN HỆ CHỦ NHÀ" & "CẦN NHẮC THAY LÕI"
+// =========================================================================
+console.log('\n=== MỤC 2: Gộp thẻ trùng theo căn (1 căn = 1 thẻ, lý do liệt kê đủ lõi) ===');
+{
+  const hasGroupFn = typeof dueEngineMod.groupDueItemsByApartment === 'function';
+  let groupedOwnerCount = 0;
+  let ownerReason = '';
+  let groupedDueCount = 0;
+  let dueReason = '';
+
+  if (hasGroupFn) {
+    const aptB0305 = {
+      id: 'apt-b0305',
+      project: 'Rivana',
+      unitCode: 'B.03.05',
+      normalizedUnitCode: 'B.03.05',
+      detailAddress: 'B.03.05 Rivana',
+      ownerContactId: 'ct-owner-b0305',
+      currentTenantContactId: 'ct-tenant-b0305',
+      occupancyHistory: [
+        { contactId: 'ct-owner-b0305', role: 'chu_nha', isCurrent: true },
+        { contactId: 'ct-tenant-b0305', role: 'khach_thue', isCurrent: true },
+      ],
+      createdAt: '2022-01-01T00:00:00Z',
+      updatedAt: '2022-01-01T00:00:00Z',
+    };
+    const macB0305 = {
+      id: 'mac-b0305',
+      apartmentId: 'apt-b0305',
+      brand: 'Karofi',
+      model: 'K9IQ',
+      purchaseDate: { isoDate: '2022-01-01', precision: 'day' },
+      coreCycles: {
+        loi_tho: { months: 9 },
+        loi_chuc_nang: { months: 18 },
+        loi_ro: { months: 24 },
+      },
+      createdAt: '2022-01-01T00:00:00Z',
+      updatedAt: '2022-01-01T00:00:00Z',
+    };
+    const ctOwner = { id: 'ct-owner-b0305', name: 'Anh Chủ', phone: '0909111222', source: 'zalo_tu_nhan', role: 'chu_nha', createdAt: '2022-01-01T00:00:00Z', updatedAt: '2022-01-01T00:00:00Z' };
+    const ctTenant = { id: 'ct-tenant-b0305', name: 'Chị Thuê', phone: '0909333444', source: 'zalo_tu_nhan', role: 'khach_thue', createdAt: '2022-01-01T00:00:00Z', updatedAt: '2022-01-01T00:00:00Z' };
+
+    const dashOwner = dueEngineMod.computeTodayDashboard({
+      apartments: [aptB0305],
+      machines: [macB0305],
+      contacts: [ctOwner, ctTenant],
+      jobs: [],
+      reminderCycles: [],
+      settings: DEFAULT_SETTINGS,
+      today: TODAY,
+    });
+    const groupedOwner = dueEngineMod.groupDueItemsByApartment(dashOwner.needOwnerContactItems);
+    groupedOwnerCount = groupedOwner.length;
+    ownerReason = groupedOwner[0]?.mergedReasonLabel || '';
+
+    const aptOwnerOnly = {
+      ...aptB0305,
+      id: 'apt-owner-only',
+      currentTenantContactId: undefined,
+      occupancyHistory: [{ contactId: 'ct-owner-b0305', role: 'chu_nha', isCurrent: true }],
+    };
+    const macOwnerOnly = { ...macB0305, id: 'mac-owner-only', apartmentId: 'apt-owner-only' };
+    const dashDue = dueEngineMod.computeTodayDashboard({
+      apartments: [aptOwnerOnly],
+      machines: [macOwnerOnly],
+      contacts: [ctOwner],
+      jobs: [],
+      reminderCycles: [],
+      settings: DEFAULT_SETTINGS,
+      today: TODAY,
+    });
+    const groupedDue = dueEngineMod.groupDueItemsByApartment(dashDue.overdueItems);
+    groupedDueCount = groupedDue.length;
+    dueReason = groupedDue[0]?.mergedReasonLabel || '';
+  }
+
+  check(
+    'Căn B.03.05 có nhiều lõi quá hạn trong "Cần liên hệ chủ nhà" -> gộp còn 1 thẻ & liệt kê đủ "Lõi RO + Cụm 5-10"',
+    hasGroupFn &&
+      groupedOwnerCount === 1 &&
+      ownerReason.includes('Lõi RO') &&
+      ownerReason.includes('Cụm 5-10'),
+    `hasFn=${hasGroupFn}, count=${groupedOwnerCount}, reason="${ownerReason}"`
+  );
+  check(
+    'Danh sách "Cần nhắc thay lõi" cùng 1 căn quá hạn 3 nhóm lõi -> gộp còn 1 thẻ & liệt kê đủ 3 lõi',
+    hasGroupFn &&
+      groupedDueCount === 1 &&
+      dueReason.includes('Lõi thô') &&
+      dueReason.includes('Lõi RO') &&
+      dueReason.includes('Cụm 5-10'),
+    `hasFn=${hasGroupFn}, count=${groupedDueCount}, reason="${dueReason}"`
   );
 }
 

@@ -45,6 +45,9 @@ export interface EnrichedDueItem extends CoreDueEvaluation {
   tenantContact?: Contact;
   effectiveRole: ContactRole;
   isNeedOwnerContact: boolean;
+  /** Khi nhiều lõi của cùng 1 căn được gộp thành 1 thẻ (Chặng 7A.1) */
+  mergedCoreItems?: EnrichedDueItem[];
+  mergedReasonLabel?: string;
 }
 
 export interface TodayDashboardData {
@@ -515,4 +518,48 @@ export function formatOverdueLabel(item: Pick<CoreDueEvaluation, 'daysUntilDue' 
   }
   if (d === 0) return 'Đến hạn hôm nay';
   return `Còn ${d} ngày`;
+}
+
+const CORE_GROUP_SHORT_ORDER: CoreGroup[] = ['loi_tho', 'loi_ro', 'cum_chuc_nang'];
+const CORE_GROUP_SHORT_LABEL: Record<CoreGroup, string> = {
+  loi_tho: 'Lõi thô',
+  loi_ro: 'Lõi RO',
+  cum_chuc_nang: 'Cụm 5-10',
+};
+
+/**
+ * Gộp các thẻ trùng cùng 1 căn thành 1 thẻ duy nhất, liệt kê đủ các lõi (vd: "Lõi RO + Cụm 5-10 quá hạn").
+ */
+export function groupDueItemsByApartment(items: EnrichedDueItem[]): EnrichedDueItem[] {
+  const byApt = new Map<string, EnrichedDueItem[]>();
+  for (const item of items) {
+    const arr = byApt.get(item.apartmentId);
+    if (arr) arr.push(item);
+    else byApt.set(item.apartmentId, [item]);
+  }
+
+  const grouped: EnrichedDueItem[] = [];
+  for (const group of byApt.values()) {
+    if (group.length === 1) {
+      grouped.push(group[0]);
+      continue;
+    }
+    const primary = group[0];
+    const distinctCores = CORE_GROUP_SHORT_ORDER.filter((cg) =>
+      group.some((x) => x.coreGroup === cg)
+    );
+    const coreNames = distinctCores.map((cg) => CORE_GROUP_SHORT_LABEL[cg]).join(' + ');
+    const hasOverdue = group.some((x) => x.bucket === 'qua_han');
+    const mergedReasonLabel =
+      distinctCores.length > 1
+        ? `${coreNames} ${hasOverdue ? 'quá hạn' : 'sắp đến hạn'}`
+        : `${CORE_GROUP_SHORT_LABEL[primary.coreGroup]} (${group.length} máy) ${hasOverdue ? 'quá hạn' : 'sắp đến hạn'}`;
+
+    grouped.push({
+      ...primary,
+      mergedCoreItems: group,
+      mergedReasonLabel,
+    });
+  }
+  return grouped;
 }
