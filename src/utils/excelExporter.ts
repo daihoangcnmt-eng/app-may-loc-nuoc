@@ -719,7 +719,12 @@ export function buildFullExportWorkbook(dataset: FullExcelExportDataset): XLSX.W
         item.diffValue,
         item.reason ? STOCK_AUDIT_REASON_LABELS[item.reason] || item.reason : '',
         item.counted ? 'Đã đếm' : 'Giữ số app',
-        item.note || audit.note || '',
+        [
+          audit.isInitialBaseline ? 'Mốc ban đầu (không tính hao hụt)' : '',
+          item.note || audit.note || '',
+        ]
+          .filter(Boolean)
+          .join(' • '),
       ]);
     }
   }

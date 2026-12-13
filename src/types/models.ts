@@ -638,6 +638,8 @@ export interface StockAudit extends SyncMeta {
   uncountedCount: number;
   concurrentMovementsCount?: number;
   concurrentSummary?: string[];
+  /** Cờ Mốc ban đầu (lần kiểm kho đầu tiên sửa số liệu cũ từ Excel): vẫn làm mốc chuẩn tính tồn nhưng KHÔNG tính vào Hao hụt theo tháng / AI nhận xét kho */
+  isInitialBaseline?: boolean;
   note?: string;
   createdAt: string;
 }

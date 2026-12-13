@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as XLSX from 'xlsx';
 import { DEFAULT_MATERIALS, DEFAULT_PACKAGES, DEFAULT_SETTINGS } from '../src/data/defaultCatalog.ts';
-import {
+import * as inventoryEngineMod from '../src/utils/inventoryEngine.ts';
+const {
   buildAuditCountSheetText,
   buildFinalizedAuditRecords,
   buildStockAuditSessionPreview,
@@ -14,7 +15,7 @@ import {
   evaluateMonthlyAuditReminder,
   isAuditLockedByOtherDevice,
   isDateBeforeAuditBaseline,
-} from '../src/utils/inventoryEngine.ts';
+} = inventoryEngineMod;
 import { computeMorningBriefing } from '../src/utils/morningBriefingEngine.ts';
 import { buildFullExportWorkbook } from '../src/utils/excelExporter.ts';
 import {
@@ -702,6 +703,106 @@ if (excelFiles.length > 0) {
   );
 } else {
   console.log('  [SKIP] Không thấy file .xlsx mẫu trong thư mục gốc.');
+}
+
+// -------------------------------------------------------------------------
+// 10. VÁ 6C.3: MỐC KIỂM KHO BAN ĐẦU KHÔNG TÍNH HAO HỤT & KHÔNG GỬI AI
+// -------------------------------------------------------------------------
+console.log('\n10. Vá 6C.3 — Mốc kiểm kho ban đầu không tính hao hụt:');
+{
+  const initialBuilt = buildFinalizedAuditRecords({
+    sessionId: '44444444-4444-4444-8444-444444444441',
+    auditDate: '2026-12-01',
+    startedAt,
+    completedAt,
+    deviceId: DEV_A,
+    deviceName: 'Samsung S20 FE',
+    preview: preview1,
+    uncountedKeptAppQty: true,
+    isInitialBaseline: true,
+  });
+
+  check(
+    'buildFinalizedAuditRecords gắn cờ isInitialBaseline=true khi người dùng chọn mốc ban đầu',
+    initialBuilt.audit.isInitialBaseline === true,
+    `isInitialBaseline=${initialBuilt.audit.isInitialBaseline}`
+  );
+
+  // Vẫn làm mốc chuẩn tính tồn bình thường
+  const snapWithInitial = computeInventorySnapshot({
+    materials: testMaterials,
+    stockMovements: [...movementsDuringAudit, ...initialBuilt.movements],
+    stockAudits: [initialBuilt.audit],
+    settings: DEFAULT_SETTINGS,
+    todayISO: '2026-12-01',
+  });
+  const thoInit = snapWithInitial.items.find((i) => i.material.id === matTho.id);
+  const roInit = snapWithInitial.items.find((i) => i.material.id === matRo.id);
+  check(
+    'Mốc ban đầu vẫn làm mốc chuẩn tính tồn bình thường (Lõi thô=5, RO=1)',
+    thoInit?.stockQty === 5 && roInit?.stockQty === 1,
+    `tho=${thoInit?.stockQty}, ro=${roInit?.stockQty}`
+  );
+
+  // KHÔNG cộng vào Hao hụt theo tháng
+  const repInitialOnly = computeMonthlyInventoryReport({
+    monthKey: '2026-12',
+    materials: testMaterials,
+    stockMovements: [...movementsDuringAudit, ...initialBuilt.movements],
+    stockAudits: [initialBuilt.audit],
+  });
+  check(
+    'Mốc ban đầu KHÔNG cộng vào Hao hụt theo tháng (monthlyShortageValue=0, monthlyShortageQty=0, monthInitialBaselineCount=1)',
+    repInitialOnly.monthlyShortageValue === 0 &&
+      repInitialOnly.monthlyShortageQty === 0 &&
+      repInitialOnly.monthAuditCount === 0 &&
+      repInitialOnly.monthInitialBaselineCount === 1,
+    `shortageVal=${repInitialOnly.monthlyShortageValue}, shortageQty=${repInitialOnly.monthlyShortageQty}, auditCount=${repInitialOnly.monthAuditCount}, initCount=${repInitialOnly.monthInitialBaselineCount}`
+  );
+
+  // KHÔNG gửi số liệu hao hụt của mốc ban đầu vào AI nhận xét kho
+  const aiLineInitialOnly =
+    typeof inventoryEngineMod.buildInventoryAiShortageLine === 'function'
+      ? inventoryEngineMod.buildInventoryAiShortageLine(repInitialOnly)
+      : 'MISSING_HELPER';
+  check(
+    'Tháng chỉ có Mốc ban đầu -> không gửi dòng hao hụt vào AI nhận xét kho',
+    aiLineInitialOnly === '',
+    `aiLine=${JSON.stringify(aiLineInitialOnly)}`
+  );
+
+  // Lần kiểm kho thứ 2 (không phải mốc ban đầu) VẪN tính hao hụt bình thường & gửi vào AI!
+  const secondAudit = {
+    ...audit1,
+    id: '44444444-4444-4444-8444-444444444442',
+    monthKey: '2026-12',
+    auditDate: '2026-12-20',
+    completedAt: '2026-12-20T09:00:00.000Z',
+    isInitialBaseline: false,
+    totalShortageQty: 1,
+    totalShortageValue: 200000,
+    totalSurplusQty: 0,
+    totalSurplusValue: 0,
+  };
+  const repWithSecond = computeMonthlyInventoryReport({
+    monthKey: '2026-12',
+    materials: testMaterials,
+    stockMovements: [...movementsDuringAudit, ...initialBuilt.movements],
+    stockAudits: [initialBuilt.audit, secondAudit],
+  });
+  const aiLineWithSecond =
+    typeof inventoryEngineMod.buildInventoryAiShortageLine === 'function'
+      ? inventoryEngineMod.buildInventoryAiShortageLine(repWithSecond)
+      : '';
+  check(
+    'Lần kiểm kho sau (không phải mốc ban đầu) tính hao hụt bình thường (200.000đ) và gửi AI',
+    repWithSecond.monthlyShortageQty === 1 &&
+      repWithSecond.monthlyShortageValue === 200000 &&
+      repWithSecond.monthAuditCount === 1 &&
+      repWithSecond.monthInitialBaselineCount === 1 &&
+      aiLineWithSecond.includes('200.000'),
+    `val=${repWithSecond.monthlyShortageValue}, aiLine=${JSON.stringify(aiLineWithSecond)}`
+  );
 }
 
 console.log(`\n=== KẾT QUẢ CHẶNG 6C.3: ${passed} ĐẠT / ${failed} THẤT BẠI ===`);

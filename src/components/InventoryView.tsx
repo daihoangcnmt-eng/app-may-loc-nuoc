@@ -40,6 +40,7 @@ import {
   updateMaterialStockConfig,
 } from '../utils/inventoryActions';
 import {
+  buildInventoryAiShortageLine,
   buildPurchaseListText,
   computeInventorySnapshot,
   computeMonthlyInventoryReport,
@@ -1334,10 +1335,11 @@ export function InventoryView({
                       materials,
                       settings,
                     });
+                    const aiShortageLine = buildInventoryAiShortageLine(monthlyReport);
                     const metricsText = [
                       `- Tổng tồn đầu kỳ: ${monthlyReport.totalOpeningQty} | Nhập trong tháng: ${monthlyReport.totalInQty} | Xuất trong tháng: ${monthlyReport.totalOutQty} | Tồn cuối kỳ: ${monthlyReport.totalClosingQty}`,
                       `- Giá trị tồn cuối kỳ: ${formatMoney(monthlyReport.totalClosingValue)}`,
-                      `- Kiểm kho trong tháng: ${monthlyReport.monthAuditCount} lần | Hao hụt theo tháng (tổng thiếu theo giá vốn): ${monthlyReport.monthlyShortageQty} món (${formatMoney(monthlyReport.monthlyShortageValue)}) | Thừa: ${monthlyReport.monthlySurplusQty} món (${formatMoney(monthlyReport.monthlySurplusValue)})`,
+                      ...(aiShortageLine ? [aiShortageLine] : []),
                       `- Vật tư dùng nhiều nhất tháng: ${topUsed || 'Chưa có'}`,
                       `- Vật tư sắp hết/hết hàng: ${lowList || 'Đang đủ hàng'}`,
                       ...(defaultCoresText ? [`- Vật tư mặc định khi thay lõi (ưu tiên giữ đủ tồn):\n${defaultCoresText}`] : []),
@@ -1448,8 +1450,10 @@ export function InventoryView({
                       monthlyReport.monthlySurplusQty > 0
                         ? ` • Thừa ${monthlyReport.monthlySurplusQty} (${formatMoney(monthlyReport.monthlySurplusValue)})`
                         : ''
-                    }`
-                  : 'Chưa có lần kiểm kho nào trong tháng này'}
+                    }${monthlyReport.monthInitialBaselineCount > 0 ? ' (đã loại trừ Mốc ban đầu)' : ''}`
+                  : monthlyReport.monthInitialBaselineCount > 0
+                    ? 'Chỉ có Mốc ban đầu (sửa số liệu cũ – không tính hao hụt)'
+                    : 'Chưa có lần kiểm kho nào trong tháng này'}
               </div>
             </div>
             <div className="shrink-0 text-right">

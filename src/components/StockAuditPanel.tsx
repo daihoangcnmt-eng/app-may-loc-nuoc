@@ -84,6 +84,7 @@ export function StockAuditPanel({
   const [filter, setFilter] = useState<AuditFilter>('all');
   const [showSummaryModal, setShowSummaryModal] = useState(false);
   const [keepUncounted, setKeepUncounted] = useState(false);
+  const [isInitialBaseline, setIsInitialBaseline] = useState(false);
   const [saving, setSaving] = useState(false);
   const [exportingSheet, setExportingSheet] = useState(false);
   const [viewingAudit, setViewingAudit] = useState<StockAudit | null>(null);
@@ -107,6 +108,7 @@ export function StockAuditPanel({
         ),
     [stockAudits]
   );
+  const hasPreviousAudit = sortedAudits.length > 0;
 
   const preview = useMemo(() => {
     if (!activeDraft) return null;
@@ -240,6 +242,7 @@ export function StockAuditPanel({
       const res = await finalizeStockAuditSession({
         draft: activeDraft,
         keepUncountedAsAppQty: keepUncounted,
+        isInitialBaseline: !hasPreviousAudit ? isInitialBaseline : false,
         note: activeDraft.note,
       });
       setShowSummaryModal(false);
@@ -623,6 +626,7 @@ export function StockAuditPanel({
                   type="button"
                   onClick={() => {
                     setKeepUncounted(false);
+                    setIsInitialBaseline(!hasPreviousAudit);
                     setShowSummaryModal(true);
                   }}
                   className="h-10 shrink-0 rounded-xl bg-white px-3.5 text-xs font-extrabold text-violet-800 active:bg-violet-50"
@@ -866,6 +870,11 @@ export function StockAuditPanel({
                             Mốc chuẩn hiện tại
                           </span>
                         )}
+                        {audit.isInitialBaseline && (
+                          <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-extrabold text-sky-800">
+                            Mốc ban đầu
+                          </span>
+                        )}
                       </div>
                       <div className="mt-1 text-xs text-slate-600">
                         {audit.discrepantCount > 0 ? (
@@ -954,6 +963,26 @@ export function StockAuditPanel({
                 </div>
               </div>
             </div>
+
+            {/* Công tắc Mốc ban đầu (chỉ hiện khi CHƯA có mốc kiểm kho nào trước đó, mặc định BẬT) */}
+            {!hasPreviousAudit && (
+              <label className="flex items-start gap-2.5 rounded-2xl border border-sky-300 bg-sky-50 p-3 text-xs text-sky-950 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isInitialBaseline}
+                  onChange={(e) => setIsInitialBaseline(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-sky-600"
+                />
+                <span>
+                  <strong className="block font-extrabold">
+                    Đây là mốc ban đầu (sửa số liệu cũ) – không tính hao hụt
+                  </strong>
+                  <span className="mt-0.5 block text-[11px] text-sky-800">
+                    Vẫn chốt làm mốc chuẩn tính tồn kho bình thường, nhưng không cộng vào Hao hụt theo tháng và không đưa vào AI nhận xét kho.
+                  </span>
+                </span>
+              </label>
+            )}
 
             {/* Món chưa đếm */}
             {preview.uncountedCount > 0 && (
@@ -1071,12 +1100,24 @@ export function StockAuditPanel({
           <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-4 pb-6 shadow-2xl sm:rounded-3xl space-y-3.5">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <span className="rounded-lg bg-violet-100 px-2 py-0.5 text-xs font-extrabold text-violet-800">
-                  Kiểm kho • {formatDateVN(viewingAudit.auditDate)}
-                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="rounded-lg bg-violet-100 px-2 py-0.5 text-xs font-extrabold text-violet-800">
+                    Kiểm kho • {formatDateVN(viewingAudit.auditDate)}
+                  </span>
+                  {viewingAudit.isInitialBaseline && (
+                    <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-extrabold text-sky-800">
+                      Mốc ban đầu
+                    </span>
+                  )}
+                </div>
                 <h3 className="mt-1 text-base font-extrabold text-slate-900">
                   Chốt lúc {formatDateTimeVN(viewingAudit.completedAt)}
                 </h3>
+                {viewingAudit.isInitialBaseline && (
+                  <p className="text-[11px] font-semibold text-sky-700">
+                    Mốc ban đầu — không tính vào Hao hụt theo tháng
+                  </p>
+                )}
                 {viewingAudit.deviceName && (
                   <p className="text-[11px] text-slate-500">Thiết bị: {viewingAudit.deviceName}</p>
                 )}

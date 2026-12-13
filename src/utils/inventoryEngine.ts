@@ -16,7 +16,7 @@ import type {
 } from '../types/models.ts';
 import { resolveDefaultMaterialForCoreGroup } from './defaultCoreMaterials.ts';
 import { addDaysISO, diffDaysISO } from './dueEngine.ts';
-import { MATERIAL_GROUP_LABELS } from './format.ts';
+import { formatMoney, MATERIAL_GROUP_LABELS } from './format.ts';
 import { newUUID } from './uuid.ts';
 
 export const STOCK_MOVEMENT_LABELS: Record<StockMovementType, string> = {
@@ -780,12 +780,15 @@ export interface MonthlyInventoryReport {
   totalInValue: number;
   totalOutValue: number;
   totalClosingValue: number;
-  /** Chặng 6C.3: Hao hụt kiểm kho theo tháng (tổng giá trị thiếu theo giá vốn) */
+  /** Chặng 6C.3: Hao hụt kiểm kho theo tháng (tổng giá trị thiếu theo giá vốn — KHÔNG tính mốc ban đầu) */
   monthlyShortageQty: number;
   monthlyShortageValue: number;
   monthlySurplusQty: number;
   monthlySurplusValue: number;
+  /** Số lần kiểm kho định kỳ (có tính hao hụt) trong tháng */
   monthAuditCount: number;
+  /** Số lần kiểm kho được gắn cờ Mốc ban đầu trong tháng (không tính vào hao hụt) */
+  monthInitialBaselineCount: number;
 }
 
 export function computeMonthlyInventoryReport(params: {
@@ -898,13 +901,21 @@ export function computeMonthlyInventoryReport(params: {
     .sort((a, b) => b.jobOutQty - a.jobOutQty)
     .slice(0, 5);
 
-  const monthAudits = (params.stockAudits ?? []).filter(
+  const monthAuditsAll = (params.stockAudits ?? []).filter(
     (a) => !a.deleted && (a.monthKey === monthKey || (a.auditDate || '').startsWith(monthKey))
   );
-  const monthlyShortageQty = monthAudits.reduce((s, a) => s + (a.totalShortageQty || 0), 0);
-  const monthlyShortageValue = monthAudits.reduce((s, a) => s + (a.totalShortageValue || 0), 0);
-  const monthlySurplusQty = monthAudits.reduce((s, a) => s + (a.totalSurplusQty || 0), 0);
-  const monthlySurplusValue = monthAudits.reduce((s, a) => s + (a.totalSurplusValue || 0), 0);
+  const monthAuditsForLoss = monthAuditsAll.filter((a) => !a.isInitialBaseline);
+  const monthInitialBaselineCount = monthAuditsAll.length - monthAuditsForLoss.length;
+  const monthlyShortageQty = monthAuditsForLoss.reduce((s, a) => s + (a.totalShortageQty || 0), 0);
+  const monthlyShortageValue = monthAuditsForLoss.reduce(
+    (s, a) => s + (a.totalShortageValue || 0),
+    0
+  );
+  const monthlySurplusQty = monthAuditsForLoss.reduce((s, a) => s + (a.totalSurplusQty || 0), 0);
+  const monthlySurplusValue = monthAuditsForLoss.reduce(
+    (s, a) => s + (a.totalSurplusValue || 0),
+    0
+  );
 
   return {
     monthKey,
@@ -921,8 +932,27 @@ export function computeMonthlyInventoryReport(params: {
     monthlyShortageValue,
     monthlySurplusQty,
     monthlySurplusValue,
-    monthAuditCount: monthAudits.length,
+    monthAuditCount: monthAuditsForLoss.length,
+    monthInitialBaselineCount,
   };
+}
+
+/**
+ * Tạo dòng số liệu hao hụt kiểm kho để gửi vào AI nhận xét báo cáo kho tháng.
+ * Nếu tháng chưa có lần kiểm kho định kỳ (hoặc chỉ có Mốc ban đầu không tính hao hụt) -> trả về '' (không gửi AI).
+ */
+export function buildInventoryAiShortageLine(
+  report: Pick<
+    MonthlyInventoryReport,
+    | 'monthAuditCount'
+    | 'monthlyShortageQty'
+    | 'monthlyShortageValue'
+    | 'monthlySurplusQty'
+    | 'monthlySurplusValue'
+  >
+): string {
+  if (!report.monthAuditCount || report.monthAuditCount <= 0) return '';
+  return `- Kiểm kho trong tháng: ${report.monthAuditCount} lần | Hao hụt theo tháng (tổng thiếu theo giá vốn): ${report.monthlyShortageQty} món (${formatMoney(report.monthlyShortageValue)}) | Thừa: ${report.monthlySurplusQty} món (${formatMoney(report.monthlySurplusValue)})`;
 }
 
 // =========================================================================
@@ -1094,6 +1124,7 @@ export function buildFinalizedAuditRecords(params: {
   note?: string;
   preview: AuditSessionPreview;
   uncountedKeptAppQty: boolean;
+  isInitialBaseline?: boolean;
   existingAuditMovements?: StockMovement[];
 }): { audit: StockAudit; movements: StockMovement[] } {
   const {
@@ -1106,6 +1137,7 @@ export function buildFinalizedAuditRecords(params: {
     note,
     preview,
     uncountedKeptAppQty,
+    isInitialBaseline,
     existingAuditMovements = [],
   } = params;
 
@@ -1133,6 +1165,7 @@ export function buildFinalizedAuditRecords(params: {
     uncountedCount: preview.uncountedCount,
     concurrentMovementsCount: preview.concurrentMovements.length,
     concurrentSummary: preview.concurrentSummary.length > 0 ? preview.concurrentSummary : undefined,
+    ...(isInitialBaseline ? { isInitialBaseline: true } : {}),
     note: note?.trim() || undefined,
     createdAt: completedAt,
     updatedAt: completedAt,

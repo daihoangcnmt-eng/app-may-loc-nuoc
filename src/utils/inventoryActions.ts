@@ -450,6 +450,7 @@ export async function cancelAuditSessionDraft(): Promise<void> {
 export async function finalizeStockAuditSession(params: {
   draft: StockAuditDraft;
   keepUncountedAsAppQty: boolean;
+  isInitialBaseline?: boolean;
   note?: string;
 }): Promise<{
   audit: StockAudit;
@@ -514,6 +515,7 @@ export async function finalizeStockAuditSession(params: {
     note: params.note ?? params.draft.note,
     preview,
     uncountedKeptAppQty: params.keepUncountedAsAppQty && preview.uncountedCount > 0,
+    isInitialBaseline: params.isInitialBaseline,
     existingAuditMovements,
   });
 
