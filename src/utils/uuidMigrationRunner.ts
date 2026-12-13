@@ -26,6 +26,7 @@ export async function readAllSyncTables(): Promise<SyncTablesDataset> {
     notebook,
     inventory,
     stockMovements,
+    stockAudits,
     purchaseReceipts,
     materialAliases,
     machineProducts,
@@ -49,6 +50,7 @@ export async function readAllSyncTables(): Promise<SyncTablesDataset> {
     db.notebook.toArray(),
     db.inventory.toArray(),
     db.stockMovements.toArray(),
+    db.stockAudits.toArray(),
     db.purchaseReceipts.toArray(),
     db.materialAliases.toArray(),
     db.machineProducts.toArray(),
@@ -74,6 +76,7 @@ export async function readAllSyncTables(): Promise<SyncTablesDataset> {
     notebook,
     inventory,
     stockMovements,
+    stockAudits,
     purchaseReceipts,
     materialAliases,
     machineProducts,
@@ -110,7 +113,8 @@ export async function ensureUuidMigrationOnDevice(options?: {
         !existingSettings!.stage6bBackedUpAt ||
         !existingSettings!.stage6b1BackedUpAt ||
         !existingSettings!.stage6b2BackedUpAt ||
-        !existingSettings!.stage6c2BackedUpAt);
+        !existingSettings!.stage6c2BackedUpAt ||
+        !existingSettings!.stage6c3BackedUpAt);
     if (
       existingSettings &&
       needsUpgradeBackup &&
@@ -130,7 +134,8 @@ export async function ensureUuidMigrationOnDevice(options?: {
         stage6bBackedUpAt: existingSettings.stage6bBackedUpAt || nowISO,
         stage6b1BackedUpAt: existingSettings.stage6b1BackedUpAt || nowISO,
         stage6b2BackedUpAt: existingSettings.stage6b2BackedUpAt || nowISO,
-        stage6c2BackedUpAt: nowISO,
+        stage6c2BackedUpAt: existingSettings.stage6c2BackedUpAt || nowISO,
+        stage6c3BackedUpAt: nowISO,
         ...(!existingSettings.uuidMigratedAt ? { uuidMigratedAt: nowISO } : {}),
       });
     } else if (
@@ -141,7 +146,8 @@ export async function ensureUuidMigrationOnDevice(options?: {
         !existingSettings.stage6bBackedUpAt ||
         !existingSettings.stage6b1BackedUpAt ||
         !existingSettings.stage6b2BackedUpAt ||
-        !existingSettings.stage6c2BackedUpAt)
+        !existingSettings.stage6c2BackedUpAt ||
+        !existingSettings.stage6c3BackedUpAt)
     ) {
       await db.settings.update('main', {
         uuidMigratedAt: existingSettings.uuidMigratedAt || nowISO,
@@ -151,7 +157,8 @@ export async function ensureUuidMigrationOnDevice(options?: {
         stage6bBackedUpAt: existingSettings.stage6bBackedUpAt || nowISO,
         stage6b1BackedUpAt: existingSettings.stage6b1BackedUpAt || nowISO,
         stage6b2BackedUpAt: existingSettings.stage6b2BackedUpAt || nowISO,
-        stage6c2BackedUpAt: nowISO,
+        stage6c2BackedUpAt: existingSettings.stage6c2BackedUpAt || nowISO,
+        stage6c3BackedUpAt: nowISO,
       });
     }
 

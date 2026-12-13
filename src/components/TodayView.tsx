@@ -75,6 +75,7 @@ import { BatchReminderModal } from './BatchReminderModal';
 import { performBackupNow, type BackupNowResult } from '../utils/driveBackup';
 import { isBackupReminderDue } from '../utils/driveBackupLogic';
 import { buildPurchaseListText, computeInventorySnapshot } from '../utils/inventoryEngine';
+import { snoozeMonthlyAuditReminderOneDay } from '../utils/inventoryActions';
 import { signInAndEnableSync } from '../utils/syncEngine';
 import { getAiAvailability } from '../ai/aiActions';
 import { getMachinesNeedingRoCheck } from '../utils/tdsEngine';
@@ -147,6 +148,7 @@ export function TodayView({
   const packages = useLiveQuery(() => db.packages.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
   const materials = useLiveQuery(() => db.materials.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
   const stockMovements = useLiveQuery(() => db.stockMovements.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
+  const stockAudits = useLiveQuery(() => db.stockAudits.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
   const inventory = useLiveQuery(() => db.inventory.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
   const referrers = useLiveQuery(() => db.referrers.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
   const aiPeriodicRuns = useLiveQuery(() => db.aiPeriodicRuns.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
@@ -237,15 +239,15 @@ export function TodayView({
       computeInventorySnapshot({
         materials,
         stockMovements,
+        stockAudits,
         inventory,
         jobs,
         packages,
         settings,
         todayISO: today,
       }),
-    [materials, stockMovements, inventory, jobs, packages, settings, today]
+    [materials, stockMovements, stockAudits, inventory, jobs, packages, settings, today]
   );
-  const currentMonthKey = today.slice(0, 7);
   const tdsAlerts = useMemo(
     () =>
       getMachinesNeedingRoCheck({
@@ -269,18 +271,21 @@ export function TodayView({
         materials,
         packages,
         stockMovements,
+        stockAudits,
         inventory,
         referrers,
         reminderCycles,
         aiPeriodicRuns,
         settings,
       }),
-    [today, apartments, machines, contacts, jobs, materials, packages, stockMovements, inventory, referrers, reminderCycles, aiPeriodicRuns, settings]
+    [today, apartments, machines, contacts, jobs, materials, packages, stockMovements, stockAudits, inventory, referrers, reminderCycles, aiPeriodicRuns, settings]
   );
-  const showMonthlyAuditReminder =
-    !isEmptyDB &&
-    today.endsWith('-01') &&
-    settings.inventoryAuditDismissedMonth !== currentMonthKey;
+  const showMonthlyAuditReminder = !isEmptyDB && morningBriefing.auditReminder.show;
+
+  async function handleSnoozeAuditReminder() {
+    const until = await snoozeMonthlyAuditReminderOneDay(today);
+    onNotify(`Đã hoãn nhắc kiểm kho đến ngày ${formatDateVN(until)}.`);
+  }
   const backupDue =
     !isEmptyDB &&
     isBackupReminderDue({
@@ -826,6 +831,8 @@ export function TodayView({
           onOpenCareList={onOpenCareList}
           onOpenReceivables={onOpenReceivables}
           onOpenInventory={() => onOpenInventory('stock')}
+          onOpenInventoryAudit={() => onOpenInventory('audit')}
+          onSnoozeAuditReminder={() => void handleSnoozeAuditReminder()}
           onOpenReferrers={onOpenReferrers}
           onOpenStats={onOpenStats}
           onScrollToDue={() => {
@@ -1006,17 +1013,41 @@ export function TodayView({
         </section>
       )}
 
-      {/* Nhắc kiểm kho đầu tháng (ngày 1 hàng tháng) */}
+      {/* Nhắc kiểm kho đầu tháng / Chưa có mốc kiểm kho (Chặng 6C.3) */}
       {showMonthlyAuditReminder && (
-        <section className="rounded-3xl border border-violet-200 bg-violet-50 p-4 shadow-xs space-y-2.5">
+        <section
+          className={`rounded-3xl border p-4 shadow-xs space-y-2.5 ${
+            morningBriefing.auditReminder.kind === 'no_baseline'
+              ? 'border-amber-300 bg-amber-50'
+              : 'border-violet-200 bg-violet-50'
+          }`}
+        >
           <div className="flex items-start gap-2.5">
-            <ClipboardCheck className="mt-0.5 h-5 w-5 shrink-0 text-violet-600" />
+            <ClipboardCheck
+              className={`mt-0.5 h-5 w-5 shrink-0 ${
+                morningBriefing.auditReminder.kind === 'no_baseline'
+                  ? 'text-amber-600'
+                  : 'text-violet-600'
+              }`}
+            />
             <div>
-              <div className="text-sm font-extrabold text-violet-950">
-                Đầu tháng — Nhắc kiểm kho vật tư
+              <div
+                className={`text-sm font-extrabold ${
+                  morningBriefing.auditReminder.kind === 'no_baseline'
+                    ? 'text-amber-950'
+                    : 'text-violet-950'
+                }`}
+              >
+                {morningBriefing.auditReminder.title}
               </div>
-              <p className="mt-0.5 text-xs text-violet-900">
-                Đối chiếu nhanh số lượng lõi thực tế để sổ kho luôn chính xác.
+              <p
+                className={`mt-0.5 text-xs ${
+                  morningBriefing.auditReminder.kind === 'no_baseline'
+                    ? 'text-amber-900'
+                    : 'text-violet-900'
+                }`}
+              >
+                {morningBriefing.auditReminder.subtitle}
               </p>
             </div>
           </div>
@@ -1030,18 +1061,10 @@ export function TodayView({
             </button>
             <button
               type="button"
-              onClick={async () => {
-                await db.settings.put({
-                  ...DEFAULT_SETTINGS,
-                  ...settings,
-                  id: 'main',
-                  inventoryAuditDismissedMonth: currentMonthKey,
-                });
-                onNotify('Đã ẩn nhắc kiểm kho tháng này.');
-              }}
-              className="h-10 rounded-xl border border-violet-200 bg-white text-xs font-bold text-violet-800"
+              onClick={() => void handleSnoozeAuditReminder()}
+              className="h-10 rounded-xl border border-violet-200 bg-white text-xs font-bold text-violet-800 active:bg-violet-100"
             >
-              Để sau
+              Hoãn 1 ngày
             </button>
           </div>
         </section>

@@ -10,11 +10,16 @@ import type {
   Referrer,
   ReminderCycle,
   ServicePackage,
+  StockAudit,
   StockMovement,
 } from '../types/models.ts';
 import { shouldRunPeriodicAiTask } from '../ai/aiLogs.ts';
 import { addDaysISO, computeTodayDashboard } from './dueEngine.ts';
-import { computeInventorySnapshot } from './inventoryEngine.ts';
+import {
+  computeInventorySnapshot,
+  evaluateMonthlyAuditReminder,
+  type MonthlyAuditReminderStatus,
+} from './inventoryEngine.ts';
 import { computeDailyPackingList } from './packingEngine.ts';
 import { computeReceivablesSummary } from './paymentEngine.ts';
 import { summarizeReferrers } from './statsEngine.ts';
@@ -40,6 +45,8 @@ export interface MorningBriefingData {
   yesterdayProfit: number;
   unpaidCommissionAmount: number;
   unpaidCommissionReferrersCount: number;
+  /** Chặng 6C.3: Nhắc kiểm kho đầu tháng / chưa có mốc kiểm kho */
+  auditReminder: MonthlyAuditReminderStatus;
   /** Bản ghi định kỳ của ngày hôm nay nếu máy này hoặc máy kia đã gọi AI rồi */
   existingAiRun?: AiPeriodicRun;
 }
@@ -61,6 +68,7 @@ export function computeMorningBriefing(params: {
   materials: Material[];
   packages: ServicePackage[];
   stockMovements: StockMovement[];
+  stockAudits?: StockAudit[];
   inventory: InventoryItem[];
   referrers: Referrer[];
   reminderCycles: ReminderCycle[];
@@ -88,6 +96,7 @@ export function computeMorningBriefing(params: {
     materials: params.materials,
     packages: params.packages,
     stockMovements: params.stockMovements,
+    stockAudits: params.stockAudits,
     inventory: params.inventory,
     reminderCycles: params.reminderCycles,
     settings: params.settings,
@@ -110,9 +119,16 @@ export function computeMorningBriefing(params: {
   const invSnap = computeInventorySnapshot({
     materials: params.materials,
     stockMovements: params.stockMovements,
+    stockAudits: params.stockAudits,
     inventory: params.inventory,
     jobs: params.jobs,
     packages: params.packages,
+    settings: params.settings,
+    todayISO,
+  });
+
+  const auditReminder = evaluateMonthlyAuditReminder({
+    stockAudits: params.stockAudits,
     settings: params.settings,
     todayISO,
   });
@@ -169,6 +185,7 @@ export function computeMorningBriefing(params: {
     unpaidCommissionAmount: refOverview.totalUnpaid,
     unpaidCommissionReferrersCount: refOverview.summaries.filter((s) => s.unpaidCommission > 0)
       .length,
+    auditReminder,
     existingAiRun,
   };
 }

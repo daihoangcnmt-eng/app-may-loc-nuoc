@@ -620,8 +620,8 @@ console.log('\n=== 5. Schema Dexie v13 / Sync v4 & Bảo toàn Excel cũ 92 vi�
   const backfillNotSynced = !syncedBlock.includes('backfillDrafts');
 
   check(
-    'Đã nâng Dexie v13 (bảng backfillDrafts cục bộ KHÔNG đồng bộ) và nâng CURRENT_SYNC_SCHEMA_VERSION = 4',
-    hasV13 && backfillNotSynced && CURRENT_SYNC_SCHEMA_VERSION === 4
+    'Đã nâng Dexie v13 (bảng backfillDrafts cục bộ KHÔNG đồng bộ) và nâng CURRENT_SYNC_SCHEMA_VERSION >= 4 (6C.2 = 4, 6C.3 = 5)',
+    hasV13 && backfillNotSynced && CURRENT_SYNC_SCHEMA_VERSION >= 4
   );
 
   const xlsxPath = path.resolve(process.cwd(), 'QUẢN LÝ CÔNG VIỆC KINH DOANH MÁY LỌC NƯỚC.xlsx');

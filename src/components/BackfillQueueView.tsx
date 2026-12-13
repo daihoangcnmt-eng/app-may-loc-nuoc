@@ -77,6 +77,7 @@ import {
   todayISO,
 } from '../utils/format';
 import { reconcileJobStock } from '../utils/inventoryActions';
+import { getLatestStockAudit, isDateBeforeAuditBaseline } from '../utils/inventoryEngine';
 import { PAYMENT_STATUS_LABELS } from '../utils/paymentEngine';
 import { compressImageFile, compressImageForAI } from '../utils/photoUtils';
 import { getLocalDeviceId, newUUID } from '../utils/uuid';
@@ -130,6 +131,9 @@ export function BackfillQueueView({
 }: BackfillQueueViewProps) {
   const drafts =
     useLiveQuery(() => db.backfillDrafts.toArray(), []) ?? [];
+  const stockAudits =
+    useLiveQuery(() => db.stockAudits.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const latestStockAudit = useMemo(() => getLatestStockAudit(stockAudits), [stockAudits]);
   const apartments =
     useLiveQuery(() => db.apartments.filter((x) => !x.deleted).toArray(), []) ?? [];
   const machines =
@@ -841,10 +845,13 @@ export function BackfillQueueView({
         });
 
         // Chỉ trừ kho cho những việc người dùng CHỦ ĐỘNG bật công tắc "Trừ kho"
+        // (nếu ngày việc < mốc kiểm kho gần nhất thì reconcileJobStock tự bỏ qua không đổi tồn)
         for (const job of createdJobs) {
           if (job.inventoryTracked) {
-            await reconcileJobStock({ job });
-            deductedInventoryCount++;
+            const res = await reconcileJobStock({ job });
+            if (!res.blockedByAuditBaseline) {
+              deductedInventoryCount++;
+            }
           }
         }
       } else if (updatedDrafts.length > 0) {
@@ -1587,6 +1594,11 @@ export function BackfillQueueView({
                           {PAYMENT_STATUS_LABELS[draft.paymentStatus]}
                           {draft.deductInventory ? ' • Có trừ kho' : ' • Không trừ kho'}
                         </span>
+                        {isDateBeforeAuditBaseline(draft.dateISO, latestStockAudit) && (
+                          <span className="rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                            Trước kỳ kiểm kho – không ảnh hưởng tồn
+                          </span>
+                        )}
                       </div>
                     </div>
                   );
@@ -1980,6 +1992,11 @@ export function BackfillQueueView({
                   className="h-5 w-5 accent-sky-600"
                 />
               </label>
+              {isDateBeforeAuditBaseline(editingDraft.dateISO, latestStockAudit) && latestStockAudit && (
+                <p className="text-[11px] font-bold text-amber-800">
+                  Trước kỳ kiểm kho ({formatDateVN(latestStockAudit.auditDate)}) – không ảnh hưởng tồn dù bật Trừ kho.
+                </p>
+              )}
               {editingDraft.photos.length > 0 && (
                 <label className="flex items-center justify-between gap-2 font-bold text-slate-700">
                   <span>Đính kèm tối đa 2 ảnh (nén ≤300KB)</span>

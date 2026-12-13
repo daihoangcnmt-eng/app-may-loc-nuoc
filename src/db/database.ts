@@ -22,6 +22,8 @@ import type {
   Referrer,
   ReminderCycle,
   ServicePackage,
+  StockAudit,
+  StockAuditDraft,
   StockMovement,
   TroubleshootingLog,
 } from '../types/models';
@@ -78,6 +80,7 @@ export const SYNCED_TABLE_NAMES = [
   'notebook',
   'inventory',
   'stockMovements',
+  'stockAudits',
   'purchaseReceipts',
   'materialAliases',
   'machineProducts',
@@ -105,6 +108,7 @@ export class WaterPurifierDB extends Dexie {
   notebook!: EntityTable<NotebookEntry, 'id'>;
   inventory!: EntityTable<InventoryItem, 'id'>;
   stockMovements!: EntityTable<StockMovement, 'id'>;
+  stockAudits!: EntityTable<StockAudit, 'id'>;
   purchaseReceipts!: EntityTable<PurchaseReceipt, 'id'>;
   materialAliases!: EntityTable<MaterialAlias, 'id'>;
   machineProducts!: EntityTable<MachineProduct, 'id'>;
@@ -117,6 +121,8 @@ export class WaterPurifierDB extends Dexie {
   mergeCandidates!: EntityTable<MergeCandidate, 'id'>;
   /** Hàng chờ Nhập bù việc cũ — CHỈ lưu cục bộ trên máy đang nhập, KHÔNG đồng bộ (Chặng 6C.2) */
   backfillDrafts!: EntityTable<BackfillDraft, 'id'>;
+  /** Nháp phiên kiểm kho đang đếm dở — CHỈ lưu cục bộ trên máy đang đếm, KHÔNG đồng bộ (Chặng 6C.3) */
+  stockAuditDrafts!: EntityTable<StockAuditDraft, 'id'>;
   settings!: EntityTable<AppSettings, 'id'>;
 
   constructor(dbName = 'MayLocNuocOfflineDB') {
@@ -402,6 +408,37 @@ export class WaterPurifierDB extends Dexie {
       reminderCycles: 'id, machineId, apartmentId, coreGroup, forDueDate, updatedAt',
       mergeCandidates: 'id, normalizedKey, resolved, updatedAt',
       backfillDrafts: 'id, dateISO, status, updatedAt',
+      settings: 'id',
+    });
+
+    // Version 14: giữ nguyên toàn bộ dữ liệu cũ, thêm bảng stockAudits (đồng bộ 2 máy),
+    // chỉ mục auditId trên stockMovements và bảng cục bộ stockAuditDrafts (KHÔNG đồng bộ) — Chặng 6C.3
+    this.version(14).stores({
+      apartments: 'id, project, normalizedUnitCode, ownerContactId, currentTenantContactId, updatedAt',
+      machines: 'id, apartmentId, brand, machineType, updatedAt',
+      contacts: 'id, name, phone, zaloName, role, source, referrerId, updatedAt',
+      jobs: 'id, apartmentId, machineId, contactId, status, paymentStatus, contactDate, executionDate, scheduledDate, referrerId, commissionStatus, updatedAt',
+      jobPhotos: 'id, jobId, machineId, apartmentId, category, takenAt, updatedAt',
+      materials: 'id, name, group, active, updatedAt',
+      packages: 'id, name, targetRole, isFullSet, active, updatedAt',
+      referrers: 'id, name, phone, updatedAt',
+      templates: 'id, key, updatedAt',
+      notebook: 'id, updatedAt',
+      inventory: 'id, name, materialId, updatedAt',
+      stockMovements: 'id, materialId, type, date, jobId, receiptId, auditId, updatedAt',
+      stockAudits: 'id, monthKey, auditDate, completedAt, updatedAt',
+      purchaseReceipts: 'id, date, supplier, updatedAt',
+      materialAliases: 'id, aliasKey, materialId, updatedAt',
+      machineProducts: 'id, brand, model, machineType, status, updatedAt',
+      aiLearningExamples: 'id, feature, createdAt, updatedAt',
+      aiPeriodicRuns: 'id, feature, periodKey, updatedAt',
+      troubleshootingLogs: 'id, jobId, machineId, apartmentId, date, updatedAt',
+      bankReceiptFingerprints: 'id, referenceCode, imageHash, amount, updatedAt',
+      dailyBatchSendCounts: 'id, dateISO, deviceId, updatedAt',
+      reminderCycles: 'id, machineId, apartmentId, coreGroup, forDueDate, updatedAt',
+      mergeCandidates: 'id, normalizedKey, resolved, updatedAt',
+      backfillDrafts: 'id, dateISO, status, updatedAt',
+      stockAuditDrafts: 'id, sessionId, updatedAt',
       settings: 'id',
     });
 

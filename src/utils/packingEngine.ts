@@ -7,6 +7,7 @@ import type {
   Material,
   ReminderCycle,
   ServicePackage,
+  StockAudit,
   StockMovement,
 } from '../types/models.ts';
 import { resolveDefaultMaterialForCoreGroup } from './defaultCoreMaterials.ts';
@@ -80,6 +81,7 @@ export function computeDailyPackingList(params: {
   materials: Material[];
   packages: ServicePackage[];
   stockMovements: StockMovement[];
+  stockAudits?: StockAudit[];
   inventory: InventoryItem[];
   reminderCycles?: ReminderCycle[];
   settings: AppSettings;
@@ -92,6 +94,7 @@ export function computeDailyPackingList(params: {
   const stockSnap = computeInventorySnapshot({
     materials: params.materials,
     stockMovements: params.stockMovements,
+    stockAudits: params.stockAudits,
     inventory: params.inventory,
     settings: params.settings,
     todayISO: params.dateISO,

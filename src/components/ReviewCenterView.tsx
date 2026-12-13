@@ -99,6 +99,8 @@ export function ReviewCenterView({
     useLiveQuery(() => db.materials.filter((x) => !x.deleted).toArray(), []) ?? [];
   const stockMovements =
     useLiveQuery(() => db.stockMovements.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const stockAudits =
+    useLiveQuery(() => db.stockAudits.filter((x) => !x.deleted).toArray(), []) ?? [];
   const inventory =
     useLiveQuery(() => db.inventory.filter((x) => !x.deleted).toArray(), []) ?? [];
   const machineProducts =
@@ -122,11 +124,12 @@ export function ReviewCenterView({
       computeInventorySnapshot({
         materials,
         stockMovements,
+        stockAudits,
         inventory,
         settings,
         todayISO: todayISO(),
       }).negativeItems,
-    [materials, stockMovements, inventory, settings]
+    [materials, stockMovements, stockAudits, inventory, settings]
   );
 
   const missingDealerMachineProducts = useMemo(

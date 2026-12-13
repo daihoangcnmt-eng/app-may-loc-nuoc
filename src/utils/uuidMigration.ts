@@ -19,6 +19,7 @@ import type {
   Referrer,
   ReminderCycle,
   ServicePackage,
+  StockAudit,
   StockMovement,
   TroubleshootingLog,
 } from '../types/models.ts';
@@ -42,6 +43,7 @@ export interface SyncTablesDataset {
   notebook: NotebookEntry[];
   inventory: InventoryItem[];
   stockMovements: StockMovement[];
+  stockAudits?: StockAudit[];
   purchaseReceipts?: PurchaseReceipt[];
   materialAliases?: MaterialAlias[];
   machineProducts?: MachineProduct[];
@@ -319,6 +321,7 @@ export function migrateDatasetToUUIDs(
     notebook,
     inventory,
     stockMovements,
+    stockAudits: (input.stockAudits ?? []).map((a) => stamp({ ...a }, false)),
     purchaseReceipts: (input.purchaseReceipts ?? []).map((r) => stamp({ ...r }, false)),
     materialAliases: (input.materialAliases ?? []).map((a) => stamp({ ...a }, false)),
     machineProducts: (input.machineProducts ?? []).map((p) => stamp({ ...p }, false)),

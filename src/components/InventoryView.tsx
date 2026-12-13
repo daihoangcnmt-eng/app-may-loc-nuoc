@@ -35,7 +35,6 @@ import {
   todayISO,
 } from '../utils/format';
 import {
-  applyStockAuditAdjustments,
   createManualPurchaseReceipt,
   softDeletePurchaseReceipt,
   updateMaterialStockConfig,
@@ -45,6 +44,8 @@ import {
   computeInventorySnapshot,
   computeMonthlyInventoryReport,
   getMovementSignedDelta,
+  isDateBeforeAuditBaseline,
+  isMovementAfterAuditBaseline,
   STOCK_MOVEMENT_LABELS,
   type MaterialInventorySummary,
 } from '../utils/inventoryEngine';
@@ -55,6 +56,7 @@ import { stripVietnameseAccents } from '../utils/templatesNotebookLogic';
 import { getAiAvailability, runReportCommentaryAI } from '../ai/aiActions';
 import { formatDefaultCoreMaterialsForPrompt } from '../utils/defaultCoreMaterials';
 import type { ReportCommentaryResult } from '../ai/schemas';
+import { StockAuditPanel } from './StockAuditPanel';
 import type { QuickJobPrefill } from './TodayView';
 
 export type InventorySubTab = 'stock' | 'purchase' | 'audit' | 'report';
@@ -94,6 +96,8 @@ export function InventoryView({
     useLiveQuery(() => db.materials.filter((m) => !m.deleted).toArray(), []) ?? [];
   const stockMovements =
     useLiveQuery(() => db.stockMovements.filter((m) => !m.deleted).toArray(), []) ?? [];
+  const stockAudits =
+    useLiveQuery(() => db.stockAudits.filter((a) => !a.deleted).toArray(), []) ?? [];
   const inventory =
     useLiveQuery(() => db.inventory.filter((i) => !i.deleted).toArray(), []) ?? [];
   const purchaseReceipts =
@@ -130,13 +134,8 @@ export function InventoryView({
   ]);
   const [savingReceipt, setSavingReceipt] = useState(false);
 
-  // Stock audit state
-  const [auditDate, setAuditDate] = useState(today);
-  const [auditReason, setAuditReason] = useState('Kiểm kho thực tế');
-  const [auditSearch, setAuditSearch] = useState('');
-  const [auditOnlyTracked, setAuditOnlyTracked] = useState(true);
-  const [auditCounts, setAuditCounts] = useState<Record<string, string>>({});
-  const [savingAudit, setSavingAudit] = useState(false);
+  // Stock audit sub-mode ('session' | 'history')
+  const [auditSubMode, setAuditSubMode] = useState<'session' | 'history'>('session');
 
   // Monthly report state
   const [reportMonth, setReportMonth] = useState(() => today.slice(0, 7));
@@ -150,13 +149,14 @@ export function InventoryView({
       computeInventorySnapshot({
         materials,
         stockMovements,
+        stockAudits,
         inventory,
         jobs,
         packages,
         settings,
         todayISO: today,
       }),
-    [materials, stockMovements, inventory, jobs, packages, settings, today]
+    [materials, stockMovements, stockAudits, inventory, jobs, packages, settings, today]
   );
 
   const monthlyReport = useMemo(
@@ -165,10 +165,13 @@ export function InventoryView({
         monthKey: reportMonth,
         materials,
         stockMovements,
+        stockAudits,
         inventory,
       }),
-    [reportMonth, materials, stockMovements, inventory]
+    [reportMonth, materials, stockMovements, stockAudits, inventory]
   );
+
+  const receiptBeforeAudit = isDateBeforeAuditBaseline(receiptDate || today, snapshot.latestAudit);
 
   const summaryByMatId = useMemo(
     () => new Map(snapshot.items.map((it) => [it.material.id, it])),
@@ -340,7 +343,9 @@ export function InventoryView({
       setDraftLines([{ key: `line-${Date.now()}`, materialId: '', quantity: '1', unitCost: '' }]);
       setReceiptNote('');
       onNotify(
-        `Đã lưu phiếu nhập (${res.movementsCount} dòng • ${formatMoney(res.receipt.totalAmount)}) và tự tính lại giá vốn bình quân!`
+        res.beforeAuditBaseline
+          ? `Đã lưu phiếu nhập (${res.movementsCount} dòng • ${formatMoney(res.receipt.totalAmount)}). Lưu ý: Trước kỳ kiểm kho – không ảnh hưởng tồn hiện tại.`
+          : `Đã lưu phiếu nhập (${res.movementsCount} dòng • ${formatMoney(res.receipt.totalAmount)}) và tự tính lại giá vốn bình quân!`
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Không thể lưu phiếu nhập kho.');
@@ -350,82 +355,22 @@ export function InventoryView({
   }
 
   async function handleDeleteReceipt(receipt: PurchaseReceipt) {
+    const beforeAudit = isDateBeforeAuditBaseline(receipt.date, snapshot.latestAudit);
     const ok = window.confirm(
-      `Xóa phiếu nhập ngày ${formatDateVN(receipt.date)} (${formatMoney(receipt.totalAmount)})?\n\nToàn bộ số lượng đã nhập của phiếu này sẽ bị rút khỏi tồn kho và đồng bộ sang máy kia.`
+      `Xóa phiếu nhập ngày ${formatDateVN(receipt.date)} (${formatMoney(receipt.totalAmount)})?\n\n${
+        beforeAudit
+          ? 'Phiếu này nằm trước kỳ kiểm kho gần nhất nên không ảnh hưởng tồn hiện tại.'
+          : 'Toàn bộ số lượng đã nhập của phiếu này sẽ bị rút khỏi tồn kho và đồng bộ sang máy kia.'
+      }`
     );
     if (!ok) return;
-    await softDeletePurchaseReceipt(receipt.id);
+    const res = await softDeletePurchaseReceipt(receipt.id);
     setViewingReceipt(null);
-    onNotify('Đã xóa phiếu nhập kho và cập nhật lại tồn kho.');
-  }
-
-  const auditVisibleItems = useMemo(() => {
-    const hasTracked = snapshot.items.some((i) => i.isTrackedInStock);
-    const q = stripVietnameseAccents(auditSearch.trim());
-    return snapshot.items.filter((item) => {
-      if (auditOnlyTracked && hasTracked && !item.isTrackedInStock && !(item.material.id in auditCounts)) {
-        return false;
-      }
-      if (!q) return true;
-      return stripVietnameseAccents(item.material.name).includes(q);
-    });
-  }, [snapshot.items, auditOnlyTracked, auditSearch, auditCounts]);
-
-  const pendingAuditChanges = useMemo(() => {
-    const list: Array<{
-      summary: MaterialInventorySummary;
-      actualQty: number;
-      diff: number;
-    }> = [];
-    for (const [matId, raw] of Object.entries(auditCounts)) {
-      if (raw.trim() === '') continue;
-      const actualQty = Number(raw);
-      if (!Number.isFinite(actualQty)) continue;
-      const sum = summaryByMatId.get(matId);
-      if (!sum) continue;
-      const diff = Math.round(actualQty) - sum.stockQty;
-      if (diff !== 0) {
-        list.push({ summary: sum, actualQty: Math.round(actualQty), diff });
-      }
-    }
-    return list;
-  }, [auditCounts, summaryByMatId]);
-
-  async function handleConfirmAudit() {
-    if (savingAudit || pendingAuditChanges.length === 0) return;
-    const summaryText = pendingAuditChanges
-      .slice(0, 5)
-      .map(
-        (c) =>
-          `• ${c.summary.material.name}: sổ ${c.summary.stockQty} → thực tế ${c.actualQty} (${c.diff > 0 ? `+${c.diff}` : c.diff})`
-      )
-      .join('\n');
-    const extra =
-      pendingAuditChanges.length > 5
-        ? `\n... và ${pendingAuditChanges.length - 5} vật tư khác.`
-        : '';
-    const ok = window.confirm(
-      `Xác nhận tạo ${pendingAuditChanges.length} dòng điều chỉnh kiểm kho?\n\n${summaryText}${extra}`
+    onNotify(
+      res.beforeAuditBaseline
+        ? 'Đã xóa phiếu nhập cũ (trước kỳ kiểm kho – không ảnh hưởng tồn hiện tại).'
+        : 'Đã xóa phiếu nhập kho và cập nhật lại tồn kho.'
     );
-    if (!ok) return;
-
-    setSavingAudit(true);
-    try {
-      const count = await applyStockAuditAdjustments({
-        date: auditDate || today,
-        reason: auditReason,
-        entries: pendingAuditChanges.map((c) => ({
-          materialId: c.summary.material.id,
-          systemQty: c.summary.stockQty,
-          actualQty: c.actualQty,
-          avgCost: c.summary.avgCost,
-        })),
-      });
-      setAuditCounts({});
-      onNotify(`Đã lưu ${count} dòng điều chỉnh kiểm kho!`);
-    } finally {
-      setSavingAudit(false);
-    }
   }
 
   async function handleExportMonthlyExcel(alsoUploadToDrive: boolean) {
@@ -718,6 +663,13 @@ export function InventoryView({
                         <span className="text-xs font-bold text-slate-500">
                           {formatDateVN(mv.date)}
                         </span>
+                        {snapshot.latestAudit &&
+                          mv.auditId !== snapshot.latestAudit.id &&
+                          !isMovementAfterAuditBaseline(mv, snapshot.latestAudit) && (
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500">
+                              Trước kỳ kiểm kho – không ảnh hưởng tồn
+                            </span>
+                          )}
                       </div>
                       {ctx && <div className="text-xs font-bold text-slate-800">{ctx}</div>}
                       {mv.note && mv.note !== ctx && (
@@ -856,6 +808,44 @@ export function InventoryView({
               </button>
             </div>
           </section>
+
+          {/* Mốc kiểm kho hiện tại & lối tắt Lịch sử kiểm kho (Chặng 6C.3) */}
+          <div className="flex items-center justify-between gap-2 rounded-2xl border border-violet-200 bg-violet-50/70 px-3 py-2.5 text-xs">
+            <div className="min-w-0 flex-1 text-violet-950">
+              {snapshot.latestAudit ? (
+                <span>
+                  Mốc kiểm kho: <strong>{formatDateVN(snapshot.latestAudit.auditDate)}</strong> (
+                  {snapshot.latestAudit.discrepantCount} món lệch)
+                </span>
+              ) : (
+                <span className="font-bold text-amber-900">
+                  Chưa có mốc kiểm kho – tồn kho đang theo file Excel cũ
+                </span>
+              )}
+            </div>
+            <div className="flex shrink-0 gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuditSubMode('session');
+                  setSubTab('audit');
+                }}
+                className="rounded-xl bg-violet-600 px-2.5 py-1.5 text-[11px] font-extrabold text-white active:bg-violet-700"
+              >
+                Kiểm kho
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuditSubMode('history');
+                  setSubTab('audit');
+                }}
+                className="rounded-xl border border-violet-300 bg-white px-2.5 py-1.5 text-[11px] font-extrabold text-violet-800 active:bg-violet-100"
+              >
+                Lịch sử
+              </button>
+            </div>
+          </div>
 
           {/* Cảnh báo tồn âm nếu có */}
           {snapshot.negativeItems.length > 0 && (
@@ -1055,6 +1045,12 @@ export function InventoryView({
               </div>
             </div>
 
+            {receiptBeforeAudit && snapshot.latestAudit && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-bold text-amber-900">
+                Trước kỳ kiểm kho ({formatDateVN(snapshot.latestAudit.auditDate)}) – không ảnh hưởng tồn hiện tại (vẫn lưu lịch sử phiếu nhập).
+              </div>
+            )}
+
             {recentSuppliers.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
                 {recentSuppliers.map((sup) => (
@@ -1252,145 +1248,18 @@ export function InventoryView({
       )}
 
       {/* =================================================================== */}
-      {/* TAB 3: KIỂM KHO THỰC TẾ (TẠO DÒNG ĐIỀU CHỈNH)                       */}
+      {/* TAB 3: KIỂM KHO HÀNG THÁNG & LỊCH SỬ KIỂM KHO (Chặng 6C.3)          */}
       {/* =================================================================== */}
       {subTab === 'audit' && (
-        <div className="space-y-3.5">
-          <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
-            <div className="flex items-center gap-2">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-violet-100 text-violet-700">
-                <ClipboardCheck className="h-5 w-5" />
-              </span>
-              <div>
-                <h2 className="text-base font-extrabold text-slate-900">Kiểm kho thực tế</h2>
-                <p className="text-xs text-slate-500">
-                  Nhập số đếm thực tế • App tự tính chênh lệch và tạo dòng điều chỉnh
-                </p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-600">Ngày kiểm</label>
-                <input
-                  type="date"
-                  value={auditDate}
-                  onChange={(e) => setAuditDate(e.target.value)}
-                  className="h-10 w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-bold"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-600">Lý do</label>
-                <input
-                  type="text"
-                  value={auditReason}
-                  onChange={(e) => setAuditReason(e.target.value)}
-                  placeholder="Kiểm kho đầu tháng..."
-                  className="h-10 w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-semibold"
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <div className="relative flex-1">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  value={auditSearch}
-                  onChange={(e) => setAuditSearch(e.target.value)}
-                  placeholder="Lọc nhanh tên vật tư..."
-                  className="h-10 w-full rounded-xl border border-slate-300 bg-white pl-9 pr-3 text-xs font-semibold"
-                />
-              </div>
-              <button
-                type="button"
-                onClick={() => setAuditOnlyTracked((v) => !v)}
-                className={`h-10 shrink-0 rounded-xl px-2.5 text-[11px] font-extrabold ${
-                  auditOnlyTracked
-                    ? 'bg-sky-100 text-sky-800 border border-sky-200'
-                    : 'bg-slate-100 text-slate-700 border border-slate-200'
-                }`}
-              >
-                {auditOnlyTracked ? 'Đang theo dõi' : 'Tất cả'}
-              </button>
-            </div>
-          </section>
-
-          {/* Thanh xác nhận khi có chênh lệch */}
-          {pendingAuditChanges.length > 0 && (
-            <div className="sticky top-[68px] z-20 rounded-2xl border-2 border-violet-400 bg-violet-600 p-3 text-white shadow-lg flex items-center justify-between gap-2">
-              <div className="text-xs font-bold">
-                Có <strong>{pendingAuditChanges.length}</strong> vật tư chênh lệch cần điều chỉnh
-              </div>
-              <button
-                type="button"
-                disabled={savingAudit}
-                onClick={() => void handleConfirmAudit()}
-                className="h-10 shrink-0 rounded-xl bg-white px-3.5 text-xs font-extrabold text-violet-800 active:bg-violet-50 disabled:opacity-60"
-              >
-                {savingAudit ? 'Đang lưu...' : 'Xác nhận điều chỉnh'}
-              </button>
-            </div>
-          )}
-
-          <div className="space-y-2">
-            {auditVisibleItems.map((item) => {
-              const raw = auditCounts[item.material.id] ?? '';
-              const hasVal = raw.trim() !== '' && Number.isFinite(Number(raw));
-              const diff = hasVal ? Math.round(Number(raw)) - item.stockQty : 0;
-
-              return (
-                <div
-                  key={item.material.id}
-                  className={`flex items-center justify-between gap-3 rounded-2xl border bg-white p-3 ${
-                    diff !== 0
-                      ? 'border-violet-300 bg-violet-50/40'
-                      : 'border-slate-200'
-                  }`}
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-bold text-slate-900">{item.material.name}</div>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                      <span>
-                        Sổ máy: <strong className="text-slate-800">{item.stockQty} {item.unit}</strong>
-                      </span>
-                      {diff !== 0 && (
-                        <span
-                          className={`rounded-md px-1.5 py-0.5 text-[11px] font-extrabold ${
-                            diff > 0
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-rose-100 text-rose-800'
-                          }`}
-                        >
-                          Chênh lệch: {diff > 0 ? `+${diff}` : diff}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="w-24 shrink-0">
-                    <label className="mb-0.5 block text-center text-[10px] font-bold text-slate-400">
-                      Thực tế
-                    </label>
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      value={raw}
-                      placeholder={String(item.stockQty)}
-                      onChange={(e) =>
-                        setAuditCounts((prev) => ({
-                          ...prev,
-                          [item.material.id]: e.target.value,
-                        }))
-                      }
-                      className="h-10 w-full rounded-xl border border-slate-300 bg-white px-2 text-center text-sm font-black text-slate-900"
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+        <StockAuditPanel
+          key={auditSubMode}
+          snapshot={snapshot}
+          stockMovements={stockMovements}
+          stockAudits={stockAudits}
+          settings={settings}
+          initialSubMode={auditSubMode}
+          onNotify={onNotify}
+        />
       )}
 
       {/* =================================================================== */}
@@ -1468,6 +1337,7 @@ export function InventoryView({
                     const metricsText = [
                       `- Tổng tồn đầu kỳ: ${monthlyReport.totalOpeningQty} | Nhập trong tháng: ${monthlyReport.totalInQty} | Xuất trong tháng: ${monthlyReport.totalOutQty} | Tồn cuối kỳ: ${monthlyReport.totalClosingQty}`,
                       `- Giá trị tồn cuối kỳ: ${formatMoney(monthlyReport.totalClosingValue)}`,
+                      `- Kiểm kho trong tháng: ${monthlyReport.monthAuditCount} lần | Hao hụt theo tháng (tổng thiếu theo giá vốn): ${monthlyReport.monthlyShortageQty} món (${formatMoney(monthlyReport.monthlyShortageValue)}) | Thừa: ${monthlyReport.monthlySurplusQty} món (${formatMoney(monthlyReport.monthlySurplusValue)})`,
                       `- Vật tư dùng nhiều nhất tháng: ${topUsed || 'Chưa có'}`,
                       `- Vật tư sắp hết/hết hàng: ${lowList || 'Đang đủ hàng'}`,
                       ...(defaultCoresText ? [`- Vật tư mặc định khi thay lõi (ưu tiên giữ đủ tồn):\n${defaultCoresText}`] : []),
@@ -1564,6 +1434,39 @@ export function InventoryView({
           <div className="rounded-xl bg-emerald-50 px-3 py-2 text-center text-[11px] font-bold text-emerald-800 border border-emerald-200">
             Cân đối: Đầu ({monthlyReport.totalOpeningQty}) + Nhập ({monthlyReport.totalInQty}) − Xuất (
             {monthlyReport.totalOutQty}) = Cuối ({monthlyReport.totalClosingQty}) ✓
+          </div>
+
+          {/* Hao hụt theo tháng (tổng giá trị thiếu từ các lần kiểm kho trong tháng — Chặng 6C.3) */}
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50/70 px-3.5 py-3">
+            <div>
+              <div className="text-xs font-extrabold text-rose-900">
+                Hao hụt theo tháng ({formatMonthLabelVN(reportMonth)})
+              </div>
+              <div className="mt-0.5 text-[11px] text-rose-800">
+                {monthlyReport.monthAuditCount > 0
+                  ? `${monthlyReport.monthAuditCount} lần kiểm kho • Thiếu ${monthlyReport.monthlyShortageQty} món${
+                      monthlyReport.monthlySurplusQty > 0
+                        ? ` • Thừa ${monthlyReport.monthlySurplusQty} (${formatMoney(monthlyReport.monthlySurplusValue)})`
+                        : ''
+                    }`
+                  : 'Chưa có lần kiểm kho nào trong tháng này'}
+              </div>
+            </div>
+            <div className="shrink-0 text-right">
+              <div className="text-base font-black text-rose-700">
+                {formatMoney(monthlyReport.monthlyShortageValue)}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuditSubMode('history');
+                  setSubTab('audit');
+                }}
+                className="text-[10px] font-extrabold text-violet-700 underline"
+              >
+                Xem kiểm kho ›
+              </button>
+            </div>
           </div>
 
           {/* Top vật tư dùng nhiều nhất tháng */}

@@ -57,6 +57,8 @@ export function DailyPackingModal({
   const packages = useLiveQuery(() => db.packages.filter((x) => !x.deleted).toArray(), []) ?? [];
   const stockMovements =
     useLiveQuery(() => db.stockMovements.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const stockAudits =
+    useLiveQuery(() => db.stockAudits.filter((x) => !x.deleted).toArray(), []) ?? [];
   const inventory = useLiveQuery(() => db.inventory.filter((x) => !x.deleted).toArray(), []) ?? [];
   const reminderCycles =
     useLiveQuery(() => db.reminderCycles.filter((x) => !x.deleted).toArray(), []) ?? [];
@@ -72,11 +74,12 @@ export function DailyPackingModal({
         materials,
         packages,
         stockMovements,
+        stockAudits,
         inventory,
         reminderCycles,
         settings,
       }),
-    [dateISO, jobs, apartments, machines, materials, packages, stockMovements, inventory, reminderCycles, settings]
+    [dateISO, jobs, apartments, machines, materials, packages, stockMovements, stockAudits, inventory, reminderCycles, settings]
   );
 
   function handleDateChange(nextDate: string) {

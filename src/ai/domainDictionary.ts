@@ -8,6 +8,7 @@ import type {
   Material,
   MaterialAlias,
   ServicePackage,
+  StockAudit,
   StockMovement,
   TroubleshootingLog,
 } from '../types/models.ts';
@@ -23,6 +24,7 @@ export interface DomainContextInput {
   apartments?: Apartment[];
   contacts?: Contact[];
   stockMovements?: StockMovement[];
+  stockAudits?: StockAudit[];
   troubleshootingLogs?: TroubleshootingLog[];
   businessProfile?: BusinessProfile;
   learningExamples?: AiLearningExample[];
@@ -120,6 +122,7 @@ export function buildDomainDictionarySlice(
         ? computeInventorySnapshot({
             materials: mats,
             stockMovements: input.stockMovements,
+            stockAudits: input.stockAudits,
             todayISO: input.todayISO,
           })
         : null;

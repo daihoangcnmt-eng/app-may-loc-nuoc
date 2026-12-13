@@ -189,9 +189,10 @@ export function SettingsView({
   }, []) ?? { count: 0, totalBytes: 0 };
 
   const inventorySummaryMini = useLiveQuery(async () => {
-    const [mats, movs, inv, allJobs, pkgs, cfg] = await Promise.all([
+    const [mats, movs, audits, inv, allJobs, pkgs, cfg] = await Promise.all([
       db.materials.filter((x) => !x.deleted).toArray(),
       db.stockMovements.filter((x) => !x.deleted).toArray(),
+      db.stockAudits.filter((x) => !x.deleted).toArray(),
       db.inventory.filter((x) => !x.deleted).toArray(),
       db.jobs.filter((x) => !x.deleted && x.status === 'hen').toArray(),
       db.packages.filter((x) => !x.deleted).toArray(),
@@ -200,6 +201,7 @@ export function SettingsView({
     const snap = computeInventorySnapshot({
       materials: mats,
       stockMovements: movs,
+      stockAudits: audits,
       inventory: inv,
       jobs: allJobs,
       packages: pkgs,
@@ -455,6 +457,7 @@ export function SettingsView({
   const [commFixed, setCommFixed] = useState(String(settings.commissionFixedDefault));
   const [commPercent, setCommPercent] = useState(String(settings.commissionPercentDefault));
   const [defaultMinStock, setDefaultMinStock] = useState(String(settings.defaultMinStock ?? 2));
+  const [auditRemindDay, setAuditRemindDay] = useState(String(settings.auditRemindDay ?? 1));
   const [tdsMaxThreshold, setTdsMaxThreshold] = useState(String(settings.tdsMaxThreshold ?? 50));
   const [tdsJumpThreshold, setTdsJumpThreshold] = useState(String(settings.tdsJumpThreshold ?? 20));
   const [tdsMinRejection, setTdsMinRejection] = useState(
@@ -566,6 +569,7 @@ export function SettingsView({
     setCommFixed(String(settings.commissionFixedDefault));
     setCommPercent(String(settings.commissionPercentDefault));
     setDefaultMinStock(String(settings.defaultMinStock ?? 2));
+    setAuditRemindDay(String(settings.auditRemindDay ?? 1));
     setTdsMaxThreshold(String(settings.tdsMaxThreshold ?? 50));
     setTdsJumpThreshold(String(settings.tdsJumpThreshold ?? 20));
     setTdsMinRejection(String(settings.tdsMinRejectionPercent ?? 90));
@@ -590,6 +594,7 @@ export function SettingsView({
       commissionFixedDefault: Math.max(0, Number(commFixed) || 45000),
       commissionPercentDefault: Math.max(0, Math.min(100, Number(commPercent) || 15)),
       defaultMinStock: Math.max(0, Math.round(Number(defaultMinStock) || 0)),
+      auditRemindDay: Math.max(1, Math.min(28, Math.round(Number(auditRemindDay) || 1))),
       tdsMaxThreshold: Math.max(10, Math.round(Number(tdsMaxThreshold) || 50)),
       tdsJumpThreshold: Math.max(5, Math.round(Number(tdsJumpThreshold) || 20)),
       tdsMinRejectionPercent: Math.max(50, Math.min(99, Math.round(Number(tdsMinRejection) || 90))),
@@ -1465,22 +1470,42 @@ export function SettingsView({
               </div>
             </div>
 
-            <div>
-              <div className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">
-                Mức tồn kho tối thiểu mặc định (nhắc sắp hết)
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <div className="mb-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">
+                  Tồn tối thiểu mặc định
+                </div>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  value={defaultMinStock}
+                  onChange={(e) => setDefaultMinStock(e.target.value)}
+                  placeholder="2"
+                  className="h-11 w-full rounded-xl border border-slate-300 px-3.5 font-bold"
+                />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Mức nhắc sắp hết chung (chỉnh riêng từng món trong Kho).
+                </p>
               </div>
-              <input
-                type="number"
-                inputMode="numeric"
-                min={0}
-                value={defaultMinStock}
-                onChange={(e) => setDefaultMinStock(e.target.value)}
-                placeholder="2"
-                className="h-11 w-full rounded-xl border border-slate-300 px-3.5 font-bold"
-              />
-              <p className="mt-1 text-[11px] text-slate-500">
-                Áp dụng cho vật tư chưa đặt mức riêng (mỗi vật tư vẫn chỉnh riêng trong Kho vật tư).
-              </p>
+              <div>
+                <div className="mb-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">
+                  Ngày nhắc kiểm kho
+                </div>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={28}
+                  value={auditRemindDay}
+                  onChange={(e) => setAuditRemindDay(e.target.value)}
+                  placeholder="1"
+                  className="h-11 w-full rounded-xl border border-slate-300 px-3.5 font-bold"
+                />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Mặc định ngày 1 hàng tháng (1–28), đồng bộ 2 máy.
+                </p>
+              </div>
             </div>
 
             <div>

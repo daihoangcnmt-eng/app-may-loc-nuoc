@@ -856,9 +856,10 @@ export async function runTroubleshooterAI(params: {
 }): Promise<TroubleshooterResult> {
   const provider = params.provider ?? defaultAiProvider;
   const { settings, apiKey, model } = await getAiRuntimeConfig(false);
-  const [materials, stockMovements, inventory, troubleLogs, learningExamples] = await Promise.all([
+  const [materials, stockMovements, stockAudits, inventory, troubleLogs, learningExamples] = await Promise.all([
     db.materials.filter((x) => !x.deleted).toArray(),
     db.stockMovements.filter((x) => !x.deleted).toArray(),
+    db.stockAudits.filter((x) => !x.deleted).toArray(),
     db.inventory.filter((x) => !x.deleted).toArray(),
     db.troubleshootingLogs.filter((x) => !x.deleted).toArray(),
     db.aiLearningExamples.filter((x) => !x.deleted).toArray(),
@@ -868,6 +869,7 @@ export async function runTroubleshooterAI(params: {
   const stockSnap = computeInventorySnapshot({
     materials,
     stockMovements,
+    stockAudits,
     inventory,
     settings,
     todayISO: today,

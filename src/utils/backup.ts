@@ -10,7 +10,7 @@ export interface SerializedJobPhoto extends Omit<JobPhoto, 'blob'> {
 
 export interface FullBackupPayload {
   app: 'app-may-loc-nuoc';
-  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14;
   exportedAt: string;
   includesPhotos?: boolean;
   tables: {
@@ -26,6 +26,7 @@ export interface FullBackupPayload {
     notebook: unknown[];
     inventory: unknown[];
     stockMovements?: unknown[];
+    stockAudits?: unknown[];
     purchaseReceipts?: unknown[];
     materialAliases?: unknown[];
     machineProducts?: unknown[];
@@ -78,7 +79,7 @@ export async function createFullBackupJSON(options?: {
 
   const payload: FullBackupPayload = {
     app: 'app-may-loc-nuoc',
-    version: 12,
+    version: 14,
     exportedAt,
     includesPhotos: includePhotos,
     tables: {
@@ -94,6 +95,7 @@ export async function createFullBackupJSON(options?: {
       notebook: await active(db.notebook.toArray()),
       inventory: await active(db.inventory.toArray()),
       stockMovements: await active(db.stockMovements.toArray()),
+      stockAudits: await active(db.stockAudits.toArray()),
       purchaseReceipts: await active(db.purchaseReceipts.toArray()),
       materialAliases: await active(db.materialAliases.toArray()),
       machineProducts: await active(db.machineProducts.toArray()),
@@ -219,6 +221,7 @@ export async function restoreFromBackupJSON(
       db.notebook,
       db.inventory,
       db.stockMovements,
+      db.stockAudits,
       db.purchaseReceipts,
       db.materialAliases,
       db.machineProducts,
@@ -245,6 +248,7 @@ export async function restoreFromBackupJSON(
         notebook: stampRestored(t.notebook),
         inventory: stampRestored(t.inventory),
         stockMovements: stampRestored(t.stockMovements),
+        stockAudits: stampRestored(t.stockAudits),
         purchaseReceipts: stampRestored(t.purchaseReceipts),
         materialAliases: stampRestored(t.materialAliases),
         machineProducts: stampRestored(t.machineProducts),

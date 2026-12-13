@@ -12,6 +12,7 @@ import type {
   NotebookEntry,
   Referrer,
   ServicePackage,
+  StockAudit,
   StockMovement,
   TroubleshootingLog,
 } from '../types/models.ts';
@@ -34,6 +35,7 @@ import {
   computeInventorySnapshot,
   computeMonthlyInventoryReport,
   getMovementSignedDelta,
+  STOCK_AUDIT_REASON_LABELS,
   STOCK_MOVEMENT_LABELS,
 } from './inventoryEngine.ts';
 import {
@@ -65,6 +67,7 @@ export interface FullExcelExportDataset {
   templates: MessageTemplate[];
   notebook: NotebookEntry[];
   stockMovements?: StockMovement[];
+  stockAudits?: StockAudit[];
   inventory?: InventoryItem[];
   machineProducts?: MachineProduct[];
   troubleshootingLogs?: TroubleshootingLog[];
@@ -495,6 +498,7 @@ export function buildFullExportWorkbook(dataset: FullExcelExportDataset): XLSX.W
 
   // 9. Kho (Tồn kho & Giá vốn bình quân tính từ sổ stockMovements)
   const stockMovements = (dataset.stockMovements ?? []).filter((x) => !x.deleted);
+  const stockAudits = (dataset.stockAudits ?? []).filter((x) => !x.deleted);
   const todayStr =
     dataset.todayISO ??
     (() => {
@@ -504,6 +508,7 @@ export function buildFullExportWorkbook(dataset: FullExcelExportDataset): XLSX.W
   const invSnapshot = computeInventorySnapshot({
     materials,
     stockMovements,
+    stockAudits,
     inventory: dataset.inventory,
     jobs,
     packages,
@@ -675,6 +680,55 @@ export function buildFullExportWorkbook(dataset: FullExcelExportDataset): XLSX.W
     'Sổ tay sự cố'
   );
 
+  // 13. Kiểm kho (mọi lần kiểm kho, chi tiết từng món — Chặng 6C.3)
+  const sortedAudits = [...stockAudits].sort((a, b) =>
+    (b.completedAt || b.auditDate || '').localeCompare(a.completedAt || a.auditDate || '')
+  );
+  const auditHeaders = [
+    'Ngày kiểm kho',
+    'Tháng',
+    'Thiết bị',
+    'Vật tư',
+    'Đơn vị',
+    'Tồn app',
+    'Số đếm thực tế',
+    'Phát sinh máy khác',
+    'Mốc chuẩn chốt',
+    'Chênh lệch',
+    'Giá vốn (đ)',
+    'Giá trị chênh lệch (đ)',
+    'Lý do',
+    'Trạng thái đếm',
+    'Ghi chú',
+  ];
+  const auditRows: Array<Array<string | number>> = [];
+  for (const audit of sortedAudits) {
+    for (const item of audit.items) {
+      auditRows.push([
+        formatDateForExcel(audit.auditDate),
+        audit.monthKey || audit.auditDate.slice(0, 7),
+        audit.deviceName || '',
+        item.materialName,
+        item.unit,
+        item.appQty,
+        item.countedQty,
+        item.concurrentDelta ?? 0,
+        item.finalBaselineQty,
+        item.diff,
+        item.unitCost,
+        item.diffValue,
+        item.reason ? STOCK_AUDIT_REASON_LABELS[item.reason] || item.reason : '',
+        item.counted ? 'Đã đếm' : 'Giữ số app',
+        item.note || audit.note || '',
+      ]);
+    }
+  }
+  XLSX.utils.book_append_sheet(
+    wb,
+    createSheetFromAoA(auditHeaders, auditRows, [10, 11]),
+    'Kiểm kho'
+  );
+
   return wb;
 }
 
@@ -685,6 +739,7 @@ export function buildMonthlyInventoryWorkbook(params: {
   monthKey: string;
   materials: Material[];
   stockMovements: StockMovement[];
+  stockAudits?: StockAudit[];
   inventory?: InventoryItem[];
 }): XLSX.WorkBook {
   const report = computeMonthlyInventoryReport(params);
@@ -725,11 +780,63 @@ export function buildMonthlyInventoryWorkbook(params: {
     report.totalClosingValue,
   ]);
 
+  if (report.monthAuditCount > 0) {
+    rows.push([
+      `HAO HỤT KIỂM KHO THÁNG ${params.monthKey} (${report.monthAuditCount} lần)`,
+      '',
+      '',
+      0,
+      report.monthlySurplusQty,
+      report.monthlyShortageQty,
+      0,
+      0,
+      -report.monthlyShortageValue,
+    ]);
+  }
+
   XLSX.utils.book_append_sheet(
     wb,
     createSheetFromAoA(headers, rows, [7, 8]),
     `Kho ${params.monthKey}`
   );
+
+  const monthAudits = (params.stockAudits ?? [])
+    .filter((a) => !a.deleted && (a.monthKey === params.monthKey || a.auditDate.startsWith(params.monthKey)))
+    .sort((a, b) => (b.completedAt || b.auditDate).localeCompare(a.completedAt || a.auditDate));
+  if (monthAudits.length > 0) {
+    const auditHeaders = [
+      'Ngày kiểm kho',
+      'Vật tư',
+      'Đơn vị',
+      'Tồn app',
+      'Số đếm',
+      'Chênh lệch',
+      'Giá vốn (đ)',
+      'Giá trị lệch (đ)',
+      'Lý do',
+    ];
+    const auditRows: Array<Array<string | number>> = [];
+    for (const a of monthAudits) {
+      for (const it of a.items) {
+        auditRows.push([
+          formatDateForExcel(a.auditDate),
+          it.materialName,
+          it.unit,
+          it.appQty,
+          it.countedQty,
+          it.diff,
+          it.unitCost,
+          it.diffValue,
+          it.reason ? STOCK_AUDIT_REASON_LABELS[it.reason] || it.reason : '',
+        ]);
+      }
+    }
+    XLSX.utils.book_append_sheet(
+      wb,
+      createSheetFromAoA(auditHeaders, auditRows, [6, 7]),
+      'Kiểm kho'
+    );
+  }
   return wb;
 }
 

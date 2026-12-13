@@ -33,12 +33,21 @@ function getBuildTimeVN(): string {
   }
 }
 
-const APP_STAGE = 'Chặng 6C.2';
+const APP_STAGE = 'Chặng 6C.3';
 const APP_COMMIT = getShortGitHash();
 const APP_BUILD_TIME = getBuildTimeVN();
 
 export default defineConfig({
   base: './',
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          xlsx: ['xlsx'],
+        },
+      },
+    },
+  },
   define: {
     __APP_STAGE__: JSON.stringify(APP_STAGE),
     __APP_COMMIT__: JSON.stringify(APP_COMMIT),
@@ -78,6 +87,7 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+        maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         cleanupOutdatedCaches: true,
       },
     }),

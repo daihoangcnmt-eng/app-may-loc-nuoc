@@ -68,7 +68,9 @@ import {
 } from '../utils/inventoryActions';
 import {
   computeInventorySnapshot,
+  getLatestStockAudit,
   getPackageComponents,
+  isDateBeforeAuditBaseline,
 } from '../utils/inventoryEngine';
 import { cleanResolvedReviewFlags } from '../utils/reviewEngine';
 import {
@@ -175,19 +177,24 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
     useLiveQuery(() => db.referrers.filter((x) => !x.deleted).toArray(), []) ?? [];
   const stockMovements =
     useLiveQuery(() => db.stockMovements.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const stockAudits =
+    useLiveQuery(() => db.stockAudits.filter((x) => !x.deleted).toArray(), []) ?? [];
   const machineProducts =
     useLiveQuery(() => db.machineProducts.filter((x) => !x.deleted).toArray(), []) ?? [];
   const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
+
+  const latestStockAudit = useMemo(() => getLatestStockAudit(stockAudits), [stockAudits]);
 
   const avgCostByMaterial = useMemo(
     () =>
       computeInventorySnapshot({
         materials,
         stockMovements,
+        stockAudits,
         settings,
         todayISO: todayISO(),
       }).avgCostByMaterial,
-    [materials, stockMovements, settings]
+    [materials, stockMovements, stockAudits, settings]
   );
 
   const isEditing = Boolean(prefill?.jobId);
@@ -2052,6 +2059,11 @@ export function QuickJobForm({ prefill, onDone, onCancel, onNotify }: QuickJobFo
                 onChange={(e) => setExecutionDate(e.target.value)}
                 className="h-11 w-full rounded-xl border border-slate-300 px-3 text-sm"
               />
+              {isDateBeforeAuditBaseline(executionDate, latestStockAudit) && latestStockAudit && (
+                <p className="mt-1 text-[11px] font-bold text-amber-800">
+                  Trước kỳ kiểm kho ({formatDateVN(latestStockAudit.auditDate)}) – không ảnh hưởng tồn
+                </p>
+              )}
             </div>
           )}
         </div>

@@ -4,6 +4,7 @@ import {
   Boxes,
   CalendarDays,
   ChevronDown,
+  ClipboardCheck,
   Coins,
   Droplets,
   Loader2,
@@ -28,6 +29,8 @@ interface MorningBriefingCardProps {
   onOpenCareList: () => void;
   onOpenReceivables: () => void;
   onOpenInventory: () => void;
+  onOpenInventoryAudit?: () => void;
+  onSnoozeAuditReminder?: () => void;
   onOpenReferrers: () => void;
   onOpenStats: () => void;
   onScrollToDue: () => void;
@@ -42,6 +45,8 @@ export function MorningBriefingCard({
   onOpenCareList,
   onOpenReceivables,
   onOpenInventory,
+  onOpenInventoryAudit,
+  onSnoozeAuditReminder,
   onOpenReferrers,
   onOpenStats,
   onScrollToDue,
@@ -231,6 +236,35 @@ export function MorningBriefingCard({
                 </span>
                 <span className="font-extrabold text-cyan-800">{briefing.roCheckCount} máy</span>
               </button>
+            )}
+
+            {briefing.auditReminder?.show && (
+              <div className="rounded-xl border border-violet-300 bg-violet-50 px-3 py-2 space-y-1.5">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="flex items-start gap-2 font-extrabold text-violet-950">
+                    <ClipboardCheck className="mt-0.5 h-4 w-4 shrink-0 text-violet-600" />
+                    <span>{briefing.auditReminder.title}</span>
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 pl-6">
+                  <button
+                    type="button"
+                    onClick={onOpenInventoryAudit ?? onOpenInventory}
+                    className="rounded-lg bg-violet-600 px-2.5 py-1 text-[11px] font-extrabold text-white active:bg-violet-700"
+                  >
+                    Kiểm kho ngay
+                  </button>
+                  {onSnoozeAuditReminder && (
+                    <button
+                      type="button"
+                      onClick={onSnoozeAuditReminder}
+                      className="rounded-lg border border-violet-200 bg-white px-2.5 py-1 text-[11px] font-bold text-violet-800 active:bg-violet-100"
+                    >
+                      Hoãn 1 ngày
+                    </button>
+                  )}
+                </div>
+              </div>
             )}
 
             <button

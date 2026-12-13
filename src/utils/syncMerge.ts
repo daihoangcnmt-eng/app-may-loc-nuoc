@@ -16,8 +16,8 @@ import { migrateJobLegacyTdsFields } from './tdsEngine.ts';
 import type { SyncTablesDataset } from './uuidMigration.ts';
 import { slugText } from './reviewEngine.ts';
 
-/** Phiên bản cấu trúc file đồng bộ Google Drive hiện tại (Chặng 6C.2 nâng lên 4 do thêm cờ isBackfill & Dexie v13) */
-export const CURRENT_SYNC_SCHEMA_VERSION = 4;
+/** Phiên bản cấu trúc file đồng bộ Google Drive hiện tại (Chặng 6C.3 nâng lên 5 do thêm bảng stockAudits & Dexie v14) */
+export const CURRENT_SYNC_SCHEMA_VERSION = 5;
 
 export interface SharedAppSettings {
   coreMonths: AppSettings['coreMonths'];
@@ -56,6 +56,8 @@ export interface SharedAppSettings {
   thankYouFollowUpEnabled?: boolean;
   showPrivateTagsDefault?: boolean;
   dailyBatchMessageLimit?: number;
+  auditRemindDay?: number;
+  activeAuditLock?: AppSettings['activeAuditLock'];
   updatedAt: string;
   deviceId: string;
 }
@@ -219,6 +221,8 @@ export function extractSharedSettings(
     thankYouFollowUpEnabled: settings.thankYouFollowUpEnabled,
     showPrivateTagsDefault: settings.showPrivateTagsDefault,
     dailyBatchMessageLimit: settings.dailyBatchMessageLimit,
+    auditRemindDay: settings.auditRemindDay,
+    activeAuditLock: settings.activeAuditLock,
     updatedAt: settings.sharedSettingsUpdatedAt || '2020-01-01T00:00:00.000Z',
     deviceId: settings.sharedSettingsDeviceId || deviceId,
   };
@@ -291,6 +295,9 @@ export function mergeSharedSettings(
         remote.showPrivateTagsDefault ?? local.showPrivateTagsDefault,
       dailyBatchMessageLimit:
         remote.dailyBatchMessageLimit ?? local.dailyBatchMessageLimit,
+      auditRemindDay: remote.auditRemindDay ?? local.auditRemindDay,
+      activeAuditLock:
+        remote.activeAuditLock !== undefined ? remote.activeAuditLock : local.activeAuditLock,
       sharedSettingsUpdatedAt: remote.updatedAt,
       sharedSettingsDeviceId: remote.deviceId,
     },
@@ -578,6 +585,7 @@ export function mergeAllRemoteSnapshots(params: {
     notebook: [...params.localDataset.notebook],
     inventory: [...params.localDataset.inventory],
     stockMovements: [...params.localDataset.stockMovements],
+    stockAudits: [...(params.localDataset.stockAudits ?? [])],
     purchaseReceipts: [...(params.localDataset.purchaseReceipts ?? [])],
     materialAliases: [...(params.localDataset.materialAliases ?? [])],
     machineProducts: [...(params.localDataset.machineProducts ?? [])],
@@ -607,6 +615,7 @@ export function mergeAllRemoteSnapshots(params: {
     notebook: new Map(),
     inventory: new Map(),
     stockMovements: new Map(),
+    stockAudits: new Map(),
     purchaseReceipts: new Map(),
     materialAliases: new Map(),
     machineProducts: new Map(),

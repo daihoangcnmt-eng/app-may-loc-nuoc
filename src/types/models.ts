@@ -557,21 +557,118 @@ export interface InventoryItem extends SyncMeta {
   recordedDate?: string;
 }
 
-export type StockMovementType = 'dau-ky' | 'nhap' | 'xuat' | 'hoan' | 'dieu-chinh';
+export type StockMovementType =
+  | 'dau-ky'
+  | 'nhap'
+  | 'xuat'
+  | 'hoan'
+  | 'dieu-chinh'
+  | 'kiem-ke';
 
 export interface StockMovement extends SyncMeta {
   id: string;
   materialId: string;
   type: StockMovementType;
-  /** Số lượng dương cho dau-ky/nhap/xuat/hoan; với dieu-chinh có thể dương (+) hoặc âm (-) theo chênh lệch thực tế */
+  /** Số lượng dương cho dau-ky/nhap/xuat/hoan; với dieu-chinh/kiem-ke có thể dương (+) hoặc âm (-) theo chênh lệch thực tế */
   quantity: number;
   unitCost: number;
   date: string; // ISO YYYY-MM-DD
   jobId?: string;
   receiptId?: string;
+  /** Mã phiên kiểm kho (Chặng 6C.3) nếu là dòng chuyển động loại 'kiem-ke' */
+  auditId?: string;
   supplier?: string;
   note?: string;
   createdAt?: string;
+}
+
+export type StockAuditReason =
+  | 'dung_chua_ghi'
+  | 'nhap_chua_ghi'
+  | 'hong_bao_hanh'
+  | 'cho_tang'
+  | 'khong_ro';
+
+export interface StockAuditItem {
+  materialId: string;
+  materialName: string;
+  unit: string;
+  /** Số tồn theo app tại thời điểm kiểm kho (trước phát sinh đồng thời từ máy kia) */
+  appQty: number;
+  /** Số đếm thực tế (hoặc giữ số app nếu người kiểm chọn giữ nguyên món chưa đếm) */
+  countedQty: number;
+  /** Chuyển động máy kia tạo sau lúc bắt đầu phiên kiểm kho, cộng/trừ tiếp lên số đếm */
+  concurrentDelta?: number;
+  /** Mốc chuẩn chốt cuối cùng = countedQty + (concurrentDelta ?? 0) */
+  finalBaselineQty: number;
+  /** Chênh lệch = countedQty - appQty (âm = thiếu, dương = thừa) */
+  diff: number;
+  unitCost: number;
+  /** Giá trị chênh lệch theo giá vốn = Math.round(diff * unitCost) */
+  diffValue: number;
+  reason?: StockAuditReason;
+  note?: string;
+  /** Đã đếm thực tế / bấm Khớp hay chưa (false nếu chưa đếm và chọn giữ nguyên số app) */
+  counted: boolean;
+}
+
+/** Bản Kiểm kho hàng tháng đã chốt làm MỐC CHUẨN tồn kho (đồng bộ 2 máy — Chặng 6C.3) */
+export interface StockAudit extends SyncMeta {
+  id: string;
+  /** Tháng kiểm kho YYYY-MM (theo auditDate) */
+  monthKey: string;
+  /** Ngày kiểm kho YYYY-MM-DD */
+  auditDate: string;
+  /** Thời điểm bắt đầu phiên kiểm kho (ISO UTC) — dùng bắt chuyển động máy kia trong lúc đang đếm */
+  startedAt: string;
+  /** Thời điểm chốt mốc chuẩn (ISO UTC) — mọi phát sinh sau mốc này mới cộng/trừ vào tồn */
+  completedAt: string;
+  deviceName?: string;
+  items: StockAuditItem[];
+  discrepantCount: number;
+  totalShortageQty: number;
+  totalSurplusQty: number;
+  /** Tổng giá trị thiếu theo giá vốn (số dương) — dùng cho "Hao hụt theo tháng" */
+  totalShortageValue: number;
+  /** Tổng giá trị thừa theo giá vốn (số dương) */
+  totalSurplusValue: number;
+  /** Chênh lệch giá trị ròng = totalSurplusValue - totalShortageValue */
+  netDiffValue: number;
+  uncountedKeptAppQty: boolean;
+  uncountedCount: number;
+  concurrentMovementsCount?: number;
+  concurrentSummary?: string[];
+  note?: string;
+  createdAt: string;
+}
+
+export interface StockAuditDraftEntry {
+  countedQty?: number;
+  reason?: StockAuditReason;
+  note?: string;
+  updatedAt: string;
+}
+
+/** Nháp phiên kiểm kho đang đếm dở — CHỈ lưu cục bộ trên máy đang đếm, KHÔNG đồng bộ */
+export interface StockAuditDraft {
+  id: 'active';
+  sessionId: string;
+  auditDate: string;
+  startedAt: string;
+  deviceId: string;
+  deviceName?: string;
+  entries: Record<string, StockAuditDraftEntry>;
+  note?: string;
+  updatedAt: string;
+}
+
+/** Khóa phiên kiểm kho đang mở (đồng bộ qua sharedSettings để máy kia biết và cảnh báo) */
+export interface ActiveStockAuditLock {
+  sessionId: string;
+  deviceId: string;
+  deviceName: string;
+  startedAt: string;
+  updatedAt: string;
 }
 
 export interface PurchaseReceiptItem {
@@ -832,6 +929,14 @@ export interface AppSettings {
   stage6b2BackedUpAt?: string;
   /** Đã tự sao lưu JSON 1 lần trước khi nâng lên Dexie v13 (Chặng 6C.2) */
   stage6c2BackedUpAt?: string;
+  /** Đã tự sao lưu JSON 1 lần trước khi nâng lên Dexie v14 (Chặng 6C.3) */
+  stage6c3BackedUpAt?: string;
+  /** Ngày nhắc kiểm kho hàng tháng (1..28, mặc định 1 — đồng bộ qua sharedSettings) */
+  auditRemindDay?: number;
+  /** Hoãn nhắc kiểm kho đến hết ngày YYYY-MM-DD (lưu cục bộ trên máy) */
+  auditSnoozedUntil?: string;
+  /** Phiên kiểm kho đang mở trên 1 máy (đồng bộ qua sharedSettings để máy kia cảnh báo) */
+  activeAuditLock?: ActiveStockAuditLock | null;
   /** Danh sách tên người chuyển ngân hàng đã đánh dấu "Không phải khách" (chuẩn hóa, lưu cục bộ để tự bỏ qua lần sau) */
   ignoredBankSenders?: string[];
   /** Tài khoản ngân hàng nhận tiền VietQR (đồng bộ qua sharedSettings) */

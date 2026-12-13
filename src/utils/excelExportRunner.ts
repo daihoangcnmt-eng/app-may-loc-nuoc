@@ -29,6 +29,7 @@ export async function exportFullDataToExcel(options?: {
     templates,
     notebook,
     stockMovements,
+    stockAudits,
     inventory,
     machineProducts,
     troubleshootingLogs,
@@ -44,6 +45,7 @@ export async function exportFullDataToExcel(options?: {
     db.templates.toArray(),
     db.notebook.toArray(),
     db.stockMovements.toArray(),
+    db.stockAudits.toArray(),
     db.inventory.toArray(),
     db.machineProducts.toArray(),
     db.troubleshootingLogs.toArray(),
@@ -61,6 +63,7 @@ export async function exportFullDataToExcel(options?: {
     templates,
     notebook,
     stockMovements,
+    stockAudits,
     inventory,
     machineProducts,
     troubleshootingLogs,
@@ -147,9 +150,10 @@ export async function exportMonthlyInventoryToExcel(params: {
   folderUrl?: string;
   message: string;
 }> {
-  const [materials, stockMovements, inventory] = await Promise.all([
+  const [materials, stockMovements, stockAudits, inventory] = await Promise.all([
     db.materials.toArray(),
     db.stockMovements.toArray(),
+    db.stockAudits.toArray(),
     db.inventory.toArray(),
   ]);
 
@@ -157,6 +161,7 @@ export async function exportMonthlyInventoryToExcel(params: {
     monthKey: params.monthKey,
     materials,
     stockMovements,
+    stockAudits,
     inventory,
   });
 
