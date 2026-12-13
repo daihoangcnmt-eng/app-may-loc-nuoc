@@ -12,7 +12,8 @@ import {
   DEFAULT_SETTINGS,
   DEFAULT_TEMPLATES,
 } from '../src/data/defaultCatalog.ts';
-import {
+import * as backfillEngine from '../src/utils/backfillEngine.ts';
+const {
   addIgnoredBankSender,
   buildDraftsFromBankTransactions,
   buildDraftsFromZaloExtractions,
@@ -23,7 +24,8 @@ import {
   markPossibleDuplicateDrafts,
   mergeBackfillDrafts,
   parseBankStatementWorkbook,
-} from '../src/utils/backfillEngine.ts';
+  resolveBackfillDraftItems,
+} = backfillEngine;
 import { buildCareList } from '../src/utils/careListEngine.ts';
 import { buildReferrerCommissionStatement } from '../src/utils/commissionStatement.ts';
 import { evaluateApartmentTags } from '../src/utils/customerTagEngine.ts';
@@ -659,6 +661,159 @@ console.log('\n=== 5. Schema Dexie v13 / Sync v4 & Bảo toàn Excel cũ 92 vi�
         cost === 29_289_000 &&
         comm === 180_000 &&
         profit === 27_341_000
+    );
+  }
+}
+
+// =========================================================================
+// 6. VÁ 6C.2: KHÔNG ĐIỀN SẴN LOẠI VIỆC, NGUỒN LOẠI VIỆC & SIẾT "LƯU TẤT CẢ"
+// =========================================================================
+console.log('\n=== 6. Vá 6C.2: Không điền sẵn loại việc, nguồn loại việc & siết Lưu tất cả ===');
+{
+  const photoOnly = groupPhotosIntoBackfillDrafts([
+    {
+      id: 'p-v1',
+      fileName: 'a.jpg',
+      dateISO: '2026-09-10',
+      timeHHmm: '09:00',
+      takenAtISO: '2026-09-10T09:00:00',
+      epochMs: Date.parse('2026-09-10T09:00:00+07:00'),
+      dateUncertain: false,
+      mimeType: 'image/jpeg',
+      sizeBytes: 100_000,
+    },
+  ])[0];
+
+  const bankOnly = buildDraftsFromBankTransactions({
+    transactions: [
+      {
+        id: 'tx-v1',
+        dateISO: '2026-09-10',
+        amount: 300_000,
+        content: 'A2.23.08 thanh toan',
+        senderName: 'NGUYEN THI TRUC',
+      },
+    ],
+    apartments: [apt1],
+    machines: [mac1],
+    contacts,
+  })[0];
+
+  const zaloNoType = buildDraftsFromZaloExtractions({
+    items: [
+      {
+        unitCode: 'A2.23.08',
+        customerName: 'Chị Trúc',
+        dateISO: '2026-09-10',
+        dateUncertain: false,
+        summary: 'Chị nhắn đã chuyển khoản nhé',
+      },
+    ],
+    apartments: [apt1],
+    machines: [mac1],
+    contacts,
+  })[0];
+
+  const zaloWithAiType = buildDraftsFromZaloExtractions({
+    items: [
+      {
+        unitCode: 'A2.23.08',
+        customerName: 'Chị Trúc',
+        dateISO: '2026-09-11',
+        dateUncertain: false,
+        serviceTypes: ['thay_loi'],
+        coreGroups: ['loi_tho'],
+        amount: 300_000,
+        summary: 'Thay 3 lõi thô 300k',
+      },
+    ],
+    apartments: [apt1],
+    machines: [mac1],
+    contacts,
+  })[0];
+
+  check(
+    'Nháp từ ảnh / sao kê / Zalo không rõ việc KHÔNG tự điền loại việc (serviceTypes=[], coreGroups=[], serviceTypeSource="empty") và KHÔNG tính là đủ thông tin',
+    photoOnly.serviceTypes.length === 0 &&
+      photoOnly.coreGroupsReplaced.length === 0 &&
+      photoOnly.serviceTypeSource === 'empty' &&
+      bankOnly.serviceTypes.length === 0 &&
+      bankOnly.coreGroupsReplaced.length === 0 &&
+      bankOnly.serviceTypeSource === 'empty' &&
+      !isDraftReadyToSave(bankOnly) &&
+      zaloNoType.serviceTypes.length === 0 &&
+      zaloNoType.serviceTypeSource === 'empty' &&
+      resolveBackfillDraftItems({ draft: bankOnly, materials: DEFAULT_MATERIALS, settings: DEFAULT_SETTINGS }).length === 0,
+    JSON.stringify({
+      photoTypes: photoOnly.serviceTypes,
+      bankTypes: bankOnly.serviceTypes,
+      bankSrc: bankOnly.serviceTypeSource,
+      bankReady: isDraftReadyToSave(bankOnly),
+    })
+  );
+
+  check(
+    'Nháp có loại việc từ AI đọc Zalo ghi rõ serviceTypeSource = "ai"',
+    zaloWithAiType.serviceTypes.includes('thay_loi') &&
+      zaloWithAiType.serviceTypeSource === 'ai'
+  );
+
+  // Kiểm tra hàm chọn nhanh 1 chạm + phân loại Lưu tất cả
+  const hasNewHelpers =
+    typeof backfillEngine.applyManualServicePreset === 'function' &&
+    typeof backfillEngine.summarizeBulkSaveEligibility === 'function' &&
+    typeof backfillEngine.isBankOnlyDraft === 'function';
+
+  if (!hasNewHelpers) {
+    check(
+      'Tồn tại helper chọn nhanh 1 chạm, gợi ý chỉ-ngân-hàng và siết "Lưu tất cả"',
+      false,
+      'Chưa có applyManualServicePreset / summarizeBulkSaveEligibility / isBankOnlyDraft trong backfillEngine.ts'
+    );
+  } else {
+    const manualReady = backfillEngine.applyManualServicePreset({
+      draft: bankOnly,
+      preset: 'thay_loi_tho',
+      materials: DEFAULT_MATERIALS,
+      settings: DEFAULT_SETTINGS,
+    });
+    const manualUncertainDate = { ...manualReady, id: 'd-uncertain', dateUncertain: true };
+    const manualPossibleDup = { ...manualReady, id: 'd-dup', possibleDuplicate: true };
+    const aiUnconfirmed = { ...zaloWithAiType, id: 'd-ai-unconfirmed' };
+    const emptyType = { ...bankOnly, id: 'd-empty-type' };
+
+    check(
+      'Chọn nhanh 1 chạm (Thay 3 lõi thô) đặt serviceTypeSource="manual" và lúc này mới tự điền vật tư mặc định 6B.2',
+      manualReady.serviceTypeSource === 'manual' &&
+        manualReady.serviceTypes.includes('thay_loi') &&
+        manualReady.coreGroupsReplaced.includes('loi_tho') &&
+        manualReady.items.some((it) => it.materialId === 'mat_tho_karofi_duo') &&
+        backfillEngine.isBankOnlyDraft(bankOnly) === true &&
+        backfillEngine.isBankOnlyDraft(photoOnly) === false
+    );
+
+    const summary = backfillEngine.summarizeBulkSaveEligibility([
+      manualReady,
+      manualUncertainDate,
+      manualPossibleDup,
+      aiUnconfirmed,
+      emptyType,
+    ]);
+
+    check(
+      '"Lưu tất cả" CHỈ lưu 1 nháp đủ căn+ngày+loại việc do tôi chọn & không có cờ cảnh báo; 4 nháp còn lại (ngày không chắc, nghi trùng, AI chưa xác nhận, chưa chọn loại việc) bị giữ lại kèm đúng lý do',
+      summary.eligible.length === 1 &&
+        summary.eligible[0].id === manualReady.id &&
+        summary.needManualReview.length === 4 &&
+        summary.reasonCounts.dateUncertain === 1 &&
+        summary.reasonCounts.possibleDuplicate === 1 &&
+        summary.reasonCounts.aiUnconfirmed === 1 &&
+        summary.reasonCounts.missingServiceType === 1,
+      JSON.stringify({
+        eligible: summary.eligible.length,
+        review: summary.needManualReview.length,
+        reasons: summary.reasonCounts,
+      })
     );
   }
 }

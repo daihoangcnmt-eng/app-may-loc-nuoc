@@ -5,6 +5,7 @@ import type {
   BackfillBankTransaction,
   BackfillDraft,
   BackfillPhotoAttachment,
+  BackfillServiceSource,
   BackfillSourceType,
   Contact,
   ContactRole,
@@ -318,8 +319,9 @@ export function groupPhotosIntoBackfillDrafts(
       status: 'pending',
       dateISO: rep.dateISO,
       dateUncertain: !hasCertain,
-      serviceTypes: ['thay_loi'],
-      coreGroupsReplaced: ['loi_tho'],
+      serviceTypes: [],
+      serviceTypeSource: 'empty',
+      coreGroupsReplaced: [],
       items: [],
       collectedAmount: 0,
       paymentStatus: 'da_thu_tien_mat',
@@ -691,8 +693,9 @@ export function buildDraftsFromBankTransactions(params: {
       customerName: match.contact?.name || tx.senderName,
       customerPhone: match.contact?.phone,
       customerRole: match.contact?.role,
-      serviceTypes: ['thay_loi'],
-      coreGroupsReplaced: ['loi_tho'],
+      serviceTypes: [],
+      serviceTypeSource: 'empty',
+      coreGroupsReplaced: [],
       items: [],
       collectedAmount: tx.amount,
       paymentStatus: 'da_chuyen_khoan',
@@ -756,14 +759,13 @@ export function buildDraftsFromZaloExtractions(params: {
     const normUnit =
       match.apartment?.normalizedUnitCode ||
       (item.unitCode ? normalizeUnitCode(item.unitCode) : undefined);
-    const serviceTypes: ServiceType[] =
-      item.serviceTypes && item.serviceTypes.length > 0 ? item.serviceTypes : ['thay_loi'];
+    const hasAiServiceTypes = Boolean(item.serviceTypes && item.serviceTypes.length > 0);
+    const serviceTypes: ServiceType[] = hasAiServiceTypes ? item.serviceTypes! : [];
+    const serviceTypeSource: BackfillServiceSource = hasAiServiceTypes ? 'ai' : 'empty';
     const coreGroups: CoreGroup[] =
       item.coreGroups && item.coreGroups.length > 0
         ? item.coreGroups
-        : serviceTypes.includes('thay_loi')
-          ? ['loi_tho']
-          : [];
+        : [];
 
     const validDate =
       item.dateISO && /^\d{4}-\d{2}-\d{2}$/.test(item.dateISO) ? item.dateISO : undefined;
@@ -784,6 +786,7 @@ export function buildDraftsFromZaloExtractions(params: {
       customerPhone: match.contact?.phone || normalizePhoneVN(item.phone) || undefined,
       customerRole: item.role || match.contact?.role || 'chua_ro',
       serviceTypes,
+      serviceTypeSource,
       coreGroupsReplaced: coreGroups,
       items: [],
       collectedAmount: Math.max(0, Math.round(Number(item.amount) || 0)),
@@ -878,11 +881,31 @@ function combineTwoDrafts(a: BackfillDraft, b: BackfillDraft, nowISO: string): B
   }
   const photos = Array.from(photoMap.values());
 
-  // Hợp nhất loại việc & nhóm lõi
-  const serviceTypes = Array.from(new Set([...(a.serviceTypes ?? []), ...(b.serviceTypes ?? [])]));
-  const coreGroupsReplaced = Array.from(
-    new Set([...(a.coreGroupsReplaced ?? []), ...(b.coreGroupsReplaced ?? [])])
-  );
+  // Hợp nhất loại việc & nguồn loại việc (ưu tiên 'manual' > 'ai' > 'empty', TUYỆT ĐỐI không tự điền!)
+  const srcA: BackfillServiceSource =
+    a.serviceTypeSource ?? (a.serviceTypes.length > 0 ? 'ai' : 'empty');
+  const srcB: BackfillServiceSource =
+    b.serviceTypeSource ?? (b.serviceTypes.length > 0 ? 'ai' : 'empty');
+
+  let serviceTypes: ServiceType[] = [];
+  let coreGroupsReplaced: CoreGroup[] = [];
+  let serviceTypeSource: BackfillServiceSource = 'empty';
+
+  if (srcA === 'manual' && a.serviceTypes.length > 0) {
+    serviceTypes = [...a.serviceTypes];
+    coreGroupsReplaced = [...(a.coreGroupsReplaced ?? [])];
+    serviceTypeSource = 'manual';
+  } else if (srcB === 'manual' && b.serviceTypes.length > 0) {
+    serviceTypes = [...b.serviceTypes];
+    coreGroupsReplaced = [...(b.coreGroupsReplaced ?? [])];
+    serviceTypeSource = 'manual';
+  } else {
+    serviceTypes = Array.from(new Set([...(a.serviceTypes ?? []), ...(b.serviceTypes ?? [])]));
+    coreGroupsReplaced = Array.from(
+      new Set([...(a.coreGroupsReplaced ?? []), ...(b.coreGroupsReplaced ?? [])])
+    );
+    serviceTypeSource = serviceTypes.length > 0 ? 'ai' : 'empty';
+  }
 
   const items = a.items.length > 0 ? a.items : b.items;
   const zaloSummary = [a.zaloSummary, b.zaloSummary].filter(Boolean).join(' | ') || undefined;
@@ -911,7 +934,8 @@ function combineTwoDrafts(a: BackfillDraft, b: BackfillDraft, nowISO: string): B
     tdsFeed: a.tdsFeed ?? b.tdsFeed,
     tdsAfterRo: a.tdsAfterRo ?? b.tdsAfterRo,
     tdsAfterFunctional: a.tdsAfterFunctional ?? b.tdsAfterFunctional,
-    serviceTypes: serviceTypes.length > 0 ? serviceTypes : ['thay_loi'],
+    serviceTypes,
+    serviceTypeSource,
     coreGroupsReplaced,
     items,
     collectedAmount,
@@ -1057,7 +1081,186 @@ export function isDraftReadyToSave(draft: BackfillDraft): boolean {
   return hasApartment && hasDate && hasService;
 }
 
-/** Tự điền vật tư mặc định 6B.2 cho nháp khi chọn loại Thay lõi mà chưa có items */
+export function getEffectiveServiceSource(draft: Pick<BackfillDraft, 'serviceTypes' | 'serviceTypeSource'>): BackfillServiceSource {
+  if (!draft.serviceTypes || draft.serviceTypes.length === 0) return 'empty';
+  return draft.serviceTypeSource ?? 'ai';
+}
+
+export function isBankOnlyDraft(draft: Pick<BackfillDraft, 'sources'>): boolean {
+  return draft.sources.length === 1 && draft.sources[0] === 'bank';
+}
+
+export type BackfillQuickServicePreset =
+  | 'thay_loi_tho'
+  | 'thay_ro'
+  | 'thay_full'
+  | 'sua_chua'
+  | 'lap_dat'
+  | 'bao_hanh';
+
+export const BACKFILL_QUICK_SERVICE_PRESETS: Array<{
+  key: BackfillQuickServicePreset;
+  label: string;
+  serviceTypes: ServiceType[];
+  coreGroups: CoreGroup[];
+}> = [
+  { key: 'thay_loi_tho', label: 'Thay 3 lõi thô', serviceTypes: ['thay_loi'], coreGroups: ['loi_tho'] },
+  { key: 'thay_ro', label: 'Thay RO', serviceTypes: ['thay_loi'], coreGroups: ['loi_ro'] },
+  {
+    key: 'thay_full',
+    label: 'Thay full',
+    serviceTypes: ['thay_loi'],
+    coreGroups: ['loi_tho', 'cum_chuc_nang', 'loi_ro'],
+  },
+  { key: 'sua_chua', label: 'Sửa chữa', serviceTypes: ['sua_chua'], coreGroups: [] },
+  { key: 'lap_dat', label: 'Lắp mới', serviceTypes: ['lap_dat'], coreGroups: [] },
+  { key: 'bao_hanh', label: 'Bảo hành', serviceTypes: ['bao_hanh'], coreGroups: [] },
+];
+
+/**
+ * Nút chọn nhanh loại việc 1 chạm ngay trên thẻ nháp:
+ * - Đặt rõ nguồn `serviceTypeSource = 'manual'` ("tôi chọn")
+ * - Chỉ lúc này mới tự điền vật tư mặc định 6B.2 nếu là loại Thay lõi.
+ */
+export function applyManualServicePreset(params: {
+  draft: BackfillDraft;
+  preset: BackfillQuickServicePreset;
+  materials: Material[];
+  settings: AppSettings;
+  nowISO?: string;
+}): BackfillDraft {
+  const def = BACKFILL_QUICK_SERVICE_PRESETS.find((p) => p.key === params.preset);
+  if (!def) return params.draft;
+  const nextBase: BackfillDraft = {
+    ...params.draft,
+    serviceTypes: [...def.serviceTypes],
+    serviceTypeSource: 'manual',
+    coreGroupsReplaced: [...def.coreGroups],
+    items: [],
+    updatedAt: params.nowISO ?? new Date().toISOString(),
+  };
+  const autoItems = resolveBackfillDraftItems({
+    draft: nextBase,
+    materials: params.materials,
+    settings: params.settings,
+  });
+  return {
+    ...nextBase,
+    items: autoItems,
+  };
+}
+
+export type BulkSaveBlockReason =
+  | 'missingApartment'
+  | 'missingDate'
+  | 'missingServiceType'
+  | 'dateUncertain'
+  | 'possibleDuplicate'
+  | 'aiUnconfirmed';
+
+export interface BulkSaveReviewEntry {
+  draft: BackfillDraft;
+  reasons: BulkSaveBlockReason[];
+}
+
+export interface BulkSaveEligibilitySummary {
+  /** Các nháp ĐỦ ĐIỀU KIỆN cho "Lưu tất cả nháp đủ thông tin" */
+  eligible: BackfillDraft[];
+  /** Các nháp pending cần chủ app xem từng cái kèm lý do */
+  needManualReview: BulkSaveReviewEntry[];
+  reasonCounts: Record<BulkSaveBlockReason, number>;
+  /** Dòng tóm tắt lý do tiếng Việt để hiện ngay trên hộp xác nhận */
+  reasonLines: string[];
+}
+
+/**
+ * Siết quy tắc "Lưu tất cả nháp đủ thông tin" (Vá 6C.2):
+ * CHỈ cho phép lưu hàng loạt khi nháp có ĐỦ căn + ngày + loại việc VÀ KHÔNG có bất kỳ cờ nào trong:
+ *  - "Ngày không chắc" (`dateUncertain`)
+ *  - "Có thể đã nhập" (`possibleDuplicate`)
+ *  - Loại việc do AI đọc mà chủ app chưa xác nhận (`serviceTypeSource !== 'manual'`)
+ */
+export function getBulkSaveBlockReasons(draft: BackfillDraft): BulkSaveBlockReason[] {
+  const reasons: BulkSaveBlockReason[] = [];
+  if (!draft.matchedApartmentId) reasons.push('missingApartment');
+  if (!draft.dateISO || !/^\d{4}-\d{2}-\d{2}$/.test(draft.dateISO)) {
+    reasons.push('missingDate');
+  }
+  if (!draft.serviceTypes || draft.serviceTypes.length === 0) {
+    reasons.push('missingServiceType');
+  } else if (getEffectiveServiceSource(draft) !== 'manual') {
+    reasons.push('aiUnconfirmed');
+  }
+  if (draft.dateUncertain) reasons.push('dateUncertain');
+  if (draft.possibleDuplicate) reasons.push('possibleDuplicate');
+  return reasons;
+}
+
+export function isDraftEligibleForBulkSave(draft: BackfillDraft): boolean {
+  if (draft.status !== 'pending') return false;
+  return getBulkSaveBlockReasons(draft).length === 0;
+}
+
+export function summarizeBulkSaveEligibility(drafts: BackfillDraft[]): BulkSaveEligibilitySummary {
+  const eligible: BackfillDraft[] = [];
+  const needManualReview: BulkSaveReviewEntry[] = [];
+  const reasonCounts: Record<BulkSaveBlockReason, number> = {
+    missingApartment: 0,
+    missingDate: 0,
+    missingServiceType: 0,
+    dateUncertain: 0,
+    possibleDuplicate: 0,
+    aiUnconfirmed: 0,
+  };
+
+  for (const d of drafts) {
+    if (d.status !== 'pending') continue;
+    const reasons = getBulkSaveBlockReasons(d);
+    if (reasons.length === 0) {
+      eligible.push(d);
+    } else {
+      needManualReview.push({ draft: d, reasons });
+      for (const r of reasons) {
+        reasonCounts[r]++;
+      }
+    }
+  }
+
+  const labelMap: Record<BulkSaveBlockReason, string> = {
+    missingServiceType: 'chưa chọn loại việc',
+    aiUnconfirmed: 'loại việc AI đọc chưa xác nhận',
+    missingApartment: 'chưa gắn căn hộ',
+    missingDate: 'chưa có ngày',
+    dateUncertain: 'ngày không chắc',
+    possibleDuplicate: 'có thể đã nhập (nghi trùng)',
+  };
+
+  const reasonLines: string[] = [];
+  (
+    [
+      'missingServiceType',
+      'aiUnconfirmed',
+      'dateUncertain',
+      'possibleDuplicate',
+      'missingApartment',
+      'missingDate',
+    ] as BulkSaveBlockReason[]
+  ).forEach((key) => {
+    const cnt = reasonCounts[key];
+    if (cnt > 0) {
+      reasonLines.push(`${cnt} nháp ${labelMap[key]}`);
+    }
+  });
+
+  return {
+    eligible,
+    needManualReview,
+    reasonCounts,
+    reasonLines,
+  };
+}
+
+/** Tự điền vật tư mặc định 6B.2 cho nháp CHỈ SAU KHI loại việc Thay lõi đã được chọn */
 export function resolveBackfillDraftItems(params: {
   draft: BackfillDraft;
   materials: Material[];
@@ -1066,7 +1269,7 @@ export function resolveBackfillDraftItems(params: {
   if (params.draft.items && params.draft.items.length > 0) {
     return params.draft.items;
   }
-  if (!params.draft.serviceTypes.includes('thay_loi')) {
+  if (!params.draft.serviceTypes || !params.draft.serviceTypes.includes('thay_loi')) {
     return [];
   }
 

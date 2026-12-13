@@ -355,6 +355,8 @@ export interface Job extends SyncMeta {
 
 export type BackfillSourceType = 'photo' | 'zalo' | 'bank';
 export type BackfillDraftStatus = 'pending' | 'saved' | 'skipped';
+/** Nguồn xác định loại việc trên nháp nhập bù: "tôi chọn" / "AI đọc" / "trống" */
+export type BackfillServiceSource = 'manual' | 'ai' | 'empty';
 
 export interface BackfillPhotoAttachment {
   id: string;
@@ -407,6 +409,8 @@ export interface BackfillDraft {
   tdsAfterFunctional?: number;
   /** Công việc & vật tư */
   serviceTypes: ServiceType[];
+  /** Nguồn loại việc: 'manual' (tôi chọn) | 'ai' (AI đọc chưa xác nhận) | 'empty' (chưa có căn cứ) */
+  serviceTypeSource?: BackfillServiceSource;
   coreGroupsReplaced: CoreGroup[];
   items: JobItem[];
   collectedAmount: number;

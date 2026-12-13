@@ -44,11 +44,15 @@ import type {
 } from '../types/models';
 import {
   addIgnoredBankSender,
+  applyManualServicePreset,
+  BACKFILL_QUICK_SERVICE_PRESETS,
   buildDraftsFromBankTransactions,
   buildDraftsFromZaloExtractions,
   buildRealJobFromBackfillDraft,
   computeBackfillDueImpact,
+  getEffectiveServiceSource,
   groupPhotosIntoBackfillDrafts,
+  isBankOnlyDraft,
   isDraftReadyToSave,
   isIgnoredBankSender,
   markPossibleDuplicateDrafts,
@@ -57,7 +61,10 @@ import {
   parseBankStatementWorkbook,
   resolveBackfillDraftItems,
   suggestApartmentFromSignals,
+  summarizeBulkSaveEligibility,
+  type BackfillQuickServicePreset,
   type BackfillSaveSummary,
+  type BulkSaveEligibilitySummary,
   type RawPhotoForGrouping,
 } from '../utils/backfillEngine';
 import { readPhotoTimestampFromFile } from '../utils/exifReader';
@@ -169,8 +176,8 @@ export function BackfillQueueView({
   const [newAptRole, setNewAptRole] = useState<ContactRole>('chu_nha');
   const [newAptBrand, setNewAptBrand] = useState('');
 
-  // Xác nhận Lưu tất cả nháp đủ thông tin cho tháng
-  const [bulkSaveConfirm, setBulkSaveConfirm] = useState<BackfillDraft[] | null>(null);
+  // Xác nhận Lưu tất cả nháp đủ thông tin cho tháng (ghi rõ X nháp lưu, Y nháp cần xem từng cái + lý do)
+  const [bulkSaveConfirm, setBulkSaveConfirm] = useState<BulkSaveEligibilitySummary | null>(null);
 
   // Tóm tắt sau khi lưu đợt nhập bù (dueEngine impact + cảnh báo hoa hồng + gợi ý kiểm kho)
   const [lastSaveSummary, setLastSaveSummary] = useState<BackfillSaveSummary | null>(null);
@@ -207,8 +214,8 @@ export function BackfillQueueView({
     });
   }, [checkedDrafts, statusTab, monthFilter]);
 
-  const readyToSaveInView = useMemo(
-    () => filteredDrafts.filter((d) => isDraftReadyToSave(d)),
+  const bulkEligibility = useMemo(
+    () => summarizeBulkSaveEligibility(filteredDrafts),
     [filteredDrafts]
   );
 
@@ -481,6 +488,9 @@ export function BackfillQueueView({
               machines,
               contacts,
             });
+            const canUseAiServiceTypes =
+              d.serviceTypeSource !== 'manual' &&
+              Boolean(info.serviceTypes && info.serviceTypes.length > 0);
             const nextDraft: BackfillDraft = {
               ...d,
               matchedApartmentId: d.matchedApartmentId || match.apartment?.id,
@@ -494,12 +504,12 @@ export function BackfillQueueView({
                 (info.unitCode ? normalizeUnitCode(info.unitCode) : undefined),
               machineBrand: d.machineBrand || info.machineBrand,
               machineModel: d.machineModel || info.machineModel,
-              serviceTypes:
-                info.serviceTypes && info.serviceTypes.length > 0
-                  ? info.serviceTypes
-                  : d.serviceTypes,
+              serviceTypes: canUseAiServiceTypes ? info.serviceTypes! : d.serviceTypes,
+              serviceTypeSource: canUseAiServiceTypes
+                ? 'ai'
+                : getEffectiveServiceSource(d),
               coreGroupsReplaced:
-                info.coreGroups && info.coreGroups.length > 0
+                canUseAiServiceTypes && info.coreGroups && info.coreGroups.length > 0
                   ? info.coreGroups
                   : d.coreGroupsReplaced,
               tdsFeed: d.tdsFeed ?? info.tdsFeed,
@@ -867,9 +877,33 @@ export function BackfillQueueView({
     }
   }
 
+  async function handleQuickSelectServicePreset(
+    draft: BackfillDraft,
+    preset: BackfillQuickServicePreset
+  ) {
+    const updated = applyManualServicePreset({
+      draft,
+      preset,
+      materials,
+      settings,
+    });
+    await db.backfillDrafts.put(updated);
+  }
+
+  async function handleConfirmAiServiceType(draft: BackfillDraft) {
+    const autoItems = resolveBackfillDraftItems({ draft, materials, settings });
+    await db.backfillDrafts.put({
+      ...draft,
+      serviceTypeSource: 'manual',
+      items: draft.items.length > 0 ? draft.items : autoItems,
+      updatedAt: new Date().toISOString(),
+    });
+    onNotify('Đã xác nhận loại việc.');
+  }
+
   async function handleSaveEditedDraft() {
     if (!editingDraft) return;
-    // Nếu chọn Thay lõi mà chưa có vật tư -> tự điền theo vật tư mặc định 6B.2
+    // Chỉ điền vật tư mặc định 6B.2 sau khi loại việc đã được chọn
     const autoItems = resolveBackfillDraftItems({
       draft: editingDraft,
       materials,
@@ -877,6 +911,12 @@ export function BackfillQueueView({
     });
     const toPut: BackfillDraft = {
       ...editingDraft,
+      serviceTypeSource:
+        editingDraft.serviceTypes.length > 0
+          ? editingDraft.serviceTypeSource === 'ai'
+            ? 'manual'
+            : editingDraft.serviceTypeSource || 'manual'
+          : 'empty',
       items: editingDraft.items.length > 0 ? editingDraft.items : autoItems,
       updatedAt: new Date().toISOString(),
     };
@@ -1213,17 +1253,25 @@ export function BackfillQueueView({
           </div>
         )}
 
-        {/* Nút Lưu tất cả nháp đủ thông tin */}
-        {statusTab === 'pending' && readyToSaveInView.length > 0 && (
-          <button
-            type="button"
-            disabled={Boolean(busyLabel)}
-            onClick={() => setBulkSaveConfirm(readyToSaveInView)}
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 text-sm font-extrabold text-white shadow-xs active:bg-emerald-700 disabled:opacity-50"
-          >
-            <CheckCircle2 className="h-5 w-5" />
-            Lưu tất cả nháp đủ thông tin ({readyToSaveInView.length} việc)
-          </button>
+        {/* Nút Lưu tất cả nháp đủ thông tin (siết chặt theo Vá 6C.2) */}
+        {statusTab === 'pending' && filteredDrafts.length > 0 && (
+          <div className="space-y-1">
+            <button
+              type="button"
+              disabled={Boolean(busyLabel) || bulkEligibility.eligible.length === 0}
+              onClick={() => setBulkSaveConfirm(bulkEligibility)}
+              className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 text-sm font-extrabold text-white shadow-xs active:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-500"
+            >
+              <CheckCircle2 className="h-5 w-5" />
+              Lưu tất cả nháp đủ thông tin ({bulkEligibility.eligible.length} việc)
+            </button>
+            {bulkEligibility.needManualReview.length > 0 && (
+              <div className="px-1 text-[11px] font-semibold text-slate-500">
+                Còn {bulkEligibility.needManualReview.length} nháp cần xem từng cái:{' '}
+                {bulkEligibility.reasonLines.join(' • ')}
+              </div>
+            )}
+          </div>
         )}
       </section>
 
@@ -1409,59 +1457,140 @@ export function BackfillQueueView({
                   )}
                 </div>
 
-                {/* Loại việc, vật tư mặc định 6B.2, tiền & thanh toán */}
-                <div className="space-y-1 text-xs">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {draft.serviceTypes.map((st) => (
-                      <span
-                        key={st}
-                        className="rounded-lg bg-sky-100 px-2 py-0.5 font-extrabold text-sky-800"
-                      >
-                        {SERVICE_LABELS[st]}
-                      </span>
-                    ))}
-                    {draft.coreGroupsReplaced.map((cg) => (
-                      <span
-                        key={cg}
-                        className="rounded-lg bg-slate-100 px-2 py-0.5 font-semibold text-slate-700"
-                      >
-                        {CORE_GROUP_LABELS[cg]}
-                      </span>
-                    ))}
-                  </div>
+                {/* Loại việc + nguồn (Tôi chọn / AI đọc / Trống) + nút chọn nhanh 1 chạm */}
+                {(() => {
+                  const svcSource = getEffectiveServiceSource(draft);
+                  const bankOnly = isBankOnlyDraft(draft);
+                  return (
+                    <div className="space-y-1.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {draft.serviceTypes.length > 0 ? (
+                            <>
+                              {draft.serviceTypes.map((st) => (
+                                <span
+                                  key={st}
+                                  className="rounded-lg bg-sky-100 px-2 py-0.5 font-extrabold text-sky-800"
+                                >
+                                  {SERVICE_LABELS[st]}
+                                </span>
+                              ))}
+                              {draft.coreGroupsReplaced.map((cg) => (
+                                <span
+                                  key={cg}
+                                  className="rounded-lg bg-slate-100 px-2 py-0.5 font-semibold text-slate-700"
+                                >
+                                  {CORE_GROUP_LABELS[cg]}
+                                </span>
+                              ))}
+                            </>
+                          ) : (
+                            <span className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-0.5 font-extrabold text-rose-700">
+                              Chưa chọn loại việc
+                            </span>
+                          )}
+                        </div>
 
-                  {effectiveItems.length > 0 && (
-                    <div className="text-slate-600">
-                      Vật tư:{' '}
-                      <strong className="text-slate-800">
-                        {effectiveItems.map((it) => `${it.name} x${it.quantity}`).join(', ')}
-                      </strong>
+                        <div className="flex items-center gap-1">
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              svcSource === 'manual'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : svcSource === 'ai'
+                                  ? 'bg-violet-100 text-violet-800'
+                                  : 'bg-slate-100 text-slate-500'
+                            }`}
+                          >
+                            {svcSource === 'manual'
+                              ? 'Tôi chọn'
+                              : svcSource === 'ai'
+                                ? 'AI đọc'
+                                : 'Trống'}
+                          </span>
+                          {draft.status === 'pending' && svcSource === 'ai' && (
+                            <button
+                              type="button"
+                              onClick={() => void handleConfirmAiServiceType(draft)}
+                              className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-extrabold text-white active:bg-emerald-700"
+                            >
+                              ✓ Xác nhận
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Gợi ý riêng khi nháp chỉ có nguồn ngân hàng */}
+                      {draft.status === 'pending' && bankOnly && (
+                        <div className="text-[11px] font-semibold text-amber-800">
+                          Chỉ có giao dịch tiền — hãy chọn loại việc
+                        </div>
+                      )}
+
+                      {/* Nút chọn nhanh loại việc 1 chạm ngay trên thẻ */}
+                      {draft.status === 'pending' && (
+                        <div className="flex flex-wrap gap-1 pt-0.5">
+                          {BACKFILL_QUICK_SERVICE_PRESETS.map((preset) => {
+                            const isSelected =
+                              svcSource === 'manual' &&
+                              draft.serviceTypes.join(',') === preset.serviceTypes.join(',') &&
+                              draft.coreGroupsReplaced.join(',') === preset.coreGroups.join(',');
+                            return (
+                              <button
+                                key={preset.key}
+                                type="button"
+                                onClick={() =>
+                                  void handleQuickSelectServicePreset(draft, preset.key)
+                                }
+                                className={`rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
+                                  isSelected
+                                    ? 'border-sky-600 bg-sky-600 text-white'
+                                    : 'border-slate-200 bg-slate-50 text-slate-700 active:bg-sky-50'
+                                }`}
+                              >
+                                {preset.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {effectiveItems.length > 0 && (
+                        <div className="text-slate-600">
+                          Vật tư:{' '}
+                          <strong className="text-slate-800">
+                            {effectiveItems.map((it) => `${it.name} x${it.quantity}`).join(', ')}
+                          </strong>
+                        </div>
+                      )}
+
+                      {draft.bankTransaction && (
+                        <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 px-2.5 py-1.5 text-[11px] text-emerald-900">
+                          💳 CK {formatDateVN(draft.bankTransaction.dateISO)}:{' '}
+                          {draft.bankTransaction.senderName
+                            ? `${draft.bankTransaction.senderName} — `
+                            : ''}
+                          {draft.bankTransaction.content || 'Giao dịch tiền vào'}
+                        </div>
+                      )}
+
+                      {draft.zaloSummary && (
+                        <div className="rounded-xl bg-violet-50/70 border border-violet-200 px-2.5 py-1.5 text-[11px] text-violet-900">
+                          💬 {draft.zaloSummary}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <span className="text-sm font-black text-emerald-700">
+                          {formatMoney(draft.collectedAmount)}
+                        </span>
+                        <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                          {PAYMENT_STATUS_LABELS[draft.paymentStatus]}
+                          {draft.deductInventory ? ' • Có trừ kho' : ' • Không trừ kho'}
+                        </span>
+                      </div>
                     </div>
-                  )}
-
-                  {draft.bankTransaction && (
-                    <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 px-2.5 py-1.5 text-[11px] text-emerald-900">
-                      💳 CK {formatDateVN(draft.bankTransaction.dateISO)}: {draft.bankTransaction.senderName ? `${draft.bankTransaction.senderName} — ` : ''}
-                      {draft.bankTransaction.content || 'Giao dịch tiền vào'}
-                    </div>
-                  )}
-
-                  {draft.zaloSummary && (
-                    <div className="rounded-xl bg-violet-50/70 border border-violet-200 px-2.5 py-1.5 text-[11px] text-violet-900">
-                      💬 {draft.zaloSummary}
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <span className="text-sm font-black text-emerald-700">
-                      {formatMoney(draft.collectedAmount)}
-                    </span>
-                    <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
-                      {PAYMENT_STATUS_LABELS[draft.paymentStatus]}
-                      {draft.deductInventory ? ' • Có trừ kho' : ' • Không trừ kho'}
-                    </span>
-                  </div>
-                </div>
+                  );
+                })()}
 
                 {/* Cảnh báo hoa hồng nếu có người giới thiệu */}
                 {refObj && (
@@ -1609,11 +1738,25 @@ export function BackfillQueueView({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
           <div className="w-full max-w-sm rounded-3xl bg-white p-5 shadow-2xl space-y-4">
             <h3 className="text-base font-extrabold text-slate-900">
-              Lưu {bulkSaveConfirm.length} việc nhập bù?
+              Lưu {bulkSaveConfirm.eligible.length} nháp đủ thông tin?
             </h3>
-            <p className="text-xs leading-relaxed text-slate-600">
-              App sẽ tạo <strong>{bulkSaveConfirm.length} việc thật</strong> (gắn cờ Nhập bù, mặc định Đã thu, không trừ kho trừ việc đã bật công tắc, không gửi tin cảm ơn) và tự tính lại hạn thay lõi cho các căn liên quan.
-            </p>
+            <div className="space-y-2 text-xs leading-relaxed text-slate-600">
+              <p>
+                Sẽ lưu <strong>{bulkSaveConfirm.eligible.length} nháp</strong> (đủ căn + ngày chắc chắn + loại việc bạn đã chọn, không nghi trùng) thành việc thật và tính lại hạn thay lõi.
+              </p>
+              {bulkSaveConfirm.needManualReview.length > 0 && (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-amber-950 space-y-1">
+                  <div className="font-extrabold">
+                    Còn {bulkSaveConfirm.needManualReview.length} nháp cần xem từng cái:
+                  </div>
+                  <ul className="list-disc pl-4 space-y-0.5">
+                    {bulkSaveConfirm.reasonLines.map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -1624,10 +1767,10 @@ export function BackfillQueueView({
               </button>
               <button
                 type="button"
-                onClick={() => void saveDraftsToRealJobs(bulkSaveConfirm)}
+                onClick={() => void saveDraftsToRealJobs(bulkSaveConfirm.eligible)}
                 className="h-11 rounded-xl bg-emerald-600 text-sm font-extrabold text-white"
               >
-                Xác nhận Lưu
+                Xác nhận Lưu ({bulkSaveConfirm.eligible.length})
               </button>
             </div>
           </div>
@@ -1730,7 +1873,12 @@ export function BackfillQueueView({
                           : [...editingDraft.serviceTypes, st];
                         setEditingDraft({
                           ...editingDraft,
-                          serviceTypes: next.length > 0 ? next : [st],
+                          serviceTypes: next,
+                          serviceTypeSource: next.length > 0 ? 'manual' : 'empty',
+                          coreGroupsReplaced: next.includes('thay_loi')
+                            ? editingDraft.coreGroupsReplaced
+                            : [],
+                          items: [],
                         });
                       }}
                       className={`rounded-full px-3 py-1.5 text-xs font-bold ${
