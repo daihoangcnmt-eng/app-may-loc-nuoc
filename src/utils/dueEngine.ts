@@ -4,11 +4,13 @@ import type {
   Contact,
   ContactRole,
   CoreGroup,
+  Inquiry,
   Job,
   Machine,
   ReminderCycle,
   ReminderCycleStage,
 } from '../types/models';
+import { computeInquirySummary, type EvaluatedInquiry } from './inquiryEngine.ts';
 
 export type DueBucket = 'qua_han' | 'trong_7_ngay' | 'trong_30_ngay' | 'chua_den_han' | 'thieu_moc';
 
@@ -63,6 +65,8 @@ export interface TodayDashboardData {
   needOwnerContactItems: EnrichedDueItem[];
   waitingReminderItems: EnrichedDueItem[];
   waitingFeedbackJobs: Job[];
+  /** NGUỒN DUY NHẤT (Chặng 6E-1): khách hỏi giá đến hạn nhắc hôm nay từ Sổ khách hỏi giá */
+  dueInquiries: EvaluatedInquiry[];
   stoppedItems: EnrichedDueItem[];
   missingMilestoneMachineIds: string[];
   summary: {
@@ -331,11 +335,13 @@ export function computeTodayDashboard(params: {
   machines: Machine[];
   contacts: Contact[];
   jobs: Job[];
+  inquiries?: Inquiry[];
   reminderCycles: ReminderCycle[];
   settings: AppSettings;
   today: string;
 }): TodayDashboardData {
-  const { apartments, machines, contacts, jobs, reminderCycles, settings, today } = params;
+  const { apartments, machines, contacts, jobs, inquiries = [], reminderCycles, settings, today } =
+    params;
   const tomorrow = addDaysISO(today, 1);
 
   const aptById = new Map(apartments.map((a) => [a.id, a]));
@@ -355,7 +361,7 @@ export function computeTodayDashboard(params: {
     jobsByApt.set(j.apartmentId, aList);
   }
 
-  // 1. Lịch thi công (việc trạng thái Hẹn)
+  // 1. Lịch thi công (việc trạng thái Hẹn) — khách hỏi giá chuyển sang Sổ khách hỏi giá (dueInquiries)
   const scheduledToday: Job[] = [];
   const scheduledTomorrow: Job[] = [];
   const scheduledOther: Job[] = [];
@@ -367,15 +373,15 @@ export function computeTodayDashboard(params: {
       if (d === today) scheduledToday.push(j);
       else if (d === tomorrow) scheduledTomorrow.push(j);
       else scheduledOther.push(j);
-    } else if (j.status === 'da_bao_gia' || j.status === 'doi_phan_hoi') {
-      waitingFeedbackJobs.push(j);
     }
   }
 
-  // Sắp xếp đợi phản hồi mới nhất lên trước
-  waitingFeedbackJobs.sort((a, b) =>
-    (b.contactDate || b.updatedAt || '').localeCompare(a.contactDate || a.updatedAt || '')
-  );
+  const inquirySummary = computeInquirySummary({
+    inquiries,
+    todayISO: today,
+    settings,
+  });
+
   scheduledOther.sort((a, b) =>
     (a.scheduledDate || a.contactDate || '9999').localeCompare(
       b.scheduledDate || b.contactDate || '9999'
@@ -500,6 +506,7 @@ export function computeTodayDashboard(params: {
     needOwnerContactItems,
     waitingReminderItems,
     waitingFeedbackJobs,
+    dueInquiries: inquirySummary.dueToday,
     stoppedItems,
     missingMilestoneMachineIds: Array.from(missingMilestoneMachineSet),
     summary: {

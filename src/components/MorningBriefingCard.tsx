@@ -26,6 +26,7 @@ interface MorningBriefingCardProps {
   onOpenSchedule: () => void;
   onOpenPackingList: () => void;
   onOpenCareList: () => void;
+  onOpenInquiries?: () => void;
   onOpenReceivables: () => void;
   onOpenInventory: () => void;
   onOpenInventoryAudit?: () => void;
@@ -42,6 +43,7 @@ export function MorningBriefingCard({
   onOpenSchedule,
   onOpenPackingList,
   onOpenCareList,
+  onOpenInquiries,
   onOpenReceivables,
   onOpenInventory,
   onOpenInventoryAudit,
@@ -193,12 +195,12 @@ export function MorningBriefingCard({
 
             <button
               type="button"
-              onClick={onOpenCareList}
+              onClick={onOpenInquiries ?? onOpenCareList}
               className="flex items-center justify-between rounded-xl bg-white px-3 py-2 border border-slate-200/80 active:bg-amber-50"
             >
               <span className="flex items-center gap-2 font-semibold text-slate-700">
                 <PhoneCall className="h-4 w-4 text-amber-600" />
-                Khách cần gọi / nhắn lại
+                Khách hỏi giá đến hạn nhắc
               </span>
               <span className="font-extrabold text-amber-800">{briefing.needCallbackCount} khách</span>
             </button>

@@ -25,7 +25,10 @@ export async function saveInquiryToDb(inquiry: Inquiry): Promise<Inquiry> {
  * Ghi nhận đã gửi tin nhắn nhắc khách hỏi giá (sau khi chủ app tự gửi qua Nhắn 2 chạm / Zalo)
  * + tự cộng 1 lượt vào giới hạn tin/ngày (chung 2 máy).
  */
-export async function markInquiryRemindedInDb(inquiryId: string): Promise<{
+export async function markInquiryRemindedInDb(
+  inquiryId: string,
+  options?: { recordBatch?: boolean }
+): Promise<{
   updated?: Inquiry;
   batchSentToday: number;
   batchLimit: number;
@@ -40,6 +43,13 @@ export async function markInquiryRemindedInDb(inquiryId: string): Promise<{
   if (existing && !existing.deleted) {
     updated = applyInquiryReminded(existing, today, effSettings);
     await db.inquiries.put(updated);
+  }
+  if (options?.recordBatch === false) {
+    return {
+      updated,
+      batchSentToday: 0,
+      batchLimit: effSettings.dailyBatchMessageLimit ?? 20,
+    };
   }
   const batchStatus = await recordBatchMessageSentInDb(effSettings.dailyBatchMessageLimit);
   return {

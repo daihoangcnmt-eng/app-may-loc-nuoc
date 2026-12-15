@@ -3,8 +3,10 @@ import type {
   AppSettings,
   Contact,
   ContactRole,
+  Inquiry,
   Job,
   Machine,
+  MachineProduct,
   Material,
   MessageTemplate,
   ReminderCycle,
@@ -22,6 +24,13 @@ import {
   composeMessageForDueItem,
   formatPlaceName,
 } from './messaging.ts';
+import {
+  composeInquiryReminderMessage,
+  computeInquirySummary,
+  INQUIRY_INTEREST_LABELS,
+  INQUIRY_STATUS_LABELS,
+  type EvaluatedInquiry,
+} from './inquiryEngine.ts';
 import {
   composePaymentReminderMessage,
   computeReceivablesSummary,
@@ -61,6 +70,8 @@ export interface CareQueueItem {
   machine?: Machine;
   job?: Job;
   dueItem?: EnrichedDueItem;
+  inquiry?: Inquiry;
+  evaluatedInquiry?: EvaluatedInquiry;
   effectiveRole: ContactRole;
   /** Tin nhắn mặc định (offline, sẵn sàng gửi ngay hoặc nhờ AI viết riêng) */
   defaultMessage: string;
@@ -83,6 +94,8 @@ export function buildCareList(params: {
   machines: Machine[];
   contacts: Contact[];
   jobs: Job[];
+  inquiries?: Inquiry[];
+  machineProducts?: MachineProduct[];
   reminderCycles: ReminderCycle[];
   templates: MessageTemplate[];
   packages: ServicePackage[];
@@ -150,45 +163,49 @@ export function buildCareList(params: {
     }
   }
 
-  // 2. Khách hỏi giá / hỏi máy chưa chốt (từ Đọc tin khách 6A / tạo việc báo giá / tư vấn 2–30 ngày trước)
-  const quoteFollowups = activeJobs.filter((j) => {
-    if (j.status !== 'da_bao_gia' && j.status !== 'doi_phan_hoi' && j.status !== 'moi_lien_he') {
-      return false;
-    }
-    const base = (j.contactDate || j.createdAt || '').slice(0, 10);
-    if (!base) return false;
-    const diff = diffDaysISO(base, todayISO);
-    return diff >= 2 && diff <= 30;
+  // 2. Khách hỏi giá / hỏi máy chưa chốt — đọc từ NGUỒN DUY NHẤT `computeInquirySummary` (Chặng 6E-1)
+  const inquirySummary = computeInquirySummary({
+    inquiries: params.inquiries ?? [],
+    todayISO,
+    settings,
   });
 
-  for (const job of quoteFollowups) {
-    const apt = aptById.get(job.apartmentId);
-    const ct = contactById.get(job.contactId);
-    const mac = job.machineId ? machineById.get(job.machineId) : undefined;
-    const role = resolveRole(apt, ct);
-    const unitLabel = apt?.normalizedUnitCode || apt?.unitCode || apt?.project || 'nhà mình';
-    const ten = ct?.name?.trim() || 'anh/chị';
-    const isBuyMachine = job.serviceTypes.includes('tu_van') || Boolean(job.soldMachineProductId);
-
-    const defaultMessage = cleanMessageText(
-      isBuyMachine
-        ? `Chào anh/chị ${ten}, hôm trước anh/chị có hỏi tham khảo mẫu máy lọc nước cho căn ${unitLabel}. Không biết nhà mình đã chọn được mẫu ưng ý chưa ạ? Nếu cần em tư vấn thêm hoặc sắp lịch giao lắp cứ nhắn em nhé!`
-        : `Chào anh/chị ${ten}, hôm trước em có gửi báo giá dịch vụ máy lọc nước căn ${unitLabel}. Anh/chị xem có cần em sắp lịch qua kiểm tra/làm trong tuần này không ạ?`
-    );
+  for (const evInq of inquirySummary.dueToday) {
+    const inq = evInq.inquiry;
+    const step = evInq.nextRemindStep ?? 1;
+    const defaultMessage = composeInquiryReminderMessage({
+      inquiry: inq,
+      machineProducts: params.machineProducts,
+      packages: params.packages,
+      step,
+      businessName: settings.businessProfile?.brandName || settings.businessProfile?.ownerName,
+    });
+    const locLabel = [inq.unitCodeHint, inq.areaOrBuilding].filter(Boolean).join(' • ');
+    const interestDesc = inq.interestLabel || INQUIRY_INTEREST_LABELS[inq.interestType];
+    const priceDesc = inq.quotedPrice ? ` • Báo giá ${formatMoney(inq.quotedPrice)}` : '';
+    const syntheticContact: Contact = {
+      id: inq.sourceContactId || '',
+      name: inq.customerName,
+      phone: inq.phone,
+      zaloName: inq.zaloName,
+      source: inq.customerSource || 'khac',
+      role: 'chua_ro',
+      createdAt: inq.createdAt,
+      updatedAt: inq.updatedAt,
+    };
 
     items.push({
-      id: `quote__${job.id}`,
+      id: `inquiry__${inq.id}`,
       category: 'hoi_gia_chua_mua',
       priority: 2,
-      title: `${unitLabel} — ${ten}`,
-      subtitle: `${isBuyMachine ? 'Hỏi mua máy' : 'Đã báo giá / Đợi phản hồi'} từ ${formatDateVN(job.contactDate)}`,
-      apartment: apt,
-      contact: ct,
-      machine: mac,
-      job,
-      effectiveRole: role,
+      title: locLabel ? `${inq.customerName} — ${locLabel}` : inq.customerName,
+      subtitle: `${INQUIRY_STATUS_LABELS[inq.status]} • Nhắc lần ${step}/2 • ${interestDesc}${priceDesc}`,
+      contact: syntheticContact,
+      inquiry: inq,
+      evaluatedInquiry: evInq,
+      effectiveRole: 'chua_ro',
       defaultMessage,
-      aiContextSummary: `Khách ${ten} (${role === 'chu_nha' ? 'Chủ nhà' : 'Khách thuê'}), căn ${unitLabel}, ${isBuyMachine ? 'đang quan tâm mua máy lọc nước mới' : 'đã hỏi giá dịch vụ thay lõi/sửa máy'} từ ngày ${formatDateVN(job.contactDate)}. Viết tin hỏi thăm nhẹ nhàng, không ép mua.`,
+      aiContextSummary: `Khách hỏi giá ${inq.customerName}${locLabel ? ` (${locLabel})` : ''}, quan tâm ${interestDesc}${priceDesc}, lần liên hệ cuối ${formatDateVN(inq.lastContactDate)}, chuẩn bị nhắc lần ${step}/2.`,
     });
   }
 

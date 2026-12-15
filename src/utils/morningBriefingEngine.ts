@@ -3,6 +3,7 @@ import type {
   Apartment,
   AppSettings,
   Contact,
+  Inquiry,
   InventoryItem,
   Job,
   Machine,
@@ -70,6 +71,7 @@ export function computeMorningBriefing(params: {
   machines: Machine[];
   contacts: Contact[];
   jobs: Job[];
+  inquiries?: Inquiry[];
   materials: Material[];
   packages: ServicePackage[];
   stockMovements: StockMovement[];
@@ -88,6 +90,7 @@ export function computeMorningBriefing(params: {
     machines: params.machines,
     contacts: params.contacts,
     jobs: params.jobs,
+    inquiries: params.inquiries,
     reminderCycles: params.reminderCycles,
     settings: params.settings,
     today: todayISO,
@@ -153,12 +156,8 @@ export function computeMorningBriefing(params: {
     contacts: params.contacts,
   });
 
-  // Khách cần gọi / nhắn lại (đợi phản hồi, đã báo giá, mới liên hệ chưa xong)
-  const needCallbackCount = params.jobs.filter(
-    (j) =>
-      !j.deleted &&
-      (j.status === 'doi_phan_hoi' || j.status === 'da_bao_gia' || j.status === 'moi_lien_he')
-  ).length;
+  // Khách hỏi giá đến hạn nhắc hôm nay — đọc từ 1 NGUỒN DUY NHẤT (computeInquirySummary / dashboard.dueInquiries)
+  const needCallbackCount = dashboard.dueInquiries.length;
 
   // Hôm qua thu / lãi
   const yesterdayDoneJobs = params.jobs.filter(

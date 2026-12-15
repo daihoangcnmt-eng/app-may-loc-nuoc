@@ -63,6 +63,8 @@ interface MessageSheetProps {
   materials: Material[];
   onClose: () => void;
   onMarkedReminded?: (item: EnrichedDueItem) => Promise<void>;
+  /** Callback gọi khi chủ app bấm Mở chat Zalo / Chia sẻ / Chép từ khóa & mở Zalo (không tự gửi) */
+  onMessageDispatched?: () => void | Promise<void>;
   onNotify: (msg: string) => void;
 }
 
@@ -77,6 +79,7 @@ export function MessageSheet({
   materials,
   onClose,
   onMarkedReminded,
+  onMessageDispatched,
   onNotify,
 }: MessageSheetProps) {
   const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
@@ -252,6 +255,7 @@ export function MessageSheet({
       settings,
       onNotify,
     });
+    await onMessageDispatched?.();
   }
 
   async function handleCopyKeywordAndOpenZalo() {
@@ -262,6 +266,7 @@ export function MessageSheet({
       onNotify,
     });
     setStep2Hint(true);
+    await onMessageDispatched?.();
   }
 
   async function handleCopyMessage() {
@@ -275,7 +280,9 @@ export function MessageSheet({
     if (!ok) {
       await copyToClipboard(cleaned);
       onNotify('Trình duyệt không hỗ trợ Chia sẻ trực tiếp — đã chép sẵn tin nhắn.');
+      return;
     }
+    await onMessageDispatched?.();
   }
 
   async function handleMarkDone() {

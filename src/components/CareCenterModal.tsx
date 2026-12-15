@@ -31,6 +31,7 @@ import {
   copyToClipboard,
   openZaloChatWithPhone,
 } from '../utils/messaging';
+import { markInquiryRemindedInDb, markInquiryRepliedInDb } from '../utils/inquiryActions';
 import { markReminderSent } from '../utils/reminderActions';
 import { getLocalDeviceId } from '../utils/uuid';
 import { normalizePhoneVN } from '../utils/zalo';
@@ -46,6 +47,9 @@ export function CareCenterModal({ onClose, onNotify }: CareCenterModalProps) {
   const machines = useLiveQuery(() => db.machines.filter((x) => !x.deleted).toArray(), []) ?? [];
   const contacts = useLiveQuery(() => db.contacts.filter((x) => !x.deleted).toArray(), []) ?? [];
   const jobs = useLiveQuery(() => db.jobs.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const inquiries = useLiveQuery(() => db.inquiries.filter((x) => !x.deleted).toArray(), []) ?? [];
+  const machineProducts =
+    useLiveQuery(() => db.machineProducts.filter((x) => !x.deleted).toArray(), []) ?? [];
   const reminderCycles =
     useLiveQuery(() => db.reminderCycles.filter((x) => !x.deleted).toArray(), []) ?? [];
   const templates = useLiveQuery(() => db.templates.filter((x) => !x.deleted).toArray(), []) ?? [];
@@ -73,13 +77,28 @@ export function CareCenterModal({ onClose, onNotify }: CareCenterModalProps) {
         machines,
         contacts,
         jobs,
+        inquiries,
+        machineProducts,
         reminderCycles,
         templates,
         packages,
         materials,
         settings,
       }),
-    [today, apartments, machines, contacts, jobs, reminderCycles, templates, packages, materials, settings]
+    [
+      today,
+      apartments,
+      machines,
+      contacts,
+      jobs,
+      inquiries,
+      machineProducts,
+      reminderCycles,
+      templates,
+      packages,
+      materials,
+      settings,
+    ]
   );
 
   const [catFilter, setCatFilter] = useState<'all' | CareItemCategory>('all');
@@ -138,10 +157,16 @@ export function CareCenterModal({ onClose, onNotify }: CareCenterModalProps) {
     }
   }
 
-  async function markItemDone(item: CareQueueItem) {
+  async function markItemDone(item: CareQueueItem, options?: { fromBatch?: boolean }) {
     if (item.category === 'cam_on_sau_lam' && item.job) {
       await db.jobs.update(item.job.id, { thankYouSentAt: new Date().toISOString() });
       onNotify('Đã ghi nhận gửi tin cảm ơn!');
+    } else if (item.category === 'hoi_gia_chua_mua' && item.inquiry) {
+      const res = await markInquiryRemindedInDb(item.inquiry.id, {
+        recordBatch: !options?.fromBatch,
+      });
+      const stepNum = res.updated?.remindCount ?? (item.inquiry.remindCount + 1);
+      onNotify(`Đã ghi nhận nhắc khách hỏi giá lần ${stepNum}/2!`);
     } else if (item.dueItem) {
       await markReminderSent(item.dueItem, today);
       onNotify('Đã ghi nhận đã nhắc (tôn trọng giới hạn tối đa 2 lần/đợt)!');
@@ -344,7 +369,7 @@ export function CareCenterModal({ onClose, onNotify }: CareCenterModalProps) {
                       onNotify(`Đã đạt giới hạn ${batchLimitStatus.limit} tin hôm nay (cả 2 máy).`);
                       return;
                     }
-                    await markItemDone(batchCurrent);
+                    await markItemDone(batchCurrent, { fromBatch: true });
                     const nextSt = await recordBatchMessageSentInDb(settings.dailyBatchMessageLimit);
                     setBatchSentCount((c) => c + 1);
                     setBatchIdx((i) => i + 1);
@@ -418,7 +443,7 @@ export function CareCenterModal({ onClose, onNotify }: CareCenterModalProps) {
                     disabled={!aiAvail.available || isBusy}
                     onClick={() => void handleAiComposeForItem(item)}
                     title={aiAvail.reason}
-                    className="flex items-center justify-center gap-1 rounded-xl border border-violet-200 bg-violet-50 py-2 text-xs font-extrabold text-violet-800 active:bg-violet-100 disabled:opacity-45"
+                    className="flex min-h-11 items-center justify-center gap-1 rounded-xl border border-violet-200 bg-violet-50 py-2 text-xs font-extrabold text-violet-800 active:bg-violet-100 disabled:opacity-45"
                   >
                     {isBusy ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -430,12 +455,25 @@ export function CareCenterModal({ onClose, onNotify }: CareCenterModalProps) {
                   <button
                     type="button"
                     onClick={() => setActiveSheet({ item, message: msgText })}
-                    className="flex items-center justify-center gap-1 rounded-xl bg-sky-600 py-2 text-xs font-extrabold text-white active:bg-sky-700"
+                    className="flex min-h-11 items-center justify-center gap-1 rounded-xl bg-sky-600 py-2 text-xs font-extrabold text-white active:bg-sky-700"
                   >
                     <MessageCircle className="h-3.5 w-3.5" />
                     Nhắn 2 chạm
                   </button>
                 </div>
+                {item.category === 'hoi_gia_chua_mua' && item.inquiry && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await markInquiryRepliedInDb(item.inquiry!.id);
+                      onNotify(`Đã đặt lại lịch nhắc cho ${item.inquiry!.customerName} từ hôm nay!`);
+                    }}
+                    className="flex min-h-11 w-full items-center justify-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 py-2 text-xs font-extrabold text-emerald-800 active:bg-emerald-100"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Khách đã trả lời (đặt lại lịch)
+                  </button>
+                )}
               </div>
             );
           })
@@ -456,6 +494,13 @@ export function CareCenterModal({ onClose, onNotify }: CareCenterModalProps) {
           onMarkedReminded={async () => {
             await markItemDone(activeSheet.item);
           }}
+          onMessageDispatched={
+            activeSheet.item.category === 'hoi_gia_chua_mua' && activeSheet.item.inquiry
+              ? async () => {
+                  await markItemDone(activeSheet.item);
+                }
+              : undefined
+          }
           onClose={() => setActiveSheet(null)}
           onNotify={onNotify}
         />

@@ -143,12 +143,31 @@ console.log('\n=== 1. Bản tin buổi sáng (offline numbers + chống trùng 2
     },
   ];
 
+  const inquiriesForBriefing = [
+    {
+      id: 'inq-brief-1',
+      customerName: 'Chị Hương',
+      phone: '0909888777',
+      interestType: 'may_moi',
+      interestLabel: 'Karofi U95',
+      quotedPrice: 5_200_000,
+      sourceKind: 'khac',
+      status: 'moi_hoi',
+      remindCount: 0,
+      lastContactDate: '2026-12-04', // Cách 2026-12-12 đúng 8 ngày (>= 7) -> đến hạn nhắc 1!
+      nextFollowUpDate: '2026-12-11',
+      createdAt: '2026-12-04T00:00:00Z',
+      updatedAt: '2026-12-04T00:00:00Z',
+    },
+  ];
+
   const briefing = computeMorningBriefing({
     todayISO: '2026-12-12',
     apartments: apts,
     machines: macs,
     contacts: cts,
     jobs,
+    inquiries: inquiriesForBriefing,
     materials: DEFAULT_MATERIALS,
     packages: DEFAULT_PACKAGES,
     stockMovements: [],

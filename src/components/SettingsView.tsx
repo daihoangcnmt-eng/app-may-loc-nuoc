@@ -62,6 +62,7 @@ import {
   SERVICE_LABELS,
   todayISO,
 } from '../utils/format';
+import { computeInquirySummary } from '../utils/inquiryEngine';
 import { computeInventorySnapshot } from '../utils/inventoryEngine';
 import {
   computeDefaultCoreQuantity,
@@ -125,6 +126,7 @@ interface SettingsViewProps {
   onOpenReceivables: () => void;
   onOpenBackfill: () => void;
   onOpenSocialGroups: () => void;
+  onOpenInquiries?: () => void;
   onOpenInventory: () => void;
   onOpenMachineCatalog: () => void;
   onOpenAiSettings: () => void;
@@ -146,6 +148,7 @@ export function SettingsView({
   onOpenReceivables,
   onOpenBackfill,
   onOpenSocialGroups,
+  onOpenInquiries,
   onOpenInventory,
   onOpenMachineCatalog,
   onOpenAiSettings,
@@ -258,6 +261,13 @@ export function SettingsView({
       () => db.socialGroups.filter((g) => !g.deleted && g.enabled).count(),
       []
     ) ?? 0;
+  const allInquiries =
+    useLiveQuery(() => db.inquiries.filter((i) => !i.deleted).toArray(), []) ?? [];
+  const inquirySummary = computeInquirySummary({
+    inquiries: allInquiries,
+    todayISO: todayISO(),
+    settings,
+  });
 
   const allMaterials =
     useLiveQuery(() => db.materials.filter((x) => !x.deleted && x.active).toArray(), []) ?? [];
@@ -468,6 +478,15 @@ export function SettingsView({
   const [longOverdueMonths, setLongOverdueMonths] = useState(
     String(settings.longOverdueMonths ?? 12)
   );
+  const [inquiryFollowUp1Days, setInquiryFollowUp1Days] = useState(
+    String(settings.inquiryFollowUp1Days ?? 7)
+  );
+  const [inquiryFollowUp2Days, setInquiryFollowUp2Days] = useState(
+    String(settings.inquiryFollowUp2Days ?? 7)
+  );
+  const [inquiryAutoCloseDays, setInquiryAutoCloseDays] = useState(
+    String(settings.inquiryAutoCloseDays ?? 7)
+  );
   const [commMode, setCommMode] = useState<'fixed' | 'percent'>(settings.commissionMode);
   const [commFixed, setCommFixed] = useState(String(settings.commissionFixedDefault));
   const [commPercent, setCommPercent] = useState(String(settings.commissionPercentDefault));
@@ -610,6 +629,9 @@ export function SettingsView({
     setFollowUpDays(String(settings.reminderFollowUpDays));
     setStopDays(String(settings.reminderStopDays));
     setLongOverdueMonths(String(settings.longOverdueMonths ?? 12));
+    setInquiryFollowUp1Days(String(settings.inquiryFollowUp1Days ?? 7));
+    setInquiryFollowUp2Days(String(settings.inquiryFollowUp2Days ?? 7));
+    setInquiryAutoCloseDays(String(settings.inquiryAutoCloseDays ?? 7));
     setCommMode(settings.commissionMode);
     setCommFixed(String(settings.commissionFixedDefault));
     setCommPercent(String(settings.commissionPercentDefault));
@@ -638,6 +660,9 @@ export function SettingsView({
       reminderFollowUpDays: Math.max(1, Number(followUpDays) || 3),
       reminderStopDays: Math.max(2, Number(stopDays) || 7),
       longOverdueMonths: Math.max(0, Math.round(Number(longOverdueMonths) || 12)),
+      inquiryFollowUp1Days: Math.max(1, Math.min(90, Math.round(Number(inquiryFollowUp1Days) || 7))),
+      inquiryFollowUp2Days: Math.max(1, Math.min(90, Math.round(Number(inquiryFollowUp2Days) || 7))),
+      inquiryAutoCloseDays: Math.max(1, Math.min(90, Math.round(Number(inquiryAutoCloseDays) || 7))),
       commissionMode: commMode,
       commissionFixedDefault: Math.max(0, Number(commFixed) || 45000),
       commissionPercentDefault: Math.max(0, Math.min(100, Number(commPercent) || 15)),
@@ -1065,8 +1090,40 @@ export function SettingsView({
         )}
       </section>
 
-      {/* Danh mục Cần kiểm tra, Nhóm đăng bài, Nhập bù việc cũ, Kho vật tư, Bảng giá & Gói mẫu */}
+      {/* Danh mục Khách hỏi giá, Nhóm đăng bài, Nhập bù việc cũ, Kho vật tư, Bảng giá & Gói mẫu */}
       <section className="rounded-3xl border border-slate-200 bg-white divide-y divide-slate-100 overflow-hidden shadow-xs">
+        {onOpenInquiries && (
+          <button
+            type="button"
+            onClick={onOpenInquiries}
+            className="flex min-h-[68px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
+                <MessageCircle className="h-5 w-5" />
+              </span>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="font-bold text-slate-900">Sổ khách hỏi giá</span>
+                  {inquirySummary.dueTodayCount > 0 ? (
+                    <span className="rounded-full bg-amber-600 px-2 py-0.5 text-[11px] font-extrabold text-white">
+                      {inquirySummary.dueTodayCount} đến hạn
+                    </span>
+                  ) : inquirySummary.activeCount > 0 ? (
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600">
+                      {inquirySummary.activeCount} đang theo
+                    </span>
+                  ) : null}
+                </div>
+                <div className="text-xs text-slate-500 truncate">
+                  Nhập nhanh khách hỏi máy/lõi, lịch nhắc 7/7/7, chốt sang việc & chống trùng SĐT
+                </div>
+              </div>
+            </div>
+            <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+          </button>
+        )}
+
         <button
           type="button"
           onClick={onOpenSocialGroups}
@@ -1599,6 +1656,53 @@ export function SettingsView({
               />
               <p className="mt-1 text-[11px] text-slate-500">
                 Quá hạn lâu hơn số tháng này (mặc định 12 tháng) sẽ gom vào nhóm "Lâu không liên lạc", không tính vào số Đến hạn / Quá hạn.
+              </p>
+            </div>
+
+            <div>
+              <div className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">
+                Lịch nhắc Sổ khách hỏi giá (ngày — mặc định 7 / 7 / 7)
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-600">Nhắc 1 sau</label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={90}
+                    value={inquiryFollowUp1Days}
+                    onChange={(e) => setInquiryFollowUp1Days(e.target.value)}
+                    className="h-11 w-full rounded-xl border border-slate-300 px-2 text-center font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-600">Nhắc 2 sau</label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={90}
+                    value={inquiryFollowUp2Days}
+                    onChange={(e) => setInquiryFollowUp2Days(e.target.value)}
+                    className="h-11 w-full rounded-xl border border-slate-300 px-2 text-center font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-600">Tự đóng sau</label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={90}
+                    value={inquiryAutoCloseDays}
+                    onChange={(e) => setInquiryAutoCloseDays(e.target.value)}
+                    className="h-11 w-full rounded-xl border border-slate-300 px-2 text-center font-bold"
+                  />
+                </div>
+              </div>
+              <p className="mt-1 text-[11px] text-slate-500">
+                Sau nhắc 2 thêm số ngày "Tự đóng sau" không phản hồi → tự chuyển sang Không tiềm năng (không xóa, đồng bộ 2 máy).
               </p>
             </div>
 

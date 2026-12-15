@@ -34,6 +34,9 @@ import {
   mergeAllRemoteSnapshots,
 } from '../src/utils/syncMerge.ts';
 import { buildFullExportWorkbook } from '../src/utils/excelExporter.ts';
+import { computeTodayDashboard } from '../src/utils/dueEngine.ts';
+import { computeMorningBriefing } from '../src/utils/morningBriefingEngine.ts';
+import { buildCareList } from '../src/utils/careListEngine.ts';
 import { SCHEMA_FIXTURE } from './fixtures/schemaFixture.mjs';
 
 let passed = 0;
@@ -601,6 +604,153 @@ console.log('\n=== 5. GIỚI HẠN TIN/NGÀY, ĐỒNG BỘ 2 MÁY CHỐNG TRÙNG
     JSON.stringify(wbFull.SheetNames) === JSON.stringify(SCHEMA_FIXTURE.excelFullSheets) &&
       inqSheet.length === 2 &&
       String(inqSheet[1][1]).includes('Anh Khoa')
+  );
+}
+
+console.log('\n=== 6. MỘT NƠI TÍNH: KHÔNG ĐẾM LỆCH GIỮA BẢN TIN SÁNG / NHẮC CHĂM SÓC / HÔM NAY ===');
+{
+  const today = '2026-12-16';
+  const mixedInquiries = [
+    // 1. Mới hỏi ngày 08/12 (8 ngày >= 7) -> ĐẾN HẠN nhắc 1
+    buildNewInquiry({
+      id: 'inq-due-1',
+      customerName: 'Khách A',
+      interestType: 'may_moi',
+      interestLabel: 'Karofi U95',
+      quotedPrice: 5_200_000,
+      sourceKind: 'khac',
+      lastContactDate: '2026-12-08',
+      settings: DEFAULT_SETTINGS,
+    }),
+    // 2. Đã nhắc 1 ngày 09/12 (7 ngày >= 7) -> ĐẾN HẠN nhắc 2
+    applyInquiryReminded(
+      buildNewInquiry({
+        id: 'inq-due-2',
+        customerName: 'Khách B',
+        interestType: 'thay_loi',
+        interestLabel: 'Bộ 3 lõi thô',
+        quotedPrice: 300_000,
+        sourceKind: 'khac',
+        lastContactDate: '2026-12-01',
+        settings: DEFAULT_SETTINGS,
+      }),
+      '2026-12-09',
+      DEFAULT_SETTINGS
+    ),
+    // 3. Mới hỏi hôm qua (15/12) -> CHƯA đến hạn
+    buildNewInquiry({
+      id: 'inq-wait',
+      customerName: 'Khách C',
+      interestType: 'sua_chua',
+      sourceKind: 'khac',
+      lastContactDate: '2026-12-15',
+      settings: DEFAULT_SETTINGS,
+    }),
+    // 4. Đã nhắc 2 ngày 08/12 (+8 ngày >= 7) -> tự chuyển Không tiềm năng (KHÔNG đến hạn)
+    applyInquiryReminded(
+      applyInquiryReminded(
+        buildNewInquiry({
+          id: 'inq-autoclose',
+          customerName: 'Khách D',
+          interestType: 'khac',
+          sourceKind: 'khac',
+          lastContactDate: '2026-11-20',
+          settings: DEFAULT_SETTINGS,
+        }),
+        '2026-12-01',
+        DEFAULT_SETTINGS
+      ),
+      '2026-12-08',
+      DEFAULT_SETTINGS
+    ),
+  ];
+
+  // Có thêm các việc legacy moi_lien_he / da_bao_gia / doi_phan_hoi trong bảng jobs -> KHÔNG được đếm trùng!
+  const legacyJobs = [
+    {
+      id: 'j-leg-1',
+      apartmentId: 'a1',
+      contactId: 'c1',
+      status: 'moi_lien_he',
+      contactDate: '2026-12-10',
+      serviceTypes: ['tu_van'],
+      items: [],
+      collectedAmount: 0,
+      totalCost: 0,
+      totalRefPrice: 0,
+      commissionAmount: 0,
+      profit: 0,
+      createdAt: '2026-12-10T00:00:00Z',
+      updatedAt: '2026-12-10T00:00:00Z',
+    },
+    {
+      id: 'j-leg-2',
+      apartmentId: 'a1',
+      contactId: 'c1',
+      status: 'doi_phan_hoi',
+      contactDate: '2025-11-10',
+      serviceTypes: ['thay_loi'],
+      items: [],
+      collectedAmount: 0,
+      totalCost: 0,
+      totalRefPrice: 0,
+      commissionAmount: 0,
+      profit: 0,
+      createdAt: '2025-11-10T00:00:00Z',
+      updatedAt: '2025-11-10T00:00:00Z',
+    },
+  ];
+
+  const dash = computeTodayDashboard({
+    apartments: [],
+    machines: [],
+    contacts: [],
+    jobs: legacyJobs,
+    inquiries: mixedInquiries,
+    reminderCycles: [],
+    settings: DEFAULT_SETTINGS,
+    today,
+  });
+  const briefing = computeMorningBriefing({
+    todayISO: today,
+    apartments: [],
+    machines: [],
+    contacts: [],
+    jobs: legacyJobs,
+    inquiries: mixedInquiries,
+    materials: DEFAULT_MATERIALS,
+    packages: DEFAULT_PACKAGES,
+    stockMovements: [],
+    inventory: [],
+    referrers: [],
+    reminderCycles: [],
+    settings: DEFAULT_SETTINGS,
+  });
+  const careItems = buildCareList({
+    todayISO: today,
+    apartments: [],
+    machines: [],
+    contacts: [],
+    jobs: legacyJobs,
+    inquiries: mixedInquiries,
+    reminderCycles: [],
+    templates: DEFAULT_TEMPLATES,
+    packages: DEFAULT_PACKAGES,
+    materials: DEFAULT_MATERIALS,
+    settings: DEFAULT_SETTINGS,
+  });
+  const careQuoteItems = careItems.filter((c) => c.category === 'hoi_gia_chua_mua');
+
+  check(
+    'Bản tin sáng (2), Nhắc chăm sóc nhóm Hỏi giá chưa chốt (2) và Hôm nay dueInquiries (2) KHỚP 100% — không đếm trùng việc cũ',
+    dash.dueInquiries.length === 2 &&
+      dash.waitingFeedbackJobs.length === 0 &&
+      briefing.needCallbackCount === 2 &&
+      careQuoteItems.length === 2 &&
+      careQuoteItems.every((c) => Boolean(c.inquiry)) &&
+      JSON.stringify(dash.dueInquiries.map((x) => x.inquiry.id)) ===
+        JSON.stringify(careQuoteItems.map((c) => c.inquiry.id)),
+    `dash=${dash.dueInquiries.length}, waitingJobs=${dash.waitingFeedbackJobs.length}, briefing=${briefing.needCallbackCount}, care=${careQuoteItems.length}`
   );
 }
 

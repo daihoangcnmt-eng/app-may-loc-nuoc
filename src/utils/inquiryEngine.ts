@@ -14,7 +14,6 @@ import type {
   ServicePackage,
   ServiceType,
 } from '../types/models.ts';
-import { diffDaysISO } from './dueEngine.ts';
 import { formatMoney } from './format.ts';
 import { cleanMessageText } from './textClean.ts';
 import { normalizeUnitCode } from './unitCode.ts';
@@ -80,6 +79,16 @@ export function resolveInquiryCadence(
     followUp2Days: clamp(settings?.inquiryFollowUp2Days, DEFAULT_INQUIRY_FOLLOW_UP_2_DAYS),
     autoCloseDays: clamp(settings?.inquiryAutoCloseDays, DEFAULT_INQUIRY_AUTO_CLOSE_DAYS),
   };
+}
+
+/** Số ngày chênh lệch (toISO - fromISO) theo UTC thuần, tránh import vòng với dueEngine */
+function diffDaysISO(fromISO: string, toISO: string): number {
+  const m1 = (fromISO || '').slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const m2 = (toISO || '').slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m1 || !m2) return 0;
+  const d1 = Date.UTC(Number(m1[1]), Number(m1[2]) - 1, Number(m1[3]));
+  const d2 = Date.UTC(Number(m2[1]), Number(m2[2]) - 1, Number(m2[3]));
+  return Math.round((d2 - d1) / 86_400_000);
 }
 
 /** Cộng số ngày vào chuỗi YYYY-MM-DD (UTC thuần, không lệch múi giờ) */
