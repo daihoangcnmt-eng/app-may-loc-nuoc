@@ -341,5 +341,77 @@ console.log('\n=== MỤC 4: Huy hiệu tab Thêm chỉ đếm Chưa thu tiền (
   );
 }
 
+// =========================================================================
+// MỤC 5 – MẶC ĐỊNH ẨN VỐN / TỔNG VỐN NHẬP / LỢI NHUẬN TRÊN FORM VIỆC
+// =========================================================================
+console.log('\n=== MỤC 5: Mặc định ẩn Vốn/Tổng vốn nhập/Lợi nhuận + nút con mắt nhớ trong phiên ===');
+{
+  const helperPath = path.resolve(process.cwd(), 'src/utils/jobCostVisibility.ts');
+  const formSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/QuickJobForm.tsx'), 'utf8');
+
+  let helperMod = null;
+  if (fs.existsSync(helperPath)) {
+    helperMod = await import('../src/utils/jobCostVisibility.ts');
+  }
+
+  // Mock sessionStorage cho 1 phiên
+  const makeMemoryStorage = () => {
+    const map = new Map();
+    return {
+      getItem: (k) => (map.has(k) ? map.get(k) : null),
+      setItem: (k, v) => map.set(k, String(v)),
+      removeItem: (k) => map.delete(k),
+    };
+  };
+
+  const sessionA = makeMemoryStorage();
+  const defaultVisible = helperMod ? helperMod.getSessionShowCostProfit(sessionA) : null;
+  check(
+    'Mặc định phiên mới ẩn Vốn / Tổng vốn nhập / Lợi nhuận (false)',
+    defaultVisible === false,
+    `defaultVisible=${String(defaultVisible)}`
+  );
+
+  let afterToggleOn = null;
+  let reopenedSameSession = null;
+  let afterToggleOff = null;
+  if (helperMod) {
+    afterToggleOn = helperMod.toggleSessionShowCostProfit(defaultVisible, sessionA);
+    // Mở lại form trong cùng phiên -> vẫn nhớ đang hiện
+    reopenedSameSession = helperMod.getSessionShowCostProfit(sessionA);
+    afterToggleOff = helperMod.toggleSessionShowCostProfit(reopenedSameSession, sessionA);
+  }
+  check(
+    'Bấm nút con mắt thì hiện (true) và được nhớ khi mở lại form trong cùng phiên',
+    afterToggleOn === true && reopenedSameSession === true && afterToggleOff === false,
+    `on=${afterToggleOn}, reopened=${reopenedSameSession}, off=${afterToggleOff}`
+  );
+
+  const sessionB = makeMemoryStorage();
+  const newSessionDefault = helperMod ? helperMod.getSessionShowCostProfit(sessionB) : null;
+  check(
+    'Phiên mới (sessionStorage trống) quay về mặc định ẩn (false)',
+    newSessionDefault === false,
+    `newSessionDefault=${String(newSessionDefault)}`
+  );
+
+  check(
+    'QuickJobForm có nút con mắt "Hiện vốn/lãi" và ẩn Tổng vốn nhập, Lợi nhuận, Vốn vật tư khi showCostProfit=false',
+    formSrc.includes('Hiện vốn/lãi') &&
+      formSrc.includes('Ẩn vốn/lãi') &&
+      formSrc.includes('showCostProfit && (') &&
+      formSrc.includes('getSessionShowCostProfit'),
+    'QuickJobForm.tsx chưa gắn điều kiện showCostProfit và nút Hiện vốn/lãi'
+  );
+
+  check(
+    'Việc đã lưu vẫn tính và lưu đúng totalCost: effectiveCost và profit (không bị ẩn khỏi dữ liệu lưu)',
+    formSrc.includes('const profit = collectedNum - effectiveCost - effectiveCommission;') &&
+      formSrc.includes('totalCost: effectiveCost,') &&
+      formSrc.includes('profit,'),
+    'Thiếu tính hoặc lưu totalCost / profit khi lưu việc'
+  );
+}
+
 console.log(`\nKẾT QUẢ TEST 7A.1: ${passed} PASS / ${failed} FAIL`);
 if (failed > 0) process.exit(1);

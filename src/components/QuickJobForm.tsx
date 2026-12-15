@@ -9,6 +9,8 @@ import {
   CheckCircle2,
   Clock,
   Droplets,
+  Eye,
+  EyeOff,
   FileImage,
   Loader2,
   Minus,
@@ -49,6 +51,7 @@ import type {
 import { normalizeUnitCode } from '../utils/unitCode';
 import { buildZaloAutoKeyword, normalizePhoneVN } from '../utils/zalo';
 import { getLocalDeviceId, newUUID } from '../utils/uuid';
+import { getSessionShowCostProfit, toggleSessionShowCostProfit } from '../utils/jobCostVisibility';
 import { buildInstalledMachineFromSale } from '../utils/machineCatalogEngine';
 import {
   CORE_GROUP_LABELS,
@@ -268,6 +271,11 @@ export function QuickJobForm({
   );
   const [manualCostInput, setManualCostInput] = useState('');
   const [costTouched, setCostTouched] = useState(false);
+  const [showCostProfit, setShowCostProfit] = useState<boolean>(() => getSessionShowCostProfit());
+
+  const handleToggleShowCostProfit = () => {
+    setShowCostProfit((prev) => toggleSessionShowCostProfit(prev));
+  };
 
   const [source, setSource] = useState<CustomerSource>(prefill?.newSource ?? 'quang_cao_zalo');
   const [sourceGroupId, setSourceGroupId] = useState<string>('');
@@ -1724,7 +1732,8 @@ export function QuickJobForm({
                   .filter((p) => p.status === 'dang_ban' || p.id === soldMachineProductId)
                   .map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.brand} {p.model} — Bán {formatMoney(p.sellingPrice)} (Vốn {formatMoney(p.dealerPrice)})
+                      {p.brand} {p.model} — Bán {formatMoney(p.sellingPrice)}
+                      {showCostProfit ? ` (Vốn ${formatMoney(p.dealerPrice)})` : ''}
                     </option>
                   ))}
               </select>
@@ -1789,7 +1798,8 @@ export function QuickJobForm({
         <div className="space-y-2 border-t border-slate-100 pt-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-slate-600">
-              Vật tư sử dụng ({items.length} món • Vốn: {formatMoney(itemsCostSum)})
+              Vật tư sử dụng ({items.length} món
+              {showCostProfit ? ` • Vốn: ${formatMoney(itemsCostSum)}` : ''})
             </span>
             <button
               type="button"
@@ -1811,8 +1821,14 @@ export function QuickJobForm({
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-semibold text-slate-900">{it.name}</div>
                     <div className="text-[11px] text-slate-500">
-                      Nhập {formatMoney(it.importPrice)} × {it.quantity} ={' '}
-                      <strong>{formatMoney(it.importPrice * it.quantity)}</strong>
+                      {showCostProfit ? (
+                        <>
+                          Nhập {formatMoney(it.importPrice)} × {it.quantity} ={' '}
+                          <strong>{formatMoney(it.importPrice * it.quantity)}</strong>
+                        </>
+                      ) : (
+                        <>Số lượng: {it.quantity}</>
+                      )}
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -1885,9 +1901,20 @@ export function QuickJobForm({
 
       {/* 3. TIỀN, HOA HỒNG & LỢI NHUẬN */}
       <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
-        <h2 className="text-base font-extrabold text-slate-900">3. Tiền, Nguồn & Hoa hồng</h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-base font-extrabold text-slate-900">3. Tiền, Nguồn & Hoa hồng</h2>
+          <button
+            type="button"
+            onClick={handleToggleShowCostProfit}
+            aria-label={showCostProfit ? 'Ẩn vốn/lãi' : 'Hiện vốn/lãi'}
+            className="flex min-h-11 items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-700 active:bg-slate-100"
+          >
+            {showCostProfit ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            {showCostProfit ? 'Ẩn vốn/lãi' : 'Hiện vốn/lãi'}
+          </button>
+        </div>
 
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className={`grid gap-2.5 ${showCostProfit ? 'grid-cols-2' : 'grid-cols-1'}`}>
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-600">Giá thu khách (đ)</label>
             <input
@@ -1899,22 +1926,24 @@ export function QuickJobForm({
               className="h-12 w-full rounded-xl border border-slate-300 px-3 text-base font-extrabold text-sky-800"
             />
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-600">
-              Tổng vốn nhập (đ)
-            </label>
-            <input
-              type="number"
-              inputMode="numeric"
-              value={costTouched ? manualCostInput : itemsCostSum ? String(itemsCostSum) : ''}
-              onChange={(e) => {
-                setCostTouched(true);
-                setManualCostInput(e.target.value);
-              }}
-              placeholder="0"
-              className="h-12 w-full rounded-xl border border-slate-300 px-3 text-base font-bold text-slate-800"
-            />
-          </div>
+          {showCostProfit && (
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">
+                Tổng vốn nhập (đ)
+              </label>
+              <input
+                type="number"
+                inputMode="numeric"
+                value={costTouched ? manualCostInput : itemsCostSum ? String(itemsCostSum) : ''}
+                onChange={(e) => {
+                  setCostTouched(true);
+                  setManualCostInput(e.target.value);
+                }}
+                placeholder="0"
+                className="h-12 w-full rounded-xl border border-slate-300 px-3 text-base font-bold text-slate-800"
+              />
+            </div>
+          )}
         </div>
 
         {/* Hỏi lại khi khách quay lại từng có người giới thiệu */}
@@ -2094,20 +2123,22 @@ export function QuickJobForm({
         )}
 
         {/* Thanh Lợi nhuận dự kiến */}
-        <div
-          className={`flex items-center justify-between rounded-2xl px-4 py-3 ${
-            profit >= 0 ? 'bg-emerald-50 text-emerald-900' : 'bg-rose-50 text-rose-900'
-          }`}
-        >
-          <div>
-            <div className="text-xs font-semibold">Lợi nhuận</div>
-            <div className="text-[11px] opacity-80">
-              Thu {formatMoney(collectedNum)} − Vốn {formatMoney(effectiveCost)}
-              {effectiveCommission > 0 ? ` − HH ${formatMoney(effectiveCommission)}` : ''}
+        {showCostProfit && (
+          <div
+            className={`flex items-center justify-between rounded-2xl px-4 py-3 ${
+              profit >= 0 ? 'bg-emerald-50 text-emerald-900' : 'bg-rose-50 text-rose-900'
+            }`}
+          >
+            <div>
+              <div className="text-xs font-semibold">Lợi nhuận</div>
+              <div className="text-[11px] opacity-80">
+                Thu {formatMoney(collectedNum)} − Vốn {formatMoney(effectiveCost)}
+                {effectiveCommission > 0 ? ` − HH ${formatMoney(effectiveCommission)}` : ''}
+              </div>
             </div>
+            <div className="text-xl font-extrabold">{formatMoney(profit)}</div>
           </div>
-          <div className="text-xl font-extrabold">{formatMoney(profit)}</div>
-        </div>
+        )}
       </section>
 
       {/* 4. TRẠNG THÁI, NGÀY & GHI CHÚ */}
