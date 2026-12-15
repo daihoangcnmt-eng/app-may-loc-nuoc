@@ -176,6 +176,7 @@ export function TodayView({
   onQuickAddInquiry,
   onOpenKnowledgeQa,
   onOpenReceivables,
+  onOpenReferrers,
   onOpenSocialGroups,
   onNotify,
 }: TodayViewProps) {
@@ -1196,6 +1197,7 @@ export function TodayView({
           onOpenCareList={onOpenCareList}
           onOpenInquiries={onOpenInquiries}
           onOpenReceivables={onOpenReceivables}
+          onOpenReferrers={onOpenReferrers}
           onOpenInventory={() => onOpenInventory('stock')}
           onOpenInventoryAudit={() => onOpenInventory('audit')}
           onOpenSocialGroups={onOpenSocialGroups}

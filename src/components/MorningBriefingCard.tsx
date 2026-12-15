@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Boxes,
+  ChevronRight,
+  Coins,
   Droplets,
   Loader2,
   Megaphone,
@@ -10,6 +12,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import type { AppSettings } from '../types/models';
+import { formatMoney } from '../utils/format';
 import type { MorningBriefingData } from '../utils/morningBriefingEngine';
 import { useSyncEngineState } from '../utils/syncStore';
 import { buildTodaySummaryTiles, type TodaySummaryTile } from '../utils/todayQueueEngine';
@@ -22,6 +25,7 @@ interface MorningBriefingCardProps {
   onOpenCareList: () => void;
   onOpenInquiries?: () => void;
   onOpenReceivables: () => void;
+  onOpenReferrers?: () => void;
   onOpenInventory: () => void;
   onOpenInventoryAudit?: () => void;
   onOpenSocialGroups?: () => void;
@@ -91,6 +95,7 @@ export function MorningBriefingCard({
   onOpenCareList,
   onOpenInquiries,
   onOpenReceivables,
+  onOpenReferrers,
   onOpenInventory,
   onOpenInventoryAudit,
   onOpenSocialGroups,
@@ -213,6 +218,24 @@ export function MorningBriefingCard({
           );
         })}
       </div>
+
+      {/* 1 dòng nhỏ Hoa hồng còn nợ — CHỈ hiện khi còn nợ > 0 (dùng đúng số từ MorningBriefingData) */}
+      {briefing.unpaidCommissionAmount > 0 && onOpenReferrers && (
+        <button
+          type="button"
+          onClick={onOpenReferrers}
+          className="flex min-h-11 w-full items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-rose-50/80 px-3.5 text-left text-sm font-bold text-rose-800 active:bg-rose-100"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <Coins className="h-4 w-4 shrink-0 text-rose-600" />
+            <span className="truncate">
+              Hoa hồng còn nợ: {formatMoney(briefing.unpaidCommissionAmount)} ·{' '}
+              {briefing.unpaidCommissionReferrersCount} người
+            </span>
+          </span>
+          <ChevronRight className="h-4 w-4 shrink-0 text-rose-500" />
+        </button>
+      )}
 
       {/* Câu AI "Ưu tiên hôm nay" gọn 1 dòng */}
       {aiText ? (

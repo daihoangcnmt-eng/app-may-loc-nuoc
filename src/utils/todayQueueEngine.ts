@@ -281,15 +281,22 @@ export function buildTodayWorkQueue(params: {
       );
     }
 
-    const isSecondRemind = due?.stage === 'can_nhac_2';
     const isOverdue = due?.bucket === 'qua_han';
     const isDue7 = due?.bucket === 'trong_7_ngay';
+    const hasTdsAlert = Boolean(acc.tdsRoAlert || acc.tdsFunctionalAlert);
 
+    // Thứ tự ưu tiên Mục 0b (Chặng 7C-2):
+    // 1. Khách hỏi giá đến hạn
+    // 2. Cảnh báo TDS (RO ưu tiên trước lõi khoáng)
+    // 3. Liên hệ chủ nhà
+    // 4. Quá hạn lõi (lâu nhất trước — daysUntilDue nhỏ nhất lên đầu)
+    // 5. Đến hạn trong 7 ngày
+    // 6. Đến hạn trong 30 ngày
     let priorityRank = 6;
-    if (isSecondRemind && isOverdue) priorityRank = 1;
-    else if (acc.tdsRoAlert || (acc.isNeedOwner && isOverdue)) priorityRank = 2;
+    if (hasTdsAlert) priorityRank = 2;
+    else if (acc.isNeedOwner) priorityRank = 3;
     else if (isOverdue) priorityRank = 4;
-    else if (isDue7 || acc.isNeedOwner || acc.tdsFunctionalAlert) priorityRank = 5;
+    else if (isDue7) priorityRank = 5;
     else priorityRank = 6;
 
     const severity: QueueSeverity =
@@ -299,7 +306,12 @@ export function buildTodayWorkQueue(params: {
           ? 'warning'
           : 'info';
 
-    const sortKey = due ? (due.daysUntilDue ?? -due.overdueDays) : acc.tdsRoAlert ? -1 : 5;
+    // Trong cùng hạng: quá hạn lâu nhất trước (daysUntilDue âm nhất trước); riêng TDS thì RO trước lõi khoáng
+    const sortKey = hasTdsAlert
+      ? (acc.tdsRoAlert ? -100_000 : -50_000) + (due ? (due.daysUntilDue ?? -due.overdueDays) : 0)
+      : due
+        ? (due.daysUntilDue ?? -due.overdueDays)
+        : 0;
 
     aptQueueItems.push({
       kind: 'apartment',
@@ -340,7 +352,7 @@ export function buildTodayWorkQueue(params: {
       title,
       reasonLine,
       severity: overdueDays >= 3 ? 'danger' : 'warning',
-      priorityRank: 3,
+      priorityRank: 1,
       sortKey: -ev.overdueDays,
     };
   });
