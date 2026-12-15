@@ -1,5 +1,6 @@
 import { db, runWithRemoteSyncContext } from '../db/database';
 import { downloadFullBackup } from './backup';
+import { autoCloseExpiredInquiriesInDb, migrateLegacyInquiryJobsInDb } from './inquiryActions';
 import { migrateLegacyPartialPaymentJob } from './paymentEngine';
 import { migrateJobLegacyTdsFields } from './tdsEngine';
 import { getLocalDeviceId } from './uuid';
@@ -42,6 +43,7 @@ export async function readAllSyncTables(): Promise<SyncTablesDataset> {
     socialAssets,
     socialHolidays,
     socialPostHistory,
+    inquiries,
   ] = await Promise.all([
     db.apartments.toArray(),
     db.machines.toArray(),
@@ -71,6 +73,7 @@ export async function readAllSyncTables(): Promise<SyncTablesDataset> {
     db.socialAssets.toArray(),
     db.socialHolidays.toArray(),
     db.socialPostHistory.toArray(),
+    db.inquiries.toArray(),
   ]);
 
   return {
@@ -102,6 +105,7 @@ export async function readAllSyncTables(): Promise<SyncTablesDataset> {
     socialAssets,
     socialHolidays,
     socialPostHistory,
+    inquiries,
   };
 }
 
@@ -130,7 +134,8 @@ export async function ensureUuidMigrationOnDevice(options?: {
         !existingSettings!.stage6b2BackedUpAt ||
         !existingSettings!.stage6c2BackedUpAt ||
         !existingSettings!.stage6c3BackedUpAt ||
-        !existingSettings!.stage6dBackedUpAt);
+        !existingSettings!.stage6dBackedUpAt ||
+        !existingSettings!.stage6e1BackedUpAt);
     if (
       existingSettings &&
       needsUpgradeBackup &&
@@ -152,7 +157,8 @@ export async function ensureUuidMigrationOnDevice(options?: {
         stage6b2BackedUpAt: existingSettings.stage6b2BackedUpAt || nowISO,
         stage6c2BackedUpAt: existingSettings.stage6c2BackedUpAt || nowISO,
         stage6c3BackedUpAt: existingSettings.stage6c3BackedUpAt || nowISO,
-        stage6dBackedUpAt: nowISO,
+        stage6dBackedUpAt: existingSettings.stage6dBackedUpAt || nowISO,
+        stage6e1BackedUpAt: nowISO,
         ...(!existingSettings.uuidMigratedAt ? { uuidMigratedAt: nowISO } : {}),
       });
     } else if (
@@ -165,7 +171,8 @@ export async function ensureUuidMigrationOnDevice(options?: {
         !existingSettings.stage6b2BackedUpAt ||
         !existingSettings.stage6c2BackedUpAt ||
         !existingSettings.stage6c3BackedUpAt ||
-        !existingSettings.stage6dBackedUpAt)
+        !existingSettings.stage6dBackedUpAt ||
+        !existingSettings.stage6e1BackedUpAt)
     ) {
       await db.settings.update('main', {
         uuidMigratedAt: existingSettings.uuidMigratedAt || nowISO,
@@ -177,7 +184,8 @@ export async function ensureUuidMigrationOnDevice(options?: {
         stage6b2BackedUpAt: existingSettings.stage6b2BackedUpAt || nowISO,
         stage6c2BackedUpAt: existingSettings.stage6c2BackedUpAt || nowISO,
         stage6c3BackedUpAt: existingSettings.stage6c3BackedUpAt || nowISO,
-        stage6dBackedUpAt: nowISO,
+        stage6dBackedUpAt: existingSettings.stage6dBackedUpAt || nowISO,
+        stage6e1BackedUpAt: nowISO,
       });
     }
 
@@ -196,6 +204,10 @@ export async function ensureUuidMigrationOnDevice(options?: {
         await db.jobs.bulkPut(migratedJobs);
       });
     }
+
+    // Chặng 6E-1: chuyển dữ liệu việc hỏi giá cũ sang bảng inquiries (không sửa/xóa jobs) & tự chuyển quá hạn nhắc 2 sang Không tiềm năng
+    await migrateLegacyInquiryJobsInDb();
+    await autoCloseExpiredInquiriesInDb();
 
     return { migrated: false, remappedCount: 0, backupTriggered: backedUpV7 };
   }

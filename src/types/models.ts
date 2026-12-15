@@ -948,6 +948,14 @@ export interface AppSettings {
   stage6c3BackedUpAt?: string;
   /** Đã tự sao lưu JSON 1 lần trước khi nâng lên Dexie v15 (Chặng 6D) */
   stage6dBackedUpAt?: string;
+  /** Đã tự sao lưu JSON 1 lần trước khi nâng lên Dexie v16 (Chặng 6E-1) */
+  stage6e1BackedUpAt?: string;
+  /** Đã chạy chuyển đổi việc hỏi giá cũ sang bảng inquiries (Chặng 6E-1) */
+  stage6e1InquiriesMigratedAt?: string;
+  /** Lịch nhắc Sổ khách hỏi giá (mặc định 7 / 7 / 7 ngày — đồng bộ 2 máy qua sharedSettings) */
+  inquiryFollowUp1Days?: number;
+  inquiryFollowUp2Days?: number;
+  inquiryAutoCloseDays?: number;
   /** Cài đặt Trợ lý đăng bài nhóm (Chặng 6D — đồng bộ 2 máy qua sharedSettings) */
   socialConfig?: SocialPostSettings;
   /** Ngày nhắc kiểm kho hàng tháng (1..28, mặc định 1 — đồng bộ qua sharedSettings) */
@@ -1174,4 +1182,95 @@ export interface SocialPostSettings {
   excludedPackageIds: string[];
   /** Ngày tạo đề xuất gần nhất YYYY-MM-DD */
   lastProposalDate?: string;
+}
+
+// ============================================================================
+// CHẶNG 6E-1: SỔ KHÁCH HỎI GIÁ (INQUIRY — KHÔNG TẠO CĂN HỘ KHI CHƯA CHỐT)
+// ============================================================================
+
+export type InquiryInterestType =
+  | 'may_moi'
+  | 'thay_loi'
+  | 'sua_chua'
+  | 'goi_dich_vu'
+  | 'khac';
+
+export type InquiryStatus =
+  | 'moi_hoi'
+  | 'da_nhac_1'
+  | 'da_nhac_2'
+  | 'khong_tiem_nang'
+  | 'da_chot'
+  | 'tu_choi';
+
+export type InquiryRejectReason = 'gia_cao' | 'mua_cho_khac' | 'chua_can' | 'khac';
+
+export type InquirySourceKind =
+  | 'nhom_dang_bai'
+  | 'nguoi_gioi_thieu'
+  | 'khach_cu_gioi_thieu'
+  | 'khac';
+
+export interface Inquiry extends SyncMeta {
+  id: string;
+  /** Tên khách hoặc tên hiển thị */
+  customerName: string;
+  /** Tên Zalo (dùng khi chưa có SĐT để mở tìm Zalo) */
+  zaloName?: string;
+  /** SĐT (không bắt buộc) */
+  phone?: string;
+  /** SĐT đã chuẩn hóa (0xxx) để chống trùng & đồng bộ 2 máy */
+  phoneNormalized?: string;
+  /** Hỏi về: Máy mới / Thay lõi / Sửa chữa / Gói dịch vụ / Khác */
+  interestType: InquiryInterestType;
+  /** ID máy bán (MachineProduct) nếu hỏi mua máy cụ thể */
+  machineProductId?: string;
+  /** ID gói mẫu (ServicePackage) nếu hỏi gói dịch vụ cụ thể */
+  packageId?: string;
+  /** Tên máy / gói / hạng mục khách quan tâm */
+  interestLabel?: string;
+  /** Giá đã báo cho khách (mặc định giá bán trên app) */
+  quotedPrice?: number;
+  quotedNote?: string;
+  /** Nguồn khách hỏi giá */
+  sourceKind: InquirySourceKind;
+  /** Nguồn chi tiết tương thích CustomerSource để giữ nguyên khi Chốt sang Contact/Job */
+  customerSource?: CustomerSource;
+  /** Nhóm đăng bài 6D (nếu khách tới từ nhóm đăng bài 14 ngày) */
+  sourceGroupId?: string;
+  sourceGroupName?: string;
+  /** Người giới thiệu hoặc khách cũ giới thiệu */
+  referrerId?: string;
+  referrerName?: string;
+  /** Khu vực / tòa nhà (chưa tạo căn hộ khi chưa chốt) */
+  areaOrBuilding?: string;
+  /** Mã căn nếu khách có nêu (dùng kiểm tra trùng mã căn khi Chốt) */
+  unitCodeHint?: string;
+  notes?: string;
+  /** Trạng thái vòng đời: Mới hỏi -> Đã nhắc 1 -> Đã nhắc 2 -> Không tiềm năng; hoặc Đã chốt / Từ chối */
+  status: InquiryStatus;
+  /** Số lần đã nhắc (0, 1, 2) */
+  remindCount: number;
+  /** Ngày liên hệ / hỏi giá gần nhất (YYYY-MM-DD) */
+  lastContactDate: string;
+  /** Ngày nhắc gần nhất (YYYY-MM-DD) */
+  lastRemindedDate?: string;
+  /** Ngày đến hạn nhắc tiếp theo hoặc mốc tự đóng sau nhắc 2 (YYYY-MM-DD) */
+  nextFollowUpDate?: string;
+  /** Số lần khách đã phản hồi lại */
+  repliedCount?: number;
+  /** Lý do từ chối khi status === 'tu_choi' */
+  rejectReason?: InquiryRejectReason;
+  rejectNote?: string;
+  closedAt?: string;
+  /** Liên kết tới việc gốc nếu chuyển từ dữ liệu cũ (việc gốc KHÔNG bị xóa hay sửa) */
+  sourceJobId?: string;
+  sourceApartmentId?: string;
+  sourceContactId?: string;
+  /** Liên kết tới căn / khách / việc khi bấm Chốt */
+  convertedApartmentId?: string;
+  convertedContactId?: string;
+  convertedJobId?: string;
+  createdAt: string;
+  updatedAt: string;
 }

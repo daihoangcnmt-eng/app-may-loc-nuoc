@@ -8,6 +8,7 @@ import type {
   BankReceiptFingerprint,
   Contact,
   DailyBatchSendCount,
+  Inquiry,
   InventoryItem,
   Job,
   JobPhoto,
@@ -103,6 +104,7 @@ export const SYNCED_TABLE_NAMES = [
   'socialAssets',
   'socialHolidays',
   'socialPostHistory',
+  'inquiries',
 ] as const;
 
 export type SyncedTableName = (typeof SYNCED_TABLE_NAMES)[number];
@@ -136,6 +138,7 @@ export class WaterPurifierDB extends Dexie {
   socialAssets!: EntityTable<SocialAsset, 'id'>;
   socialHolidays!: EntityTable<SocialHoliday, 'id'>;
   socialPostHistory!: EntityTable<SocialPostHistory, 'id'>;
+  inquiries!: EntityTable<Inquiry, 'id'>;
   /** Hàng chờ Nhập bù việc cũ — CHỈ lưu cục bộ trên máy đang nhập, KHÔNG đồng bộ (Chặng 6C.2) */
   backfillDrafts!: EntityTable<BackfillDraft, 'id'>;
   /** Nháp phiên kiểm kho đang đếm dở — CHỈ lưu cục bộ trên máy đang đếm, KHÔNG đồng bộ (Chặng 6C.3) */
@@ -492,6 +495,43 @@ export class WaterPurifierDB extends Dexie {
       socialAssets: 'id, targetKind, targetId, sourceJobPhotoId, updatedAt',
       socialHolidays: 'id, kind, enabled, updatedAt',
       socialPostHistory: 'id, proposalId, groupId, postedDate, postedAt, updatedAt',
+      backfillDrafts: 'id, dateISO, status, updatedAt',
+      stockAuditDrafts: 'id, sessionId, updatedAt',
+      socialProposals: 'id, periodKey, status, updatedAt',
+      settings: 'id',
+    });
+
+    // Version 16: giữ nguyên toàn bộ dữ liệu cũ, thêm bảng đồng bộ `inquiries` (Sổ khách hỏi giá — Chặng 6E-1)
+    this.version(16).stores({
+      apartments: 'id, project, normalizedUnitCode, ownerContactId, currentTenantContactId, updatedAt',
+      machines: 'id, apartmentId, brand, machineType, updatedAt',
+      contacts: 'id, name, phone, zaloName, role, source, referrerId, updatedAt',
+      jobs: 'id, apartmentId, machineId, contactId, status, paymentStatus, contactDate, executionDate, scheduledDate, referrerId, commissionStatus, updatedAt',
+      jobPhotos: 'id, jobId, machineId, apartmentId, category, takenAt, updatedAt',
+      materials: 'id, name, group, active, updatedAt',
+      packages: 'id, name, targetRole, isFullSet, active, updatedAt',
+      referrers: 'id, name, phone, updatedAt',
+      templates: 'id, key, updatedAt',
+      notebook: 'id, updatedAt',
+      inventory: 'id, name, materialId, updatedAt',
+      stockMovements: 'id, materialId, type, date, jobId, receiptId, auditId, updatedAt',
+      stockAudits: 'id, monthKey, auditDate, completedAt, updatedAt',
+      purchaseReceipts: 'id, date, supplier, updatedAt',
+      materialAliases: 'id, aliasKey, materialId, updatedAt',
+      machineProducts: 'id, brand, model, machineType, status, updatedAt',
+      aiLearningExamples: 'id, feature, createdAt, updatedAt',
+      aiPeriodicRuns: 'id, feature, periodKey, updatedAt',
+      troubleshootingLogs: 'id, jobId, machineId, apartmentId, date, updatedAt',
+      bankReceiptFingerprints: 'id, referenceCode, imageHash, amount, updatedAt',
+      dailyBatchSendCounts: 'id, dateISO, deviceId, updatedAt',
+      reminderCycles: 'id, machineId, apartmentId, coreGroup, forDueDate, updatedAt',
+      mergeCandidates: 'id, normalizedKey, resolved, updatedAt',
+      socialGroups: 'id, platform, enabled, lastPostedAt, updatedAt',
+      socialPromotions: 'id, active, startDate, endDate, updatedAt',
+      socialAssets: 'id, targetKind, targetId, sourceJobPhotoId, updatedAt',
+      socialHolidays: 'id, kind, enabled, updatedAt',
+      socialPostHistory: 'id, proposalId, groupId, postedDate, postedAt, updatedAt',
+      inquiries: 'id, status, phoneNormalized, nextFollowUpDate, sourceJobId, convertedJobId, updatedAt',
       backfillDrafts: 'id, dateISO, status, updatedAt',
       stockAuditDrafts: 'id, sessionId, updatedAt',
       socialProposals: 'id, periodKey, status, updatedAt',

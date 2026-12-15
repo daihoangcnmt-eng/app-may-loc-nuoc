@@ -2,6 +2,7 @@ import type {
   Apartment,
   AppSettings,
   Contact,
+  Inquiry,
   Job,
   JobPhoto,
   Machine,
@@ -17,13 +18,16 @@ import { migrateJobLegacyTdsFields } from './tdsEngine.ts';
 import type { SyncTablesDataset } from './uuidMigration.ts';
 import { slugText } from './reviewEngine.ts';
 
-/** Phiên bản cấu trúc file đồng bộ Google Drive hiện tại (Chặng 6D nâng lên 6 do thêm 5 bảng đăng bài nhóm & Dexie v15) */
-export const CURRENT_SYNC_SCHEMA_VERSION = 6;
+/** Phiên bản cấu trúc file đồng bộ Google Drive hiện tại (Chặng 6E-1 nâng lên 7 do thêm bảng inquiries & Dexie v16) */
+export const CURRENT_SYNC_SCHEMA_VERSION = 7;
 
 export interface SharedAppSettings {
   coreMonths: AppSettings['coreMonths'];
   reminderFollowUpDays: number;
   reminderStopDays: number;
+  inquiryFollowUp1Days?: number;
+  inquiryFollowUp2Days?: number;
+  inquiryAutoCloseDays?: number;
   commissionMode: AppSettings['commissionMode'];
   commissionFixedDefault: number;
   commissionPercentDefault: number;
@@ -190,6 +194,9 @@ export function extractSharedSettings(
     coreMonths: { ...settings.coreMonths },
     reminderFollowUpDays: settings.reminderFollowUpDays,
     reminderStopDays: settings.reminderStopDays,
+    inquiryFollowUp1Days: settings.inquiryFollowUp1Days,
+    inquiryFollowUp2Days: settings.inquiryFollowUp2Days,
+    inquiryAutoCloseDays: settings.inquiryAutoCloseDays,
     commissionMode: settings.commissionMode,
     commissionFixedDefault: settings.commissionFixedDefault,
     commissionPercentDefault: settings.commissionPercentDefault,
@@ -271,6 +278,9 @@ export function mergeSharedSettings(
       coreMonths: { ...remote.coreMonths },
       reminderFollowUpDays: remote.reminderFollowUpDays,
       reminderStopDays: remote.reminderStopDays,
+      inquiryFollowUp1Days: remote.inquiryFollowUp1Days ?? local.inquiryFollowUp1Days,
+      inquiryFollowUp2Days: remote.inquiryFollowUp2Days ?? local.inquiryFollowUp2Days,
+      inquiryAutoCloseDays: remote.inquiryAutoCloseDays ?? local.inquiryAutoCloseDays,
       commissionMode: remote.commissionMode,
       commissionFixedDefault: remote.commissionFixedDefault,
       commissionPercentDefault: remote.commissionPercentDefault,
@@ -593,6 +603,81 @@ export interface FullMergeResult {
 /**
  * Gộp lần lượt tất cả các file `device-*.json` của máy khác vào dữ liệu cục bộ.
  */
+const INQUIRY_STATUS_MERGE_RANK: Record<Inquiry['status'], number> = {
+  da_chot: 5,
+  tu_choi: 4,
+  khong_tiem_nang: 3,
+  da_nhac_2: 2,
+  da_nhac_1: 1,
+  moi_hoi: 0,
+};
+
+/**
+ * Chống trùng bản ghi Sổ khách hỏi giá khi 2 máy cùng nhập offline cùng SĐT (đang theo dõi)
+ * hoặc cùng chuyển từ 1 việc cũ (`sourceJobId`). Xác định bản thắng quyết định (deterministic)
+ * để cả 2 máy hội tụ tuyệt đối không sinh vòng lặp đồng bộ.
+ */
+export function deduplicateMergedInquiries(rows: Inquiry[]): {
+  rows: Inquiry[];
+  tombstoned: Inquiry[];
+} {
+  const byId = new Map<string, Inquiry>(rows.map((r) => [r.id, r]));
+  const tombstonedMap = new Map<string, Inquiry>();
+
+  const compareWinner = (a: Inquiry, b: Inquiry): number => {
+    const rankDiff = (INQUIRY_STATUS_MERGE_RANK[b.status] ?? 0) - (INQUIRY_STATUS_MERGE_RANK[a.status] ?? 0);
+    if (rankDiff !== 0) return rankDiff;
+    const remDiff = (b.remindCount ?? 0) - (a.remindCount ?? 0);
+    if (remDiff !== 0) return remDiff;
+    const tsDiff = (Date.parse(b.updatedAt || '') || 0) - (Date.parse(a.updatedAt || '') || 0);
+    if (tsDiff !== 0) return tsDiff;
+    return a.id.localeCompare(b.id);
+  };
+
+  const resolveGroups = (keyFn: (r: Inquiry) => string | null) => {
+    const groups = new Map<string, Inquiry[]>();
+    for (const r of byId.values()) {
+      if (r.deleted) continue;
+      const key = keyFn(r);
+      if (!key) continue;
+      const list = groups.get(key) ?? [];
+      list.push(r);
+      groups.set(key, list);
+    }
+    for (const list of groups.values()) {
+      if (list.length <= 1) continue;
+      list.sort(compareWinner);
+      const winner = list[0];
+      for (const loser of list.slice(1)) {
+        const tomb: Inquiry = {
+          ...loser,
+          deleted: true,
+          updatedAt:
+            (Date.parse(winner.updatedAt || '') || 0) >= (Date.parse(loser.updatedAt || '') || 0)
+              ? winner.updatedAt
+              : loser.updatedAt,
+        };
+        byId.set(loser.id, tomb);
+        tombstonedMap.set(loser.id, tomb);
+      }
+    }
+  };
+
+  resolveGroups((r) => (r.sourceJobId ? `job:${r.sourceJobId}` : null));
+  resolveGroups((r) => {
+    if (r.status !== 'moi_hoi' && r.status !== 'da_nhac_1' && r.status !== 'da_nhac_2') {
+      return null;
+    }
+    const phone = (r.phoneNormalized || r.phone || '').replace(/\D/g, '');
+    return phone.length >= 9 ? `phone:${phone}` : null;
+  });
+
+  return {
+    rows: Array.from(byId.values()),
+    tombstoned: Array.from(tombstonedMap.values()),
+  };
+}
+
 export function mergeAllRemoteSnapshots(params: {
   localDataset: SyncTablesDataset;
   localSettings: AppSettings;
@@ -631,6 +716,7 @@ export function mergeAllRemoteSnapshots(params: {
     socialAssets: [...(params.localDataset.socialAssets ?? [])],
     socialHolidays: [...(params.localDataset.socialHolidays ?? [])],
     socialPostHistory: [...(params.localDataset.socialPostHistory ?? [])],
+    inquiries: [...(params.localDataset.inquiries ?? [])],
   };
 
   let currentSettings = localSettings;
@@ -666,6 +752,7 @@ export function mergeAllRemoteSnapshots(params: {
     socialAssets: new Map(),
     socialHolidays: new Map(),
     socialPostHistory: new Map(),
+    inquiries: new Map(),
   };
 
   // Sắp xếp snapshot theo exportedAt tăng dần để gộp ổn định
@@ -706,6 +793,17 @@ export function mergeAllRemoteSnapshots(params: {
       if (sRes.changed) {
         currentSettings = sRes.updated;
         settingsChanged = true;
+      }
+    }
+  }
+
+  // Chống trùng đồng bộ 2 máy cho bảng inquiries (cùng sourceJobId hoặc 2 máy offline tạo trùng SĐT đang theo dõi)
+  if ((currentDataset.inquiries?.length ?? 0) > 1) {
+    const dedup = deduplicateMergedInquiries(currentDataset.inquiries!);
+    if (dedup.tombstoned.length > 0) {
+      currentDataset.inquiries = dedup.rows;
+      for (const row of dedup.tombstoned) {
+        writtenMaps.inquiries.set(row.id, row);
       }
     }
   }

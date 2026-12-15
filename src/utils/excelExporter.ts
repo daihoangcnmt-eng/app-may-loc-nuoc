@@ -3,6 +3,7 @@ import type {
   Apartment,
   AppSettings,
   Contact,
+  Inquiry,
   InventoryItem,
   Job,
   Machine,
@@ -32,6 +33,12 @@ import {
   SOURCE_LABELS,
   STATUS_LABELS,
 } from './format.ts';
+import {
+  INQUIRY_INTEREST_LABELS,
+  INQUIRY_REJECT_REASON_LABELS,
+  INQUIRY_SOURCE_LABELS,
+  INQUIRY_STATUS_LABELS,
+} from './inquiryEngine.ts';
 import {
   computeInventorySnapshot,
   computeMonthlyInventoryReport,
@@ -73,6 +80,7 @@ export interface FullExcelExportDataset {
   machineProducts?: MachineProduct[];
   troubleshootingLogs?: TroubleshootingLog[];
   socialPostHistory?: SocialPostHistory[];
+  inquiries?: Inquiry[];
   settings?: Pick<AppSettings, 'defaultMinStock'>;
   todayISO?: string;
 }
@@ -769,6 +777,56 @@ export function buildFullExportWorkbook(dataset: FullExcelExportDataset): XLSX.W
     wb,
     createSheetFromAoA(socialHeaders, socialRows),
     'Bài đăng nhóm'
+  );
+
+  // 15. Khách hỏi giá (Chặng 6E-1)
+  const activeInquiries = (dataset.inquiries ?? [])
+    .filter((i) => !i.deleted)
+    .sort((a, b) =>
+      (b.lastContactDate || b.updatedAt || '').localeCompare(a.lastContactDate || a.updatedAt || '')
+    );
+  const inqHeaders = [
+    'Ngày liên hệ cuối',
+    'Tên khách',
+    'Tên Zalo',
+    'SĐT',
+    'Hỏi về',
+    'Máy / Gói quan tâm',
+    'Giá đã báo',
+    'Nguồn',
+    'Khu vực / Tòa',
+    'Trạng thái',
+    'Số lần nhắc',
+    'Ngày nhắc kế',
+    'Lý do từ chối',
+    'Ghi chú',
+  ];
+  const inqRows: Array<Array<string | number>> = activeInquiries.map((i) => [
+    formatDateForExcel(i.lastContactDate),
+    i.customerName || '',
+    i.zaloName || '',
+    i.phone || '',
+    INQUIRY_INTEREST_LABELS[i.interestType] || i.interestType,
+    i.interestLabel || '',
+    i.quotedPrice ?? 0,
+    i.sourceGroupName
+      ? `${INQUIRY_SOURCE_LABELS[i.sourceKind]} (${i.sourceGroupName})`
+      : i.referrerName
+        ? `${INQUIRY_SOURCE_LABELS[i.sourceKind]} (${i.referrerName})`
+        : INQUIRY_SOURCE_LABELS[i.sourceKind] || i.sourceKind,
+    [i.unitCodeHint, i.areaOrBuilding].filter(Boolean).join(' • '),
+    INQUIRY_STATUS_LABELS[i.status] || i.status,
+    i.remindCount || 0,
+    formatDateForExcel(i.nextFollowUpDate),
+    i.rejectReason
+      ? `${INQUIRY_REJECT_REASON_LABELS[i.rejectReason]}${i.rejectNote ? `: ${i.rejectNote}` : ''}`
+      : '',
+    i.notes || '',
+  ]);
+  XLSX.utils.book_append_sheet(
+    wb,
+    createSheetFromAoA(inqHeaders, inqRows, [6]),
+    'Khách hỏi giá'
   );
 
   return wb;

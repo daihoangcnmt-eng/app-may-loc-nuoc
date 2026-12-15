@@ -5,6 +5,7 @@ import type {
   BankReceiptFingerprint,
   Contact,
   DailyBatchSendCount,
+  Inquiry,
   InventoryItem,
   Job,
   JobPhoto,
@@ -64,6 +65,7 @@ export interface SyncTablesDataset {
   socialAssets?: SocialAsset[];
   socialHolidays?: SocialHoliday[];
   socialPostHistory?: SocialPostHistory[];
+  inquiries?: Inquiry[];
 }
 
 export interface UuidMigrationResult {
@@ -347,6 +349,7 @@ export function migrateDatasetToUUIDs(
     socialAssets: (input.socialAssets ?? []).map((a) => stamp({ ...a }, false)),
     socialHolidays: (input.socialHolidays ?? []).map((h) => stamp({ ...h }, false)),
     socialPostHistory: (input.socialPostHistory ?? []).map((h) => stamp({ ...h }, false)),
+    inquiries: (input.inquiries ?? []).map((inq) => stamp({ ...inq }, false)),
   };
 
   // Kiểm tra toàn vẹn khóa ngoại sau chuyển ID

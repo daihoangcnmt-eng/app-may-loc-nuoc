@@ -10,7 +10,7 @@ export interface SerializedJobPhoto extends Omit<JobPhoto, 'blob'> {
 
 export interface FullBackupPayload {
   app: 'app-may-loc-nuoc';
-  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15;
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16;
   exportedAt: string;
   includesPhotos?: boolean;
   tables: {
@@ -42,6 +42,7 @@ export interface FullBackupPayload {
     socialAssets?: unknown[];
     socialHolidays?: unknown[];
     socialPostHistory?: unknown[];
+    inquiries?: unknown[];
     settings: unknown[];
   };
 }
@@ -84,7 +85,7 @@ export async function createFullBackupJSON(options?: {
 
   const payload: FullBackupPayload = {
     app: 'app-may-loc-nuoc',
-    version: 15,
+    version: 16,
     exportedAt,
     includesPhotos: includePhotos,
     tables: {
@@ -116,6 +117,7 @@ export async function createFullBackupJSON(options?: {
       socialAssets: (await active(db.socialAssets.toArray())).map(({ blob: _omit, ...meta }) => meta),
       socialHolidays: await active(db.socialHolidays.toArray()),
       socialPostHistory: await active(db.socialPostHistory.toArray()),
+      inquiries: await active(db.inquiries.toArray()),
       settings: sanitizeSettingsForExport(rawSettings),
     },
   };
@@ -247,6 +249,7 @@ export async function restoreFromBackupJSON(
       db.socialAssets,
       db.socialHolidays,
       db.socialPostHistory,
+      db.inquiries,
       db.settings,
     ],
     async () => {
@@ -279,6 +282,7 @@ export async function restoreFromBackupJSON(
         socialAssets: stampRestored(t.socialAssets),
         socialHolidays: stampRestored(t.socialHolidays),
         socialPostHistory: stampRestored(t.socialPostHistory),
+        inquiries: stampRestored(t.inquiries),
         ...(hasPhotoTable ? { jobPhotos: restoredPhotos as unknown as Array<Record<string, unknown>> } : {}),
       };
 

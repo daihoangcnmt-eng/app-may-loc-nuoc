@@ -411,6 +411,7 @@ async function applyRemoteWritesToDexie(
         db.socialAssets,
         db.socialHolidays,
         db.socialPostHistory,
+        db.inquiries,
         db.settings,
       ],
       async () => {
@@ -846,6 +847,7 @@ export async function resolveInitialMergeChoice(
       socialAssets: [],
       socialHolidays: [],
       socialPostHistory: [],
+      inquiries: [],
     };
     const mergedFromDrive = mergeAllRemoteSnapshots({
       localDataset: emptyDs,
@@ -886,6 +888,7 @@ export async function resolveInitialMergeChoice(
           db.socialAssets,
           db.socialHolidays,
           db.socialPostHistory,
+          db.inquiries,
           db.settings,
         ],
         async () => {

@@ -4,8 +4,8 @@
  * chỉ cần cập nhật đúng 1 file này.
  */
 export const SCHEMA_FIXTURE = {
-  dexieVersion: 15,
-  syncSchemaVersion: 6,
+  dexieVersion: 16,
+  syncSchemaVersion: 7,
   syncedTables: [
     'apartments',
     'machines',
@@ -35,6 +35,7 @@ export const SCHEMA_FIXTURE = {
     'socialAssets',
     'socialHolidays',
     'socialPostHistory',
+    'inquiries',
   ],
   localOnlyTables: ['backfillDrafts', 'stockAuditDrafts', 'socialProposals'],
   excelFullSheets: [
@@ -52,5 +53,6 @@ export const SCHEMA_FIXTURE = {
     'Sổ tay sự cố',
     'Kiểm kho',
     'Bài đăng nhóm',
+    'Khách hỏi giá',
   ],
 };

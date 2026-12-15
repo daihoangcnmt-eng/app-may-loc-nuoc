@@ -26,6 +26,7 @@ export async function exportFullDataToExcel(options?: {
     machineProducts,
     troubleshootingLogs,
     socialPostHistory,
+    inquiries,
     settings,
   ] = await Promise.all([
     db.apartments.toArray(),
@@ -43,6 +44,7 @@ export async function exportFullDataToExcel(options?: {
     db.machineProducts.toArray(),
     db.troubleshootingLogs.toArray(),
     db.socialPostHistory.toArray(),
+    db.inquiries.toArray(),
     db.settings.get('main'),
   ]);
 
@@ -64,6 +66,7 @@ export async function exportFullDataToExcel(options?: {
     machineProducts,
     troubleshootingLogs,
     socialPostHistory,
+    inquiries,
     settings,
   });
 
