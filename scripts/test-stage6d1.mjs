@@ -692,7 +692,7 @@ console.log('\n=== LỖI 3: Quy tắc TDS mới (Sau RO <= 20 luôn đạt; Sau 
       healthRo5.lowRejection === false &&
       previewRo5.needsRoCheck === false &&
       roAlertsRo5.length === 0 &&
-      !tagsRo5.effectiveTags.includes('may_can_thay_mang'),
+      !tagsRo5.effectiveTags.includes('canh_bao_tds'),
     `needsRoCheck=${healthRo5.needsRoCheck}, lowRejection=${healthRo5.lowRejection}, detail=${healthRo5.warningDetail}`
   );
 
@@ -820,7 +820,7 @@ console.log('\n=== LỖI 3: Quy tắc TDS mới (Sau RO <= 20 luôn đạt; Sau 
     'Cảnh báo lõi khoáng quá thấp đồng bộ đủ: Bản tin sáng, Danh sách chăm sóc, Nhãn khách',
     briefingFunc1.functionalLowCount === 1 &&
       careFunc1.some((c) => c.category === 'kiem_tra_loi_khoang' && c.machine?.id === macFunc1.id) &&
-      tagsFunc1.effectiveTags.includes('loi_khoang_het'),
+      tagsFunc1.effectiveTags.includes('canh_bao_tds'),
     `briefing=${briefingFunc1.functionalLowCount}, care=${careFunc1.map((c) => c.category).join(',')}, tags=${tagsFunc1.effectiveTags.join(',')}`
   );
   check(

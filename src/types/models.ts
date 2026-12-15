@@ -64,14 +64,19 @@ export interface SyncMeta {
 }
 
 export type CustomerTag =
-  | 'khach_quen'
-  | 'khach_moi'
-  | 'khach_so_gia'
+  | 'cham_thanh_toan'
+  | 'canh_bao_tds'
+  | 'tiem_nang_mua_may'
   | 'chu_nhieu_can'
+  | 'khach_moi'
+  | 'khach_so_gia';
+
+/** Bao gồm cả mã nhãn cũ trước Chặng 7A.2 để giữ nguyên dữ liệu thô trong DB/Sync không lỗi */
+export type LegacyCustomerTag =
+  | CustomerTag
+  | 'khach_quen'
   | 'khach_thue_hay_doi'
   | 'hay_gioi_thieu'
-  | 'cham_thanh_toan'
-  | 'tiem_nang_mua_may'
   | 'may_can_thay_mang'
   | 'loi_khoang_het';
 
@@ -87,12 +92,12 @@ export interface Apartment extends SyncMeta {
   occupancyHistory: OccupancyRecord[];
   defaultReferrerId?: string;
   notes?: string;
-  /** Nhãn phân loại do chủ app tự gắn tay (KHÔNG BAO GIỜ bị quy tắc hay AI ghi đè) */
-  manualTags?: CustomerTag[];
-  /** Nhãn tự động đã bị chủ app gỡ bỏ bằng tay (KHÔNG tự gắn lại) */
-  removedAutoTags?: CustomerTag[];
-  /** Nhãn do AI phân loại theo lô từ nội dung tin nhắn (so giá, tiềm năng mua máy) */
-  aiTags?: CustomerTag[];
+  /** Nhãn phân loại thủ công nội bộ (Tiềm năng mua máy, Khách so giá; giữ nguyên dữ liệu thô cũ nếu có) */
+  manualTags?: LegacyCustomerTag[];
+  /** Trường lịch sử nhãn gỡ tay trước Chặng 7A.2 (giữ nguyên trong DB, không còn khóa nhãn tự động) */
+  removedAutoTags?: LegacyCustomerTag[];
+  /** Trường lịch sử nhãn AI lô trước Chặng 7A.2 (giữ nguyên trong DB, ngừng hiển thị) */
+  aiTags?: LegacyCustomerTag[];
   createdAt: string;
   updatedAt: string;
 }

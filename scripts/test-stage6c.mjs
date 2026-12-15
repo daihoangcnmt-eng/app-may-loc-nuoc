@@ -326,8 +326,8 @@ console.log('\n=== 3. Phân loại khách theo quy tắc & bảo vệ nhãn sử
     ],
     notes: 'Khách hay so giá chỗ khác rẻ hơn',
     aiTags: ['tiem_nang_mua_may'],
-    manualTags: ['hay_gioi_thieu'],
-    removedAutoTags: ['khach_so_gia'], // Chủ app đã tự gỡ tay nhãn "Khách so giá"!
+    manualTags: ['tiem_nang_mua_may'],
+    removedAutoTags: ['khach_so_gia'],
   };
   const apt2 = {
     id: 'apt-2',
@@ -355,20 +355,19 @@ console.log('\n=== 3. Phân loại khách theo quy tắc & bảo vệ nhãn sử
     todayISO: '2026-12-12',
   });
 
-  check('Tự gắn: Khách quen (2 việc), Chủ nhiều căn (2 căn), Khách thuê hay đổi (2 lượt), Chậm TT, Máy cần thay màng (TDS 72)',
-    ev.effectiveTags.includes('khach_quen') &&
+  check('Tự gắn: Chủ nhiều căn (2 căn), Chậm TT (đang nợ >=3 ngày), Cảnh báo TDS (TDS 72) & không còn gắn Khách mới khi >=2 việc',
+    !ev.effectiveTags.includes('khach_moi') &&
       ev.effectiveTags.includes('chu_nhieu_can') &&
-      ev.effectiveTags.includes('khach_thue_hay_doi') &&
       ev.effectiveTags.includes('cham_thanh_toan') &&
-      ev.effectiveTags.includes('may_can_thay_mang')
+      ev.effectiveTags.includes('canh_bao_tds')
   );
-  check('Giữ nhãn AI lô "Tiềm năng mua máy" & nhãn tự gắn tay "Hay giới thiệu"',
-    ev.effectiveTags.includes('tiem_nang_mua_may') && ev.effectiveTags.includes('hay_gioi_thieu')
+  check('Giữ đúng nhãn thủ công "Tiềm năng mua máy" từ manualTags',
+    ev.effectiveTags.includes('tiem_nang_mua_may')
   );
-  check('KHÔNG ghi đè nhãn chủ app đã gỡ tay ("khach_so_gia" vẫn bị ẩn dù ghi chú có từ khóa)', !ev.effectiveTags.includes('khach_so_gia'));
+  check('Không tự gắn "khach_so_gia" từ ghi chú cũ khi chủ app không bật tay', !ev.effectiveTags.includes('khach_so_gia'));
 
-  const toggled = toggleManualApartmentTag({ apartment: apt1, tag: 'khach_quen', currentlyActive: true });
-  check('Helper toggleManualApartmentTag đưa nhãn vào removedAutoTags khi tắt', toggled.removedAutoTags.includes('khach_quen'));
+  const toggled = toggleManualApartmentTag({ apartment: apt1, tag: 'tiem_nang_mua_may', currentlyActive: true });
+  check('Helper toggleManualApartmentTag gỡ nhãn thủ công khỏi manualTags khi tắt', !toggled.manualTags.includes('tiem_nang_mua_may'));
 
   // Kiểm tra Xuất Excel có cột "Nhãn" trong sheet "Căn hộ"
   const wb = buildFullExportWorkbook({
@@ -385,7 +384,7 @@ console.log('\n=== 3. Phân loại khách theo quy tắc & bảo vệ nhãn sử
   });
   const aptSheetRows = XLSX.utils.sheet_to_json(wb.Sheets['Căn hộ'], { header: 1 });
   const headerIdx = aptSheetRows[0].indexOf('Nhãn');
-  check('Xuất Excel sheet Căn hộ có cột "Nhãn" & chứa đúng nhãn khách', headerIdx >= 0 && String(aptSheetRows[1][headerIdx]).includes('Khách quen'));
+  check('Xuất Excel sheet Căn hộ có cột "Nhãn" & chứa đúng nhãn khách', headerIdx >= 0 && String(aptSheetRows[1][headerIdx]).includes('Chủ nhiều căn') && String(aptSheetRows[1][headerIdx]).includes('Cảnh báo TDS'));
 }
 
 // =========================================================================

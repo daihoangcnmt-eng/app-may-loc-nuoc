@@ -42,7 +42,7 @@ console.log('\n=== MỤC 1: Nhãn "Máy cần thay màng" chỉ gắn theo TDS (
       settings: DEFAULT_SETTINGS,
       todayISO: TODAY,
     });
-    return ev.effectiveTags.includes('may_can_thay_mang');
+    return ev.effectiveTags.includes('canh_bao_tds');
   }).length;
   console.log(`  [INFO] Số căn thật gắn "Máy cần thay màng": ${realMembraneCount}/${realData.apartments.length}`);
 
@@ -112,13 +112,13 @@ console.log('\n=== MỤC 1: Nhãn "Máy cần thay màng" chỉ gắn theo TDS (
   });
 
   check(
-    'Lõi RO quá hạn nhưng KHÔNG có cảnh báo TDS RO -> KHÔNG gắn "Máy cần thay màng" (và dữ liệu Excel thật không gắn tràn lan)',
-    !evNoTds.effectiveTags.includes('may_can_thay_mang') && realMembraneCount === 0,
-    `evNoTdsHas=${evNoTds.effectiveTags.includes('may_can_thay_mang')}, realMembraneCount=${realMembraneCount}`
+    'Lõi RO quá hạn nhưng KHÔNG có cảnh báo TDS -> KHÔNG gắn "Cảnh báo TDS" (và dữ liệu Excel thật không gắn tràn lan)',
+    !evNoTds.effectiveTags.includes('canh_bao_tds') && realMembraneCount === 0,
+    `evNoTdsHas=${evNoTds.effectiveTags.includes('canh_bao_tds')}, realMembraneCount=${realMembraneCount}`
   );
   check(
-    'Có số đo TDS Sau RO cảnh báo (65/150 ppm) -> PHẢI gắn "Máy cần thay màng"',
-    evHighTds.effectiveTags.includes('may_can_thay_mang'),
+    'Có số đo TDS Sau RO cảnh báo (65/150 ppm) -> PHẢI gắn "Cảnh báo TDS"',
+    evHighTds.effectiveTags.includes('canh_bao_tds'),
     `evHighTds=${evHighTds.effectiveTags.join(',')}`
   );
 }

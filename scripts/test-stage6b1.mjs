@@ -620,7 +620,7 @@ console.log('\n=== 4. TDS theo điểm đo — máy có lõi khoáng KHÔNG báo
     todayRo.length === 0 &&
       briefingMin.roCheckCount === 0 &&
       careMin.length === 0 &&
-      !tagsMin.effectiveTags.includes('may_can_thay_mang') &&
+      !tagsMin.effectiveTags.includes('canh_bao_tds') &&
       receiptMin.tdsNeedsRoCheck === false
   );
 
@@ -738,13 +738,13 @@ console.log('\n=== 5. Bảo vệ đồng bộ khác phiên bản & merge không 
 // =========================================================================
 console.log('\n=== 6. Nhãn riêng tư ẩn mặc định & tuyệt đối không lọt vào prompt AI gửi khách ===');
 {
-  const mixedTags = ['khach_quen', 'khach_so_gia', 'cham_thanh_toan', 'may_can_thay_mang', 'tiem_nang_mua_may'];
+  const mixedTags = ['khach_moi', 'khach_so_gia', 'cham_thanh_toan', 'canh_bao_tds', 'tiem_nang_mua_may'];
   const hiddenByDefault = filterVisibleApartmentTags(mixedTags, false);
   check(
     'Mặc định ẩn toàn bộ nhãn riêng tư, chỉ giữ nhãn công khai',
     hiddenByDefault.length === 2 &&
-      hiddenByDefault.includes('khach_quen') &&
-      hiddenByDefault.includes('may_can_thay_mang') &&
+      hiddenByDefault.includes('khach_moi') &&
+      hiddenByDefault.includes('canh_bao_tds') &&
       !PRIVATE_CUSTOMER_TAGS.some((pt) => hiddenByDefault.includes(pt))
   );
 

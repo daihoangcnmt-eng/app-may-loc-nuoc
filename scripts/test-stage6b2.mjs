@@ -440,7 +440,7 @@ console.log('\n=== 3. 3 quy tắc RO chỉ dựa vào Sau RO, lõi khoáng khôn
       todayRo.length === 0 &&
       briefingMin.roCheckCount === 0 &&
       careRo.length === 0 &&
-      !tagsMin.effectiveTags.includes('may_can_thay_mang') &&
+      !tagsMin.effectiveTags.includes('canh_bao_tds') &&
       receiptMin.tdsNeedsRoCheck === false &&
       receiptMin.tdsFunctionalAbnormal === true &&
       aiPromptMin.includes('Nước cấp: 152 ppm') &&
