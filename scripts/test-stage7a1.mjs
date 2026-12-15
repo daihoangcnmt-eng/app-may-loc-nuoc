@@ -327,5 +327,19 @@ console.log('\n=== MỤC 3: Quá hạn > 12 tháng vào "Lâu không liên lạc
   );
 }
 
+// =========================================================================
+// MỤC 4 – HUY HIỆU TAB THÊM CHỈ ĐẾM CHƯA THU TIỀN
+// =========================================================================
+console.log('\n=== MỤC 4: Huy hiệu tab Thêm chỉ đếm Chưa thu tiền (không cộng Cần kiểm tra) ===');
+{
+  const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  check(
+    'BottomNav reviewBadge chỉ truyền unpaidJobsCount (không cộng urgentReviewCount)',
+    appSrc.includes('reviewBadge={unpaidJobsCount}') &&
+      !appSrc.includes('reviewBadge={urgentReviewCount + unpaidJobsCount}'),
+    'App.tsx vẫn đang cộng urgentReviewCount vào reviewBadge'
+  );
+}
+
 console.log(`\nKẾT QUẢ TEST 7A.1: ${passed} PASS / ${failed} FAIL`);
 if (failed > 0) process.exit(1);

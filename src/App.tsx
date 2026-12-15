@@ -1005,7 +1005,7 @@ export default function App() {
       <BottomNav
         activeTab={activeTab}
         onChange={handleTabChange}
-        reviewBadge={urgentReviewCount + unpaidJobsCount}
+        reviewBadge={unpaidJobsCount}
       />
     </div>
   );
