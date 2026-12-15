@@ -67,6 +67,7 @@ import { blobToBase64, compressImageForAI } from '../utils/photoUtils';
 import { getLocalDeviceId, newUUID } from '../utils/uuid';
 import { normalizePhoneVN } from '../utils/zalo';
 import { MessageSheet } from './MessageSheet';
+import type { InquiryQuickSeed } from './InquiryQuickFormModal';
 import type { QuickJobPrefill } from './TodayView';
 
 export type AiHubTab = 'voice' | 'bill' | 'chat' | 'label';
@@ -75,6 +76,7 @@ interface AiQuickHubModalProps {
   initialTab?: AiHubTab;
   onClose: () => void;
   onOpenQuickJob: (prefill?: QuickJobPrefill) => void;
+  onOpenQuickInquiry?: (seed?: InquiryQuickSeed) => void;
   onOpenAiSettings: () => void;
   onOpenMachineConsult: () => void;
   onOpenTroubleshooter?: (seed?: { apartmentId?: string; description?: string }) => void;
@@ -112,6 +114,7 @@ export function AiQuickHubModal({
   initialTab = 'voice',
   onClose,
   onOpenQuickJob,
+  onOpenQuickInquiry,
   onOpenAiSettings,
   onOpenMachineConsult,
   onOpenTroubleshooter,
@@ -1394,6 +1397,35 @@ export function AiQuickHubModal({
                       <Wrench className="h-3.5 w-3.5" />
                       Chẩn đoán sự cố
                     </button>
+                  ) : onOpenQuickInquiry && chatResult.intent === 'hoi_gia' ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenQuickInquiry({
+                          customerName: chatResult.customerName,
+                          phone: chatResult.phone,
+                          areaOrBuilding: chatResult.project,
+                          unitCodeHint: chatResult.unitCode,
+                          interestType:
+                            chatResult.requestedService === 'lap_dat'
+                              ? 'may_moi'
+                              : chatResult.requestedService === 'sua_chua'
+                                ? 'sua_chua'
+                                : chatResult.requestedService === 'thay_loi'
+                                  ? 'thay_loi'
+                                  : 'khac',
+                          interestLabel: chatResult.summary,
+                          notes: chatResult.summary,
+                          sourceKind: 'khac',
+                          customerSource: !chatResult.matchedApartmentId ? newChatCustSource : undefined,
+                        });
+                      }}
+                      className="flex min-h-11 items-center justify-center gap-1 rounded-xl bg-amber-500 font-extrabold text-white active:bg-amber-600"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      Lưu Sổ hỏi giá
+                    </button>
                   ) : (
                     <button
                       type="button"
@@ -1419,6 +1451,37 @@ export function AiQuickHubModal({
                     </button>
                   )}
                 </div>
+
+                {onOpenQuickInquiry && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenQuickInquiry({
+                        customerName: chatResult.customerName,
+                        phone: chatResult.phone,
+                        areaOrBuilding: chatResult.project,
+                        unitCodeHint: chatResult.unitCode,
+                        interestType:
+                          chatResult.intent === 'hoi_mua_may' || chatResult.requestedService === 'lap_dat'
+                            ? 'may_moi'
+                            : chatResult.requestedService === 'sua_chua'
+                              ? 'sua_chua'
+                              : chatResult.requestedService === 'thay_loi'
+                                ? 'thay_loi'
+                                : 'khac',
+                        interestLabel: chatResult.summary,
+                        notes: chatResult.summary,
+                        sourceKind: 'khac',
+                        customerSource: !chatResult.matchedApartmentId ? newChatCustSource : undefined,
+                      });
+                    }}
+                    className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 text-xs font-extrabold text-amber-900 active:bg-amber-100"
+                  >
+                    <MessageCircle className="h-4 w-4 text-amber-700" />
+                    Lưu vào Sổ khách hỏi giá (không tạo căn hộ)
+                  </button>
+                )}
 
                 {/* 2-3 Câu trả lời gợi ý (đã kiểm giá thật!) */}
                 <div className="space-y-2 pt-1">

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertCircle,
@@ -27,6 +27,7 @@ import {
   MessageCircle,
   Phone,
   Play,
+  Plus,
   RotateCcw,
   ShieldAlert,
   Sparkles,
@@ -36,7 +37,19 @@ import {
 } from 'lucide-react';
 import { db } from '../db/database';
 import { DEFAULT_SETTINGS } from '../data/defaultCatalog';
-import type { Apartment, Contact, Job } from '../types/models';
+import type { Apartment, Contact, Inquiry, Job } from '../types/models';
+import {
+  buildConvertInquiryToJobPrefill,
+  composeInquiryReminderMessage,
+  INQUIRY_INTEREST_LABELS,
+  INQUIRY_STATUS_LABELS,
+  type EvaluatedInquiry,
+} from '../utils/inquiryEngine';
+import {
+  markInquiryRemindedInDb,
+  markInquiryRepliedInDb,
+} from '../utils/inquiryActions';
+import type { InquiryQuickSeed } from './InquiryQuickFormModal';
 import {
   computeTodayDashboard,
   formatOverdueLabel,
@@ -89,6 +102,7 @@ const TodaySocialProposalCard = lazy(() =>
 export interface QuickJobPrefill {
   jobId?: string;
   editJobId?: string;
+  convertInquiryId?: string;
   apartmentId?: string;
   machineId?: string;
   contactId?: string;
@@ -97,6 +111,7 @@ export interface QuickJobPrefill {
   status?: Job['status'];
   serviceTypes?: Job['serviceTypes'];
   soldMachineProductId?: string;
+  packageId?: string;
   scheduledDate?: string;
   scheduledTime?: string;
   collectedAmount?: number;
@@ -106,8 +121,12 @@ export interface QuickJobPrefill {
   newProject?: string;
   newUnitCode?: string;
   newCustomerName?: string;
+  newZaloName?: string;
   newPhone?: string;
   newSource?: Contact['source'];
+  newSourceGroupId?: string;
+  newSourceGroupName?: string;
+  newReferrerId?: string;
 }
 
 interface TodayViewProps {
@@ -120,6 +139,8 @@ interface TodayViewProps {
   onOpenPackingList: () => void;
   onOpenTroubleshooter: (seed?: { apartmentId?: string; machineId?: string; description?: string }) => void;
   onOpenCareList: () => void;
+  onOpenInquiries?: () => void;
+  onQuickAddInquiry?: (seed?: InquiryQuickSeed) => void;
   onOpenKnowledgeQa: () => void;
   onOpenReceivables: () => void;
   onOpenReferrers: () => void;
@@ -140,6 +161,8 @@ export function TodayView({
   onOpenPackingList,
   onOpenTroubleshooter,
   onOpenCareList,
+  onOpenInquiries,
+  onQuickAddInquiry,
   onOpenKnowledgeQa,
   onOpenReceivables,
   onOpenReferrers,
@@ -151,6 +174,9 @@ export function TodayView({
   const machines = useLiveQuery(() => db.machines.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
   const contacts = useLiveQuery(() => db.contacts.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
   const jobs = useLiveQuery(() => db.jobs.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
+  const inquiries = useLiveQuery(() => db.inquiries.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
+  const machineProducts =
+    useLiveQuery(() => db.machineProducts.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
   const reminderCycles = useLiveQuery(() => db.reminderCycles.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
   const templates = useLiveQuery(() => db.templates.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
   const packages = useLiveQuery(() => db.packages.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
@@ -171,11 +197,12 @@ export function TodayView({
         machines,
         contacts,
         jobs,
+        inquiries,
         reminderCycles,
         settings,
         today,
       }),
-    [apartments, machines, contacts, jobs, reminderCycles, settings, today]
+    [apartments, machines, contacts, jobs, inquiries, reminderCycles, settings, today]
   );
 
   const aptMap = useMemo(() => new Map(apartments.map((a) => [a.id, a])), [apartments]);
@@ -221,11 +248,26 @@ export function TodayView({
 
   const [messageTarget, setMessageTarget] = useState<{
     dueItem?: EnrichedDueItem;
+    inquiry?: Inquiry;
     contact?: Contact;
     apartment?: Apartment;
     subtitle?: string;
     initialMessage?: string;
   } | null>(null);
+  const [waitingReturnInquiry, setWaitingReturnInquiry] = useState<Inquiry | null>(null);
+  const [returnedFromZaloInquiry, setReturnedFromZaloInquiry] = useState<Inquiry | null>(null);
+
+  useEffect(() => {
+    if (!waitingReturnInquiry) return;
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        setReturnedFromZaloInquiry(waitingReturnInquiry);
+        setWaitingReturnInquiry(null);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [waitingReturnInquiry]);
 
   const groupedOverdueItems = useMemo(
     () => groupDueItemsByApartment(dashboard.overdueItems),
@@ -324,6 +366,7 @@ export function TodayView({
         machines,
         contacts,
         jobs,
+        inquiries,
         materials,
         packages,
         stockMovements,
@@ -905,6 +948,7 @@ export function TodayView({
           onOpenSchedule={onOpenSchedule}
           onOpenPackingList={onOpenPackingList}
           onOpenCareList={onOpenCareList}
+          onOpenInquiries={onOpenInquiries}
           onOpenReceivables={onOpenReceivables}
           onOpenInventory={() => onOpenInventory('stock')}
           onOpenInventoryAudit={() => onOpenInventory('audit')}
@@ -916,6 +960,62 @@ export function TodayView({
           }}
           onNotify={onNotify}
         />
+      )}
+
+      {/* Nút nhập nhanh + Khách hỏi giá ≤ 15 giây & mở Sổ khách hỏi giá (Chặng 6E-1) */}
+      {(onQuickAddInquiry || onOpenInquiries) && (
+        <div className="grid grid-cols-2 gap-2">
+          {onQuickAddInquiry && (
+            <button
+              type="button"
+              onClick={() => onQuickAddInquiry()}
+              className="flex min-h-11 items-center justify-center gap-1.5 rounded-2xl bg-amber-500 px-3 text-xs font-extrabold text-white shadow-xs active:bg-amber-600"
+            >
+              <Plus className="h-4 w-4" />
+              + Khách hỏi giá
+            </button>
+          )}
+          {onOpenInquiries && (
+            <button
+              type="button"
+              onClick={onOpenInquiries}
+              className="flex min-h-11 items-center justify-center gap-1.5 rounded-2xl border border-amber-200 bg-amber-50 px-3 text-xs font-extrabold text-amber-900 active:bg-amber-100"
+            >
+              <MessageCircle className="h-4 w-4 text-amber-700" />
+              Sổ hỏi giá ({dashboard.dueInquiries.length} đến hạn)
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Thanh hỏi nhanh khi quay lại app từ Zalo sau khi nhắn khách hỏi giá */}
+      {returnedFromZaloInquiry && (
+        <div className="rounded-2xl border-2 border-emerald-400 bg-emerald-50 p-3 shadow-sm space-y-2">
+          <div className="text-xs font-extrabold text-emerald-950">
+            Vừa nhắn Zalo cho <strong>{returnedFromZaloInquiry.customerName}</strong> — khách đã trả lời chưa?
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                await markInquiryRepliedInDb(returnedFromZaloInquiry.id);
+                onNotify(`Đã đặt lại lịch nhắc cho ${returnedFromZaloInquiry.customerName} từ hôm nay!`);
+                setReturnedFromZaloInquiry(null);
+              }}
+              className="flex min-h-11 items-center justify-center gap-1 rounded-xl bg-emerald-600 text-xs font-extrabold text-white active:bg-emerald-700"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              Khách đã trả lời
+            </button>
+            <button
+              type="button"
+              onClick={() => setReturnedFromZaloInquiry(null)}
+              className="flex min-h-11 items-center justify-center rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-700"
+            >
+              Chưa trả lời
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Thẻ "📣 Đề xuất đăng bài hôm nay" ngay dưới Bản tin buổi sáng (Chặng 6D) */}
@@ -1591,28 +1691,136 @@ export function TodayView({
         )}
       </section>
 
-      {/* PHẦN 4: ĐANG ĐỢI PHẢN HỒI */}
+      {/* PHẦN 4: ĐANG ĐỢI PHẢN HỒI (Chặng 6E-1: đọc khách hỏi giá đến hạn từ 1 nguồn duy nhất `dashboard.dueInquiries`) */}
       <section className="space-y-2.5">
         <div className="flex items-center justify-between">
           <h2 className="flex items-center gap-2 text-base font-extrabold text-slate-900">
             <UserCheck className="h-5 w-5 text-amber-600" />
             4. Đang đợi phản hồi
           </h2>
-          <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-extrabold text-amber-900">
-            {dashboard.waitingFeedbackJobs.length + dashboard.waitingReminderItems.length}
-          </span>
+          <div className="flex items-center gap-2">
+            {onOpenInquiries && (
+              <button
+                type="button"
+                onClick={onOpenInquiries}
+                className="text-xs font-bold text-sky-700 underline"
+              >
+                Mở Sổ hỏi giá
+              </button>
+            )}
+            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-extrabold text-amber-900">
+              {dashboard.dueInquiries.length + dashboard.waitingReminderItems.length}
+            </span>
+          </div>
         </div>
 
-        {dashboard.waitingFeedbackJobs.length === 0 &&
+        {dashboard.dueInquiries.length === 0 &&
         dashboard.waitingReminderItems.length === 0 ? (
           <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-500">
-            Chưa có khách nào đang chờ phản hồi.
+            Chưa có khách hỏi giá đến hạn nhắc hay đợt nhắc lõi đang chờ phản hồi.
           </div>
         ) : (
           <div className="space-y-2.5">
-            {dashboard.waitingFeedbackJobs.map((j) =>
-              renderJobCard(j, STATUS_LABELS[j.status], 'bg-amber-100 text-amber-900')
-            )}
+            {dashboard.dueInquiries.map((ev: EvaluatedInquiry) => {
+              const inq = ev.inquiry;
+              const step = ev.nextRemindStep ?? 1;
+              const syntheticContact: Contact = {
+                id: inq.sourceContactId || '',
+                name: inq.customerName,
+                phone: inq.phone,
+                zaloName: inq.zaloName,
+                source: inq.customerSource || 'khac',
+                role: 'chua_ro',
+                createdAt: inq.createdAt,
+                updatedAt: inq.updatedAt,
+              };
+              const msg = composeInquiryReminderMessage({
+                inquiry: inq,
+                machineProducts,
+                packages,
+                step,
+                businessName: settings.businessProfile?.displayName,
+              });
+              return (
+                <div
+                  key={inq.id}
+                  className="rounded-3xl border border-amber-200 bg-white p-4 shadow-xs space-y-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="rounded-lg bg-amber-100 px-2 py-0.5 text-xs font-extrabold text-amber-900">
+                          Hỏi giá • Nhắc {step}/2
+                        </span>
+                        <span className="rounded-lg bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">
+                          {INQUIRY_INTEREST_LABELS[inq.interestType]}
+                        </span>
+                      </div>
+                      <div className="mt-1 text-base font-extrabold text-slate-900">
+                        {inq.customerName}
+                        {inq.phone ? (
+                          <span className="ml-1.5 text-xs font-bold text-emerald-700">
+                            • {inq.phone}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="mt-0.5 text-xs text-slate-600">
+                        {inq.interestLabel || INQUIRY_INTEREST_LABELS[inq.interestType]}
+                        {inq.quotedPrice ? ` • Báo giá ${formatMoney(inq.quotedPrice)}` : ''}
+                        {' • '}
+                        {INQUIRY_STATUS_LABELS[inq.status]} ({formatDateVN(inq.lastContactDate)})
+                      </div>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setMessageTarget({
+                          inquiry: inq,
+                          contact: syntheticContact,
+                          subtitle: `Khách hỏi giá • Nhắc ${step}/2`,
+                          initialMessage: msg,
+                        })
+                      }
+                      className="flex min-h-11 items-center justify-center gap-1 rounded-xl bg-sky-600 px-2 text-xs font-extrabold text-white active:bg-sky-700"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      Nhắn nhắc
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await markInquiryRepliedInDb(inq.id);
+                        onNotify(`Đã đặt lại lịch nhắc cho ${inq.customerName} từ hôm nay!`);
+                      }}
+                      className="flex min-h-11 items-center justify-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-2 text-xs font-extrabold text-emerald-800 active:bg-emerald-100"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      Đã trả lời
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const conv = buildConvertInquiryToJobPrefill({
+                          inquiry: inq,
+                          apartments,
+                          contacts,
+                          machineProducts,
+                          packages,
+                        });
+                        if (conv.duplicateUnitWarning) onNotify(conv.duplicateUnitWarning);
+                        onOpenQuickJob(conv.prefill);
+                      }}
+                      className="flex min-h-11 items-center justify-center gap-1 rounded-xl bg-emerald-600 px-2 text-xs font-extrabold text-white active:bg-emerald-700"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Chốt
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
 
             {dashboard.waitingReminderItems.map((item) => {
               const aptLabel =
@@ -1758,6 +1966,18 @@ export function TodayView({
             materials={materials}
             onClose={() => setMessageTarget(null)}
             onMarkedReminded={messageTarget.dueItem ? handleMarkReminded : undefined}
+            onMessageDispatched={
+              messageTarget.inquiry
+                ? async () => {
+                    const targetInq = messageTarget.inquiry!;
+                    const res = await markInquiryRemindedInDb(targetInq.id);
+                    setWaitingReturnInquiry(res.updated ?? targetInq);
+                    onNotify(
+                      `Đã ghi nhận nhắc lần ${res.updated?.remindCount ?? targetInq.remindCount + 1}/2 (hôm nay ${res.batchSentToday}/${res.batchLimit} tin).`
+                    );
+                  }
+                : undefined
+            }
             onNotify={onNotify}
           />
         </Suspense>

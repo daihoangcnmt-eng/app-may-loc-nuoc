@@ -36,6 +36,7 @@ import { ApartmentFormModal } from './ApartmentFormModal';
 interface ApartmentsViewProps {
   initialRoleFilter?: 'all' | ContactRole;
   onSelectApartment: (apartmentId: string) => void;
+  onQuickAddInquiry?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -72,6 +73,7 @@ const BUCKET_SORT_ORDER: Record<DueBucket, number> = {
 export function ApartmentsView({
   initialRoleFilter = 'all',
   onSelectApartment,
+  onQuickAddInquiry,
   onNotify,
 }: ApartmentsViewProps) {
   const apartments = useLiveQuery(() => db.apartments.toArray().then((l) => l.filter((x) => !x.deleted)), []) ?? [];
@@ -242,6 +244,17 @@ export function ApartmentsView({
             </button>
           )}
         </div>
+
+        {onQuickAddInquiry && (
+          <button
+            type="button"
+            onClick={onQuickAddInquiry}
+            className="flex h-12 shrink-0 items-center gap-1 rounded-2xl bg-amber-500 px-3 text-xs font-extrabold text-white shadow-xs active:bg-amber-600"
+          >
+            <Plus className="h-4 w-4" />
+            Hỏi giá
+          </button>
+        )}
 
         <button
           type="button"

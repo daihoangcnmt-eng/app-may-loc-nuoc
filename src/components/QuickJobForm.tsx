@@ -53,6 +53,7 @@ import { buildZaloAutoKeyword, normalizePhoneVN } from '../utils/zalo';
 import { getLocalDeviceId, newUUID } from '../utils/uuid';
 import { getSessionShowCostProfit, toggleSessionShowCostProfit } from '../utils/jobCostVisibility';
 import { clearPotentialBuyTagOnCompletedInstall } from '../utils/customerTagEngine';
+import { markInquiryConvertedInDb } from '../utils/inquiryActions';
 import { buildInstalledMachineFromSale } from '../utils/machineCatalogEngine';
 import {
   CORE_GROUP_LABELS,
@@ -239,7 +240,7 @@ export function QuickJobForm({
   const [newUnitCode, setNewUnitCode] = useState(prefill?.newUnitCode || '');
   const [newDetailAddr, setNewDetailAddr] = useState('');
   const [newCustomerName, setNewCustomerName] = useState(prefill?.newCustomerName || '');
-  const [newZaloName, setNewZaloName] = useState('');
+  const [newZaloName, setNewZaloName] = useState(prefill?.newZaloName || '');
   const [newPhone, setNewPhone] = useState(prefill?.newPhone || '');
   const [newRole, setNewRole] = useState<ContactRole>('chua_ro');
   const [newBrand, setNewBrand] = useState('');
@@ -253,7 +254,7 @@ export function QuickJobForm({
         ? ['lap_dat']
         : ['thay_loi']
   );
-  const [selectedPackageId, setSelectedPackageId] = useState<string>('');
+  const [selectedPackageId, setSelectedPackageId] = useState<string>(prefill?.packageId ?? '');
   const [missingDefaultCore, setMissingDefaultCore] = useState<DefaultCoreSlot | null>(null);
   const [soldMachineProductId, setSoldMachineProductId] = useState<string>(
     prefill?.soldMachineProductId ?? ''
@@ -279,8 +280,8 @@ export function QuickJobForm({
   };
 
   const [source, setSource] = useState<CustomerSource>(prefill?.newSource ?? 'quang_cao_zalo');
-  const [sourceGroupId, setSourceGroupId] = useState<string>('');
-  const [sourceGroupName, setSourceGroupName] = useState<string>('');
+  const [sourceGroupId, setSourceGroupId] = useState<string>(prefill?.newSourceGroupId ?? '');
+  const [sourceGroupName, setSourceGroupName] = useState<string>(prefill?.newSourceGroupName ?? '');
   const recentPostedGroups14d = useMemo(
     () =>
       getRecentlyPostedGroups({
@@ -291,7 +292,7 @@ export function QuickJobForm({
       }),
     [socialPostHistory, socialGroups]
   );
-  const [referrerId, setReferrerId] = useState<string>('');
+  const [referrerId, setReferrerId] = useState<string>(prefill?.newReferrerId ?? '');
   const [commissionInput, setCommissionInput] = useState('');
   const [commissionTouched, setCommissionTouched] = useState(false);
   const [repeatRefDecision, setRepeatRefDecision] = useState<'pending' | 'yes' | 'no'>('pending');
@@ -932,11 +933,45 @@ export function QuickJobForm({
         const cleanPhone = normalizePhoneVN(newPhone) || undefined;
         const cleanUnit = newUnitCode.trim();
         const normUnit = normalizeUnitCode(cleanUnit);
+        // Chống tạo trùng mã căn khi chốt từ Sổ khách hỏi giá hoặc nhập căn đã có sẵn
+        const existingDupApt = normUnit
+          ? apartments.find(
+              (a) =>
+                (a.normalizedUnitCode && normalizeUnitCode(a.normalizedUnitCode) === normUnit) ||
+                (a.unitCode && normalizeUnitCode(a.unitCode) === normUnit)
+            )
+          : undefined;
+
         contactId = newUUID();
         finalContactName = newCustomerName.trim() || newZaloName.trim() || 'Khách mới';
         finalContactPhone = cleanPhone;
         finalRole = newRole;
 
+        if (existingDupApt && prefill?.convertInquiryId) {
+          aptId = existingDupApt.id;
+          const existingCtId =
+            existingDupApt.currentTenantContactId || existingDupApt.ownerContactId;
+          if (existingCtId) {
+            contactId = existingCtId;
+          } else {
+            const newCt: Contact = {
+              id: contactId,
+              name: finalContactName,
+              phone: cleanPhone,
+              zaloName: newZaloName.trim() || (source.includes('zalo') ? finalContactName : undefined),
+              source,
+              sourceGroupId: sourceGroupId || undefined,
+              sourceGroupName: sourceGroupName || undefined,
+              role: newRole,
+              referrerId: referrerId || undefined,
+              createdAt: nowISO,
+              updatedAt: nowISO,
+            };
+            await db.contacts.put(newCt);
+          }
+          const aptMacs = machines.filter((m) => m.apartmentId === aptId);
+          machineId = aptMacs[0]?.id ?? '';
+        } else {
         const newCt: Contact = {
           id: contactId,
           name: finalContactName,
@@ -991,6 +1026,7 @@ export function QuickJobForm({
           await db.apartments.put(newApt);
           await db.machines.put(newMac);
         });
+        }
       } else {
         // Nếu căn chưa có máy nào -> tạo 1 máy mặc định
         if (!machineId) {
@@ -1135,6 +1171,16 @@ export function QuickJobForm({
 
       await db.jobs.put(jobRecord);
       setLoadedExistingJob(jobRecord);
+
+      // Chặng 6E-1: Nếu việc được tạo từ nút [Chốt] trong Sổ khách hỏi giá -> cập nhật bản ghi Inquiry sang Đã chốt
+      if (prefill?.convertInquiryId) {
+        await markInquiryConvertedInDb({
+          inquiryId: prefill.convertInquiryId,
+          apartmentId: aptId,
+          contactId,
+          jobId,
+        });
+      }
 
       // Chặng 7A.2: Khi hoàn thành việc Lắp đặt máy mới -> tự gỡ nhãn thủ công "Tiềm năng mua máy"
       if (status === 'da_xong' && (serviceTypes.includes('lap_dat') || Boolean(soldProduct))) {

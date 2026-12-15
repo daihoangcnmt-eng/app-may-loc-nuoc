@@ -61,6 +61,7 @@ import {
 } from '../utils/machineCatalogEngine';
 import { getLocalDeviceId, newUUID } from '../utils/uuid';
 import { MessageSheet } from './MessageSheet';
+import type { InquiryQuickSeed } from './InquiryQuickFormModal';
 
 export type MachineCatalogSubTab = 'catalog' | 'consult' | 'import';
 
@@ -69,6 +70,7 @@ interface MachineCatalogViewProps {
   preselectedApartmentId?: string;
   onBack: () => void;
   onSellMachine: (params: { product: MachineProduct; apartmentId?: string }) => void;
+  onQuickAddInquiry?: (seed: InquiryQuickSeed) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -111,6 +113,7 @@ export function MachineCatalogView({
   preselectedApartmentId,
   onBack,
   onSellMachine,
+  onQuickAddInquiry,
   onNotify,
 }: MachineCatalogViewProps) {
   const products =
@@ -144,8 +147,9 @@ export function MachineCatalogView({
   // Modal thêm / sửa máy bán
   const [editingProduct, setEditingProduct] = useState<MachineProduct | 'new' | null>(null);
 
-  // Gửi báo giá qua MessageSheet (Nhắn 2 chạm)
+  // Gửi báo giá qua MessageSheet (Nhắn 2 chạm) + lưu vào Sổ khách hỏi giá (Chặng 6E-1)
   const [quoteMessageTarget, setQuoteMessageTarget] = useState<{
+    product: MachineProduct;
     subtitle: string;
     initialMessage: string;
   } | null>(null);
@@ -225,6 +229,7 @@ export function MachineCatalogView({
       templates,
     });
     setQuoteMessageTarget({
+      product,
       subtitle: `Báo giá ${product.brand} ${product.model}`,
       initialMessage: msg,
     });
@@ -1468,7 +1473,7 @@ export function MachineCatalogView({
         />
       )}
 
-      {/* Sheet Nhắn 2 chạm Gửi báo giá máy qua Zalo */}
+      {/* Sheet Nhắn 2 chạm Gửi báo giá máy qua Zalo + lưu vào Sổ khách hỏi giá */}
       {quoteMessageTarget && (
         <MessageSheet
           titleSubtitle={quoteMessageTarget.subtitle}
@@ -1476,6 +1481,21 @@ export function MachineCatalogView({
           templates={templates}
           packages={packages}
           materials={materials}
+          onMessageDispatched={
+            onQuickAddInquiry
+              ? () => {
+                  const p = quoteMessageTarget.product;
+                  setQuoteMessageTarget(null);
+                  onQuickAddInquiry({
+                    interestType: 'may_moi',
+                    machineProductId: p.id,
+                    interestLabel: `${p.brand} ${p.model}`.trim(),
+                    quotedPrice: p.sellingPrice > 0 ? p.sellingPrice : undefined,
+                    sourceKind: 'khac',
+                  });
+                }
+              : undefined
+          }
           onClose={() => setQuoteMessageTarget(null)}
           onNotify={onNotify}
         />

@@ -178,7 +178,7 @@ export function buildCareList(params: {
       machineProducts: params.machineProducts,
       packages: params.packages,
       step,
-      businessName: settings.businessProfile?.brandName || settings.businessProfile?.ownerName,
+      businessName: settings.businessProfile?.displayName,
     });
     const locLabel = [inq.unitCodeHint, inq.areaOrBuilding].filter(Boolean).join(' • ');
     const interestDesc = inq.interestLabel || INQUIRY_INTEREST_LABELS[inq.interestType];

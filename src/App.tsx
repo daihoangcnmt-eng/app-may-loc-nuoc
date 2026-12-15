@@ -16,9 +16,10 @@ import { db, ensureInitialized } from './db/database';
 import { DEFAULT_SETTINGS } from './data/defaultCatalog';
 import { applyPwaUpdate, usePwaUpdateState } from './utils/pwaUpdate';
 import { useSyncEngineState } from './utils/syncStore';
-import type { ContactRole, Job } from './types/models';
+import type { ContactRole, Inquiry, Job } from './types/models';
 import { BottomNav, type TabKey } from './components/BottomNav';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import type { InquiryQuickSeed } from './components/InquiryQuickFormModal';
 import type { SettingsFocusSection } from './components/SettingsView';
 import { TodayView, type QuickJobPrefill } from './components/TodayView';
 import type { InventorySubTab } from './components/InventoryView';
@@ -90,6 +91,12 @@ const BackfillQueueView = lazy(() =>
 const SocialGroupsView = lazy(() =>
   import('./components/SocialGroupsView').then((m) => ({ default: m.SocialGroupsView }))
 );
+const InquiriesView = lazy(() =>
+  import('./components/InquiriesView').then((m) => ({ default: m.InquiriesView }))
+);
+const InquiryQuickFormModal = lazy(() =>
+  import('./components/InquiryQuickFormModal').then((m) => ({ default: m.InquiryQuickFormModal }))
+);
 const DailyPackingModal = lazy(() =>
   import('./components/DailyPackingModal').then((m) => ({ default: m.DailyPackingModal }))
 );
@@ -130,6 +137,7 @@ type MoreSubView =
   | 'receivables'
   | 'backfill'
   | 'social_groups'
+  | 'inquiries'
   | 'inventory'
   | 'machine_catalog'
   | 'ai_settings'
@@ -162,6 +170,10 @@ export default function App() {
   const [aiHubTab, setAiHubTab] = useState<AiHubTab | null>(null);
   const [showPackingModal, setShowPackingModal] = useState(false);
   const [showCareCenter, setShowCareCenter] = useState(false);
+  const [quickInquiryModal, setQuickInquiryModal] = useState<{
+    seed?: InquiryQuickSeed;
+    initial?: Inquiry;
+  } | null>(null);
   const [showKnowledgeQa, setShowKnowledgeQa] = useState(false);
   const [troubleshooterSeed, setTroubleshooterSeed] = useState<{
     apartmentId?: string;
@@ -654,6 +666,15 @@ export default function App() {
             onBack={() => setMoreSubView(null)}
             onNotify={notify}
           />
+        ) : activeTab === 'more' && moreSubView === 'inquiries' ? (
+          <InquiriesView
+            onBack={() => setMoreSubView(null)}
+            onOpenQuickJob={(prefill) =>
+              openQuickJob(prefill, { tab: 'more', moreSubView: 'inquiries' })
+            }
+            onOpenApartment={(aptId) => openApartmentDetail(aptId)}
+            onNotify={notify}
+          />
         ) : activeTab === 'more' && moreSubView === 'machine_catalog' ? (
           <MachineCatalogView
             key={machineCatalogSeed.nonce}
@@ -679,6 +700,7 @@ export default function App() {
                   : { tab: 'more', moreSubView: 'machine_catalog' }
               )
             }
+            onQuickAddInquiry={(seed) => setQuickInquiryModal({ seed })}
             onNotify={notify}
           />
         ) : activeTab === 'more' && moreSubView === 'referrers' ? (
@@ -735,6 +757,7 @@ export default function App() {
               onOpenReceivables={() => setMoreSubView('receivables')}
               onOpenBackfill={() => setMoreSubView('backfill')}
               onOpenSocialGroups={() => setMoreSubView('social_groups')}
+              onOpenInquiries={() => setMoreSubView('inquiries')}
               onOpenInventory={() => openInventorySubView('stock')}
               onOpenMachineCatalog={() => openMachineCatalogSubView('catalog')}
               onOpenAiSettings={() => setMoreSubView('ai_settings')}
@@ -769,6 +792,8 @@ export default function App() {
               onOpenPackingList={() => setShowPackingModal(true)}
               onOpenTroubleshooter={(seed) => setTroubleshooterSeed(seed ?? {})}
               onOpenCareList={() => setShowCareCenter(true)}
+              onOpenInquiries={() => openMoreSubView('inquiries')}
+              onQuickAddInquiry={(seed) => setQuickInquiryModal({ seed })}
               onOpenKnowledgeQa={() => setShowKnowledgeQa(true)}
               onOpenReceivables={() => openMoreSubView('receivables')}
               onOpenReferrers={() => openMoreSubView('referrers')}
@@ -796,6 +821,7 @@ export default function App() {
               key={apartmentsFilterSeed.nonce}
               initialRoleFilter={apartmentsFilterSeed.role}
               onSelectApartment={openApartmentDetail}
+              onQuickAddInquiry={() => setQuickInquiryModal({})}
               onNotify={notify}
             />
           )
@@ -829,6 +855,7 @@ export default function App() {
             initialTab={aiHubTab}
             onClose={() => setAiHubTab(null)}
             onOpenQuickJob={(prefill) => openQuickJob(prefill, { tab: 'today' })}
+            onOpenQuickInquiry={(seed) => setQuickInquiryModal({ seed })}
             onOpenAiSettings={() => openMoreSubView('ai_settings')}
             onOpenMachineConsult={() => openMachineCatalogSubView('consult')}
             onOpenTroubleshooter={(seed) => setTroubleshooterSeed(seed ?? {})}
@@ -866,6 +893,27 @@ export default function App() {
         <Suspense fallback={null}>
           <CareCenterModal
             onClose={() => setShowCareCenter(false)}
+            onNotify={notify}
+          />
+        </Suspense>
+      )}
+
+      {/* Modal nhập nhanh Khách hỏi giá ≤ 15 giây (Chặng 6E-1) */}
+      {quickInquiryModal && (
+        <Suspense fallback={null}>
+          <InquiryQuickFormModal
+            initial={quickInquiryModal.initial}
+            seed={quickInquiryModal.seed}
+            onClose={() => setQuickInquiryModal(null)}
+            onSaved={(saved) => {
+              setQuickInquiryModal(null);
+              notify(`Đã lưu "${saved.customerName}" vào Sổ khách hỏi giá!`);
+            }}
+            onOpenExistingInquiry={(existing) => setQuickInquiryModal({ initial: existing })}
+            onOpenApartment={(aptId) => {
+              setQuickInquiryModal(null);
+              openApartmentDetail(aptId);
+            }}
             onNotify={notify}
           />
         </Suspense>

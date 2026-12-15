@@ -754,5 +754,38 @@ console.log('\n=== 6. MỘT NƠI TÍNH: KHÔNG ĐẾM LỆCH GIỮA BẢN TIN S�
   );
 }
 
+console.log('\n=== 7. TÍCH HỢP GIAO DIỆN: NHẬP NHANH ≤15s, QUAY LẠI TỪ ZALO, AI 6A, TƯ VẤN MÁY, CHỐT ===');
+{
+  const todaySrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/TodayView.tsx'), 'utf8');
+  const aptsSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/ApartmentsView.tsx'), 'utf8');
+  const aiHubSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/AiQuickHubModal.tsx'), 'utf8');
+  const mcSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/MachineCatalogView.tsx'), 'utf8');
+  const inqViewSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/InquiriesView.tsx'), 'utf8');
+  const inqFormSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/InquiryQuickFormModal.tsx'), 'utf8');
+  const qjfSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/QuickJobForm.tsx'), 'utf8');
+  const settingsSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/SettingsView.tsx'), 'utf8');
+
+  check(
+    'Có nút "+ Khách hỏi giá" ở Hôm nay & tab Căn hộ, AI 6A lưu Sổ hỏi giá & Tư vấn bán máy lưu báo giá vào sổ',
+    todaySrc.includes('+ Khách hỏi giá') &&
+      aptsSrc.includes('onQuickAddInquiry') &&
+      aiHubSrc.includes('Lưu vào Sổ khách hỏi giá') &&
+      mcSrc.includes('onQuickAddInquiry')
+  );
+  check(
+    'Màn Khách hỏi giá & Hôm nay có nút 1 chạm "Khách đã trả lời" (kể cả khi quay lại từ Zalo), "Đưa lại vào danh sách", Chốt & Từ chối',
+    inqViewSrc.includes('Khách đã trả lời') &&
+      inqViewSrc.includes('visibilitychange') &&
+      inqViewSrc.includes('Đưa lại vào danh sách') &&
+      inqViewSrc.includes('Xác nhận Từ chối') &&
+      todaySrc.includes('visibilitychange') &&
+      todaySrc.includes('markInquiryRemindedInDb') &&
+      inqFormSrc.includes('checkInquiryPhoneDuplicate') &&
+      qjfSrc.includes('markInquiryConvertedInDb') &&
+      settingsSrc.includes('inquiryFollowUp1Days') &&
+      settingsSrc.includes('inquiryAutoCloseDays')
+  );
+}
+
 console.log(`\nKẾT QUẢ TEST 6E-1: ${passed} PASS / ${failed} FAIL`);
 if (failed > 0) process.exit(1);
