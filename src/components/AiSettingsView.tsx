@@ -48,7 +48,6 @@ const ALL_FEATURE_KEYS: AiFeatureKey[] = [
   'troubleshooter',
   'morning_briefing',
   'care_message_composer',
-  'customer_tagger',
   'stats_voice_qa',
   'knowledge_qa',
   'report_commentary',

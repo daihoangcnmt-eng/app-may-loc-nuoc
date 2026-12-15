@@ -5,10 +5,8 @@ import {
   ChevronRight,
   Clock,
   Droplets,
-  Loader2,
   Plus,
   Search,
-  Sparkles,
   Tag,
   UserCheck,
   Users,
@@ -17,13 +15,12 @@ import {
 import { db } from '../db/database';
 import { DEFAULT_SETTINGS } from '../data/defaultCatalog';
 import type { ContactRole, CustomerTag, Job, Machine } from '../types/models';
-import { getAiAvailability, runCustomerTagBatchAI } from '../ai/aiActions';
 import {
   ALL_CUSTOMER_TAGS,
   CUSTOMER_TAG_COLORS,
   CUSTOMER_TAG_LABELS,
   evaluateApartmentTags,
-  filterVisibleApartmentTags,
+  selectCardDisplayTags,
 } from '../utils/customerTagEngine';
 import {
   apartmentHasReferrer,
@@ -89,7 +86,6 @@ export function ApartmentsView({
   const [sortMode, setSortMode] = useState<'due_priority' | 'recent_done'>('due_priority');
   const [roleFilter, setRoleFilter] = useState<'all' | ContactRole>(initialRoleFilter);
   const [tagFilter, setTagFilter] = useState<'all' | CustomerTag>('all');
-  const [taggingBusy, setTaggingBusy] = useState(false);
   const [onlyDue, setOnlyDue] = useState(false);
   const [onlyReferrer, setOnlyReferrer] = useState(false);
   const [visibleLimit, setVisibleLimit] = useState(30);
@@ -218,22 +214,6 @@ export function ApartmentsView({
   const displayed = filtered.slice(0, visibleLimit);
   const hasActiveFilter =
     roleFilter !== 'all' || tagFilter !== 'all' || onlyDue || onlyReferrer || search.trim() !== '';
-  const tagAiAvail = getAiAvailability(settings, 'customer_tagger');
-
-  async function handleRunAiBatchTagging() {
-    if (!tagAiAvail.available || taggingBusy) return;
-    setTaggingBusy(true);
-    try {
-      const res = await runCustomerTagBatchAI({ maxApartments: 25 });
-      onNotify(
-        `AI đã quét lô ${res.processed} căn (${res.taggedCount} căn gắn nhãn so giá / tiềm năng mua máy). Nhãn bạn sửa tay luôn được giữ nguyên!`
-      );
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Lỗi chạy AI phân loại lô.');
-    } finally {
-      setTaggingBusy(false);
-    }
-  }
 
   return (
     <div className="space-y-3.5 pb-6">
@@ -333,22 +313,8 @@ export function ApartmentsView({
           ))}
         </div>
 
-        {/* Bộ lọc theo Nhãn phân loại khách + nút AI gắn nhãn theo lô (Chặng 6C) */}
+        {/* Bộ lọc theo Nhãn phân loại khách (Chặng 7A.2: lọc trên đầy đủ nhãn của căn) */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-          <button
-            type="button"
-            disabled={!tagAiAvail.available || taggingBusy}
-            onClick={() => void handleRunAiBatchTagging()}
-            title={tagAiAvail.reason}
-            className="flex min-h-11 shrink-0 items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-3 py-2 text-xs font-extrabold text-violet-800 active:bg-violet-100 disabled:opacity-45"
-          >
-            {taggingBusy ? (
-              <Loader2 className="h-3 w-3 animate-spin" />
-            ) : (
-              <Sparkles className="h-3 w-3" />
-            )}
-            AI gắn nhãn
-          </button>
           <button
             type="button"
             onClick={() => setTagFilter('all')}
@@ -522,16 +488,16 @@ export function ApartmentsView({
                       </div>
                     )}
 
-                    {/* Nhãn phân loại khách hàng (Chặng 6B.1: mặc định ẩn nhãn riêng tư dưới tên căn, trừ khi bật trong Cài đặt) */}
+                    {/* Nhãn phân loại khách hàng (Chặng 7A.2: tối đa 2 nhãn theo thứ tự ưu tiên, không thêm chip +N) */}
                     {(() => {
-                      const visibleTags = filterVisibleApartmentTags(
+                      const cardTags = selectCardDisplayTags(
                         row.tags,
                         Boolean(settings.showPrivateTagsDefault)
                       );
-                      if (visibleTags.length === 0) return null;
+                      if (cardTags.length === 0) return null;
                       return (
                         <div className="mt-1.5 flex flex-wrap gap-1">
-                          {visibleTags.slice(0, 4).map((t) => (
+                          {cardTags.map((t) => (
                             <span
                               key={t}
                               className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${CUSTOMER_TAG_COLORS[t]}`}

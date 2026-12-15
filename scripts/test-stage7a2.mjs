@@ -623,5 +623,51 @@ console.log('\n=== CHẶNG 7A.2 – MỤC 2: Chi tiết căn tách nhãn tự đ
   );
 }
 
+console.log('\n=== CHẶNG 7A.2 – MỤC 3: Thẻ căn tối đa 2 nhãn theo ưu tiên, KHÔNG chip +N, lọc đủ nhãn & bỏ nút AI gắn nhãn ===');
+{
+  const allShuffled = [
+    'khach_so_gia',
+    'khach_moi',
+    'chu_nhieu_can',
+    'tiem_nang_mua_may',
+    'canh_bao_tds',
+    'cham_thanh_toan',
+  ];
+  const cardDefault = tagEngine.selectCardDisplayTags(allShuffled, false);
+  const cardWithPrivate = tagEngine.selectCardDisplayTags(allShuffled, true);
+  const cardMidPriority = tagEngine.selectCardDisplayTags(
+    ['khach_so_gia', 'khach_moi', 'tiem_nang_mua_may'],
+    true
+  );
+
+  check(
+    'selectCardDisplayTags chọn tối đa 2 nhãn đúng thứ tự ưu tiên (mặc định ẩn riêng tư & khi bật riêng tư)',
+    JSON.stringify(cardDefault) === JSON.stringify(['canh_bao_tds', 'chu_nhieu_can']) &&
+      JSON.stringify(cardWithPrivate) === JSON.stringify(['cham_thanh_toan', 'canh_bao_tds']) &&
+      JSON.stringify(cardMidPriority) === JSON.stringify(['tiem_nang_mua_may', 'khach_moi']),
+    `default=${JSON.stringify(cardDefault)}, priv=${JSON.stringify(cardWithPrivate)}, mid=${JSON.stringify(cardMidPriority)}`
+  );
+
+  const aptsSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/ApartmentsView.tsx'),
+    'utf8'
+  );
+  const aiSettingsSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/AiSettingsView.tsx'),
+    'utf8'
+  );
+
+  check(
+    'ApartmentsView dùng selectCardDisplayTags (tối đa 2 nhãn, KHÔNG chip +N), vẫn lọc theo đầy đủ row.tags và đã bỏ nút "AI gắn nhãn"',
+    aptsSrc.includes('selectCardDisplayTags(') &&
+      !aptsSrc.includes('visibleTags.slice(0, 4)') &&
+      !aptsSrc.includes('AI gắn nhãn') &&
+      !aptsSrc.includes('runCustomerTagBatchAI') &&
+      aptsSrc.includes('!row.tags.includes(tagFilter)') &&
+      !aiSettingsSrc.includes("'customer_tagger'"),
+    'ApartmentsView hoặc AiSettingsView vẫn còn slice(0, 4) / AI gắn nhãn / customer_tagger'
+  );
+}
+
 console.log(`\nKẾT QUẢ TEST 7A.2: ${passed} PASS / ${failed} FAIL`);
 if (failed > 0) process.exit(1);
