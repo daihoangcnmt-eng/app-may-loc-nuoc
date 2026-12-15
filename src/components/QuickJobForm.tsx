@@ -7,6 +7,7 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  ChevronDown,
   ClipboardPaste,
   Clock,
   Droplets,
@@ -16,6 +17,7 @@ import {
   Loader2,
   Mic,
   Minus,
+  MoreHorizontal,
   Navigation,
   Pencil,
   Plus,
@@ -79,7 +81,6 @@ import {
   getPackageComponents,
   isDateBeforeAuditBaseline,
 } from '../utils/inventoryEngine';
-import { cleanResolvedReviewFlags } from '../utils/reviewEngine';
 import {
   checkScheduleConflicts,
   getDefaultDurationForServices,
@@ -122,6 +123,12 @@ import {
   type DefaultCoreSlot,
 } from '../utils/defaultCoreMaterials';
 import { buildDefaultTransferNote } from '../utils/vietqr';
+import {
+  buildQuickJobRecord,
+  filterPackagesForServices,
+  SECONDARY_JOB_STATUSES,
+  selectRecentApartmentsForPicker,
+} from '../utils/quickJobFormHelper';
 import type { QuickJobPrefill } from './TodayView';
 
 interface QuickJobFormProps {
@@ -151,16 +158,6 @@ const ALL_SERVICES: ServiceType[] = [
   'lap_dat',
   'tu_van',
   'bao_hanh',
-];
-
-const ALL_STATUSES: JobStatus[] = [
-  'moi_lien_he',
-  'da_bao_gia',
-  'hen',
-  'da_xong',
-  'doi_phan_hoi',
-  'khong_phan_hoi',
-  'huy',
 ];
 
 const ALL_SOURCES: CustomerSource[] = [
@@ -381,6 +378,17 @@ export function QuickJobForm({
   } | null>(null);
 
   const [saving, setSaving] = useState(false);
+  const [showStatusSheet, setShowStatusSheet] = useState(false);
+  const [showAllPackages, setShowAllPackages] = useState(false);
+  const [showAllServicePackagesFallback, setShowAllServicePackagesFallback] = useState(false);
+  const [showScheduleExtras, setShowScheduleExtras] = useState(
+    Boolean(
+      prefill?.convertInquiryId ||
+        (prefill?.collectedAmount && prefill.collectedAmount > 0) ||
+        prefill?.newReferrerId ||
+        prefill?.newSourceGroupId
+    )
+  );
 
   // Nạp dữ liệu nếu đang SỬA 1 việc có sẵn
   useEffect(() => {
@@ -683,31 +691,29 @@ export function QuickJobForm({
 
   const permanentReferrer = permanentReferrerId ? referrerById.get(permanentReferrerId) : undefined;
 
-  // Sắp xếp gói dịch vụ mẫu theo vai trò Chủ nhà / Khách thuê
+  // Lọc gói mẫu theo loại dịch vụ đang chọn & sắp xếp gợi ý theo Chủ nhà / Khách thuê (Chặng 7C-2)
   const sortedPackages = useMemo(() => {
-    const activePkgs = packages.filter((p) => p.active);
-    return [...activePkgs].sort((a, b) => {
-      const score = (p: ServicePackage) => {
-        if (effectiveRole === 'chu_nha') {
-          if (p.isFullSet) return 0;
-          if (p.targetRole === 'chu_nha') return 1;
-          return 2;
-        }
-        if (effectiveRole === 'khach_thue') {
-          if (!p.isFullSet && p.targetRole === 'khach_thue') return 0;
-          if (!p.isFullSet) return 1;
-          return 2;
-        }
-        return p.isFullSet ? 1 : 0;
-      };
-      return score(a) - score(b);
+    if (showAllServicePackagesFallback) {
+      const activePkgs = packages.filter((p) => p.active);
+      return [...activePkgs].sort((a, b) => (a.isFullSet ? 1 : 0) - (b.isFullSet ? 1 : 0));
+    }
+    return filterPackagesForServices({
+      packages,
+      serviceTypes,
+      effectiveRole,
     });
-  }, [packages, effectiveRole]);
+  }, [packages, serviceTypes, effectiveRole, showAllServicePackagesFallback]);
 
-  // Tìm căn hộ theo mã căn (có chuẩn hóa!), dự án, tên khách, SĐT
+  // Tìm căn hộ theo mã căn (có chuẩn hóa!), dự án, tên khách, SĐT; khi trống chỉ hiện tối đa 3 căn gần đây
   const filteredApartments = useMemo(() => {
     const rawQ = aptSearch.trim().toLowerCase();
-    if (!rawQ) return apartments.slice(0, 12);
+    if (!rawQ) {
+      return selectRecentApartmentsForPicker({
+        apartments,
+        jobs: allJobs,
+        limit: 3,
+      });
+    }
     const normQ = normalizeUnitCode(aptSearch).toLowerCase();
     const compactQ = rawQ.replace(/[\s.,-]+/g, '');
     return apartments
@@ -731,7 +737,7 @@ export function QuickJobForm({
         );
       })
       .slice(0, 15);
-  }, [apartments, aptSearch, contactById]);
+  }, [apartments, allJobs, aptSearch, contactById]);
 
   const filteredMaterials = useMemo(() => {
     const q = matSearch.trim().toLowerCase();
@@ -1110,68 +1116,46 @@ export function QuickJobForm({
           ? Math.max(0, Math.round(Number(tdsAfterFunctionalInput)))
           : undefined;
 
-      // Chặng 6B.1: NGUỒN TÍNH THANH TOÁN DUY NHẤT (paymentEngine)
-      // - Việc mới có tổng > 0 mặc định 'chua_thu' (0 lần thu); việc 0đ không tính công nợ.
-      // - Tổng đã thu & trạng thái tự suy 100% từ mảng `payments`.
-      const derivedPayment = derivePaymentFieldsFromHistory(
-        collectedNum,
-        paymentEntries,
-        createDefaultNewJobPaymentStatus(collectedNum)
-      );
-
-      const jobRecord: Job = {
-        ...(existingJob ?? {}),
-        id: jobId,
+      // Chặng 6B.1 + 7C-2: Dựng bản ghi Job bằng hàm thuần buildQuickJobRecord (giữ nguyên 100% trường)
+      const jobRecord = buildQuickJobRecord({
+        existingJob,
+        jobId,
         contactDate,
-        scheduledDate: status === 'hen' ? scheduledDate : existingJob?.scheduledDate,
-        scheduledTime: status === 'hen' ? scheduledTime || undefined : existingJob?.scheduledTime,
-        durationMinutes: status === 'hen' ? effectiveDurationMinutes : existingJob?.durationMinutes,
-        executionDate: status === 'da_xong' ? executionDate : existingJob?.executionDate,
+        scheduledDate,
+        scheduledTime,
+        effectiveDurationMinutes,
+        executionDate,
         apartmentId: aptId,
         machineId,
         contactId,
         serviceTypes,
         items,
-        packageId: selectedPackageId || undefined,
-        soldMachineProductId: soldMachineProductId || undefined,
-        sourceGroupId: sourceGroupId || existingJob?.sourceGroupId,
-        sourceGroupName: sourceGroupName || existingJob?.sourceGroupName,
+        selectedPackageId,
+        soldMachineProductId,
+        sourceGroupId,
+        sourceGroupName,
         soldMachineCreatedId,
-        quotedPrice: status === 'da_bao_gia' ? collectedNum : existingJob?.quotedPrice,
-        useCostOverride: costTouched,
+        costTouched,
         totalCost: effectiveCost,
-        totalRefPrice: itemsRefSum,
-        collectedAmount: collectedNum,
-        payments: derivedPayment.payments,
-        paymentStatus: derivedPayment.paymentStatus,
-        paidAmount: derivedPayment.paidAmount,
-        paidDate: derivedPayment.paidDate,
+        itemsRefSum,
+        collectedNum,
+        paymentEntries,
         tdsFeed: parsedTdsFeed,
         tdsAfterRo: parsedTdsAfterRo,
         tdsAfterFunctional: parsedTdsAfterFunctional,
-        tdsLegacyUncertainPoint:
-          parsedTdsAfterRo !== undefined && tdsLegacyUncertainPoint ? true : undefined,
-        tdsIn: undefined,
-        tdsOut: undefined,
-        tdsPoint: undefined,
-        symptoms: symptoms.length > 0 ? symptoms : undefined,
-        actualCause: actualCause.trim() || undefined,
-        suggestedMaterialIds: suggestedMaterialIds.length > 0 ? suggestedMaterialIds : undefined,
-        warrantyText: warrantyText.trim() || undefined,
-        referrerId: referrerId || undefined,
-        commissionAmount: effectiveCommission,
-        commissionStatus:
-          effectiveCommission > 0
-            ? existingJob?.commissionStatus ?? 'chua_tra'
-            : undefined,
+        tdsLegacyUncertainPoint,
+        symptoms,
+        actualCause,
+        suggestedMaterialIds,
+        warrantyText,
+        referrerId,
+        effectiveCommission,
         profit,
         status,
-        coreGroupsReplaced: coreGroups,
-        notes: notes.trim() || undefined,
-        createdAt: existingJob?.createdAt ?? nowISO,
-        updatedAt: nowISO,
-      };
-      jobRecord.reviewFlags = cleanResolvedReviewFlags(jobRecord);
+        coreGroups,
+        notes,
+        nowISO,
+      });
 
       await db.jobs.put(jobRecord);
       setLoadedExistingJob(jobRecord);
@@ -1369,20 +1353,490 @@ export function QuickJobForm({
   }
 
   const normalizedPreview = newUnitCode.trim() ? normalizeUnitCode(newUnitCode) : '';
+  const isScheduleMode = status === 'hen';
+  const isSecondaryStatus = SECONDARY_JOB_STATUSES.includes(status);
+  const visiblePackages = showAllPackages ? sortedPackages : sortedPackages.slice(0, 6);
+
+  const renderServicesAndPackagesCard = (title: string) => (
+    <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+      <h2 className="text-base font-extrabold text-slate-900">{title}</h2>
+
+      {/* Loại dịch vụ (chọn nhiều) */}
+      <div className="flex flex-wrap gap-1.5">
+        {ALL_SERVICES.map((sv) => {
+          const active = serviceTypes.includes(sv);
+          return (
+            <button
+              key={sv}
+              type="button"
+              onClick={() => {
+                toggleService(sv);
+                setShowAllServicePackagesFallback(false);
+              }}
+              className={`min-h-11 whitespace-nowrap rounded-xl px-3 text-xs font-bold ${
+                active
+                  ? 'bg-sky-600 text-white'
+                  : 'border border-slate-200 bg-slate-50 text-slate-600'
+              }`}
+            >
+              {SERVICE_LABELS[sv]}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Chọn Mẫu máy bán (hiện khi chọn Lắp đặt hoặc đang chốt bán máy mới) */}
+      {(serviceTypes.includes('lap_dat') || Boolean(soldMachineProductId)) &&
+        machineProducts.length > 0 && (
+          <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold text-emerald-950">
+                Bán / Lắp máy mới từ Danh mục
+              </span>
+              {soldMachineProductId && (
+                <button
+                  type="button"
+                  onClick={() => setSoldMachineProductId('')}
+                  className="text-xs font-bold text-slate-500 underline"
+                >
+                  Bỏ chọn
+                </button>
+              )}
+            </div>
+            <select
+              value={soldMachineProductId}
+              onChange={(e) => {
+                const id = e.target.value;
+                setSoldMachineProductId(id);
+                const prod = machineProducts.find((p) => p.id === id);
+                if (prod) applySoldMachineProduct(prod);
+              }}
+              className="h-11 w-full rounded-xl border border-emerald-300 bg-white px-2.5 text-sm font-bold text-slate-900"
+            >
+              <option value="">-- Không chọn (chỉ làm công lắp đặt) --</option>
+              {machineProducts
+                .filter((p) => p.status === 'dang_ban' || p.id === soldMachineProductId)
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.brand} {p.model} — Bán {formatMoney(p.sellingPrice)}
+                    {showCostProfit ? ` (Vốn ${formatMoney(p.dealerPrice)})` : ''}
+                  </option>
+                ))}
+            </select>
+            {soldMachineProductId && (
+              <p className="text-xs font-semibold text-emerald-900">
+                Khi chuyển việc sang <strong>Đã xong</strong>, app sẽ tự gắn máy này vào căn hộ với ngày lắp = ngày thi công (và tự trừ kho nếu có liên kết Kho).
+              </p>
+            )}
+          </div>
+        )}
+
+      {/* Gói mẫu: lưới 2 cột, tên ngắn + giá, lọc theo loại dịch vụ đã chọn, "Xem thêm" nếu > 6 */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="font-bold text-slate-600">
+            Gói mẫu{' '}
+            {effectiveRole !== 'chua_ro' && (
+              <span className="text-sky-700">(gợi ý {ROLE_LABELS[effectiveRole]})</span>
+            )}
+          </span>
+          {sortedPackages.length === 0 && !showAllServicePackagesFallback && packages.some((p) => p.active) && (
+            <button
+              type="button"
+              onClick={() => setShowAllServicePackagesFallback(true)}
+              className="font-bold text-sky-700 underline"
+            >
+              Hiện tất cả gói
+            </button>
+          )}
+        </div>
+
+        {visiblePackages.length > 0 ? (
+          <>
+            <div className="grid grid-cols-2 gap-2">
+              {visiblePackages.map((pkg) => {
+                const selected = selectedPackageId === pkg.id;
+                const isHighlighted =
+                  (effectiveRole === 'chu_nha' && pkg.isFullSet) ||
+                  (effectiveRole === 'khach_thue' &&
+                    !pkg.isFullSet &&
+                    pkg.targetRole === 'khach_thue');
+                return (
+                  <button
+                    key={pkg.id}
+                    type="button"
+                    onClick={() => applyPackage(pkg)}
+                    className={`flex min-h-[68px] flex-col justify-between rounded-2xl border p-2.5 text-left transition-all ${
+                      selected
+                        ? 'border-sky-600 bg-sky-50 ring-1 ring-sky-200'
+                        : isHighlighted
+                          ? 'border-emerald-200 bg-emerald-50/40'
+                          : 'border-slate-200 bg-white'
+                    }`}
+                  >
+                    <div className="line-clamp-2 text-xs font-bold leading-snug text-slate-900">
+                      {pkg.name}
+                    </div>
+                    <div className="mt-1 flex items-center justify-between gap-1">
+                      <span className="text-sm font-extrabold text-sky-700">
+                        {formatMoney(pkg.price)}
+                      </span>
+                      {isHighlighted && (
+                        <Sparkles className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+            {sortedPackages.length > 6 && (
+              <button
+                type="button"
+                onClick={() => setShowAllPackages((v) => !v)}
+                className="flex min-h-11 w-full items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 active:bg-slate-100"
+              >
+                {showAllPackages ? 'Thu gọn gói' : `Xem thêm (${sortedPackages.length - 6} gói)`}
+              </button>
+            )}
+          </>
+        ) : (
+          <p className="rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-500">
+            Không có gói mẫu riêng cho loại dịch vụ này — có thể chọn vật tư lẻ bên dưới.
+          </p>
+        )}
+      </div>
+
+      {/* Nhóm lõi thay (dùng tính hạn nhắc lần sau) */}
+      {(serviceTypes.includes('thay_loi') || coreGroups.length > 0) && (
+        <div className="border-t border-slate-100 pt-2.5">
+          <div className="mb-1.5 text-xs font-semibold text-slate-500">
+            Nhóm lõi thay (tính hạn nhắc lần sau):
+          </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            {(['loi_tho', 'cum_chuc_nang', 'loi_ro'] as CoreGroup[]).map((cg) => {
+              const active = coreGroups.includes(cg);
+              return (
+                <button
+                  key={cg}
+                  type="button"
+                  onClick={() => toggleCoreGroup(cg)}
+                  className={`min-h-11 whitespace-nowrap rounded-xl px-1.5 text-xs font-bold ${
+                    active
+                      ? 'bg-emerald-600 text-white'
+                      : 'border border-slate-200 bg-slate-50 text-slate-600'
+                  }`}
+                >
+                  {CORE_GROUP_LABELS[cg]}
+                </button>
+              );
+            })}
+          </div>
+          {missingDefaultCore && (
+            <button
+              type="button"
+              onClick={() => {
+                if (onOpenSettingsSection) {
+                  onOpenSettingsSection('default_cores');
+                } else {
+                  onNotify('Vào tab Thêm → Cài đặt → Vật tư mặc định khi thay lõi để chọn.');
+                }
+              }}
+              className="mt-2 flex min-h-11 w-full items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-left text-xs font-bold text-amber-900 active:bg-amber-100"
+            >
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+              Chưa cài vật tư mặc định ({CORE_GROUP_LABELS[missingDefaultCore]}) – chạm để chọn
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Chẩn đoán sự cố & Nguyên nhân thực tế (khi Sửa chữa / Bảo hành) */}
+      {(serviceTypes.includes('sua_chua') || serviceTypes.includes('bao_hanh')) && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50/60 p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-xs font-extrabold text-amber-900">
+              <Wrench className="h-4 w-4 text-amber-600" />
+              Sự cố &amp; Nguyên nhân
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowTroubleshooter(true)}
+              className="flex min-h-11 items-center gap-1 whitespace-nowrap rounded-xl bg-amber-500 px-3 text-xs font-extrabold text-white active:bg-amber-600"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              Chẩn đoán AI
+            </button>
+          </div>
+          {suggestedMaterialIds.length > 0 && (
+            <p className="text-xs font-semibold text-amber-800">
+              Đồ gợi ý cần mang ({suggestedMaterialIds.length} món — đã đưa vào Đồ cần mang hôm nay).
+            </p>
+          )}
+          {!isScheduleMode && (
+            <div>
+              <label className="mb-1 block text-xs font-bold text-amber-900">
+                Nguyên nhân thực tế (lưu vào Sổ tay sự cố)
+              </label>
+              <input
+                type="text"
+                value={actualCause}
+                onChange={(e) => setActualCause(e.target.value)}
+                placeholder="VD: Hỏng van áp cao / nghẹt van flow / thủng màng RO..."
+                className="h-11 w-full rounded-xl border border-amber-300 bg-white px-3 text-sm font-semibold"
+              />
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+
+  const renderMoneySourceReferrerInner = () => (
+    <div className="space-y-3">
+      <div className={`grid gap-2.5 ${showCostProfit ? 'grid-cols-2' : 'grid-cols-1'}`}>
+        <div>
+          <label className="mb-1 block text-xs font-semibold text-slate-600">
+            {isScheduleMode ? 'Giá dự kiến (đ)' : 'Giá thu khách (đ)'}
+          </label>
+          <input
+            type="number"
+            inputMode="numeric"
+            value={collectedInput}
+            onChange={(e) => setCollectedInput(e.target.value)}
+            placeholder="300000"
+            className="h-12 w-full rounded-xl border border-slate-300 px-3 text-base font-extrabold text-sky-800"
+          />
+        </div>
+        {showCostProfit && (
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-600">
+              Tổng vốn nhập (đ)
+            </label>
+            <input
+              type="number"
+              inputMode="numeric"
+              value={costTouched ? manualCostInput : itemsCostSum ? String(itemsCostSum) : ''}
+              onChange={(e) => {
+                setCostTouched(true);
+                setManualCostInput(e.target.value);
+              }}
+              placeholder="0"
+              className="h-12 w-full rounded-xl border border-slate-300 px-3 text-base font-bold text-slate-800"
+            />
+          </div>
+        )}
+      </div>
+
+      {/* Hỏi lại khi khách quay lại từng có người giới thiệu */}
+      {permanentReferrer && repeatRefDecision === 'pending' && (
+        <div className="rounded-2xl border-2 border-amber-300 bg-amber-50 p-3.5 space-y-2.5">
+          <div className="text-sm font-bold text-amber-950">
+            Khách này trước do <strong>{permanentReferrer.name}</strong> giới thiệu — Có tính hoa hồng lần này không?
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setRepeatRefDecision('yes');
+                setReferrerId(permanentReferrer.id);
+                setCommissionTouched(false);
+              }}
+              className="h-11 rounded-xl bg-amber-600 text-xs font-extrabold text-white"
+            >
+              Có, tính hoa hồng
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRepeatRefDecision('no');
+                setReferrerId('');
+                setCommissionInput('0');
+              }}
+              className="h-11 rounded-xl border border-amber-300 bg-white text-xs font-bold text-amber-950"
+            >
+              Không tính lần này
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 gap-2.5">
+        <div>
+          <label className="mb-1 block text-xs font-semibold text-slate-600">Nguồn khách</label>
+          <select
+            value={source}
+            onChange={(e) => setSource(e.target.value as CustomerSource)}
+            className="h-11 w-full rounded-xl border border-slate-300 bg-white px-2.5 text-sm"
+          >
+            {ALL_SOURCES.map((s) => (
+              <option key={s} value={s}>
+                {SOURCE_LABELS[s]}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <div className="mb-1 flex items-center justify-between">
+            <label className="text-xs font-semibold text-slate-600">Người giới thiệu</label>
+            <button
+              type="button"
+              onClick={() => setAddingRef((v) => !v)}
+              className="inline-flex items-center gap-0.5 text-xs font-bold text-sky-700"
+            >
+              <UserPlus className="h-3.5 w-3.5" />
+              Thêm
+            </button>
+          </div>
+          <select
+            value={referrerId}
+            onChange={(e) => {
+              setReferrerId(e.target.value);
+              setCommissionTouched(false);
+            }}
+            className="h-11 w-full rounded-xl border border-slate-300 bg-white px-2.5 text-sm"
+          >
+            <option value="">Không có</option>
+            {referrers.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* Chặng 6D: Chip chọn nhanh "Khách từ đâu?" theo các nhóm vừa đăng trong 14 ngày */}
+      {recentPostedGroups14d.length > 0 && (
+        <div className="space-y-1.5 rounded-2xl border border-sky-200 bg-sky-50/70 p-2.5">
+          <div className="flex items-center justify-between text-xs font-bold text-sky-900">
+            <span>Khách từ nhóm vừa đăng (14 ngày):</span>
+            {sourceGroupId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSourceGroupId('');
+                  setSourceGroupName('');
+                }}
+                className="text-rose-600 underline"
+              >
+                Bỏ chọn
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {recentPostedGroups14d.map((rg) => {
+              const selected = sourceGroupId === rg.groupId;
+              return (
+                <button
+                  key={rg.groupId}
+                  type="button"
+                  onClick={() => {
+                    if (selected) {
+                      setSourceGroupId('');
+                      setSourceGroupName('');
+                    } else {
+                      setSourceGroupId(rg.groupId);
+                      setSourceGroupName(rg.groupName);
+                      if (rg.platform === 'zalo') setSource('zalo_tu_nhan');
+                      else if (rg.platform === 'facebook') setSource('fb_tu_nhan');
+                    }
+                  }}
+                  className={`min-h-11 rounded-xl px-3 py-2 text-xs font-extrabold ${
+                    selected
+                      ? 'bg-sky-600 text-white'
+                      : 'border border-sky-200 bg-white text-sky-900 active:bg-sky-100'
+                  }`}
+                >
+                  {rg.platform === 'zalo' ? 'Zalo' : rg.platform === 'facebook' ? 'FB' : 'Nhóm'}:{' '}
+                  {rg.groupName}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {addingRef && (
+        <div className="rounded-2xl border border-sky-200 bg-sky-50 p-3 space-y-2">
+          <div className="text-xs font-bold text-sky-900">Thêm nhanh người giới thiệu</div>
+          <div className="grid grid-cols-2 gap-2">
+            <input
+              type="text"
+              value={newRefName}
+              onChange={(e) => setNewRefName(e.target.value)}
+              placeholder="Tên (vd: Uyên)"
+              className="h-11 rounded-xl border border-slate-300 bg-white px-3 text-sm"
+            />
+            <input
+              type="tel"
+              value={newRefPhone}
+              onChange={(e) => setNewRefPhone(e.target.value)}
+              placeholder="SĐT (tùy chọn)"
+              className="h-11 rounded-xl border border-slate-300 bg-white px-3 text-sm"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={handleQuickAddReferrer}
+            className="h-11 w-full rounded-xl bg-sky-600 text-sm font-bold text-white"
+          >
+            Lưu người giới thiệu
+          </button>
+        </div>
+      )}
+
+      {referrerId && (
+        <div>
+          <label className="mb-1 block text-xs font-semibold text-slate-600">
+            Hoa hồng giới thiệu (đ — sửa tay được)
+          </label>
+          <input
+            type="number"
+            inputMode="numeric"
+            value={commissionTouched ? commissionInput : String(effectiveCommission)}
+            onChange={(e) => {
+              setCommissionTouched(true);
+              setCommissionInput(e.target.value);
+            }}
+            className="h-11 w-full rounded-xl border border-amber-300 bg-amber-50/40 px-3 font-bold text-amber-900"
+          />
+        </div>
+      )}
+
+      {/* Thanh Lợi nhuận dự kiến (ẩn mặc định theo 7A.1) */}
+      {showCostProfit && (
+        <div
+          className={`flex items-center justify-between rounded-2xl px-4 py-3 ${
+            profit >= 0 ? 'bg-emerald-50 text-emerald-900' : 'bg-rose-50 text-rose-900'
+          }`}
+        >
+          <div>
+            <div className="text-xs font-semibold">Lợi nhuận</div>
+            <div className="text-xs opacity-80">
+              Thu {formatMoney(collectedNum)} − Vốn {formatMoney(effectiveCost)}
+              {effectiveCommission > 0 ? ` − HH ${formatMoney(effectiveCommission)}` : ''}
+            </div>
+          </div>
+          <div className="text-xl font-extrabold">{formatMoney(profit)}</div>
+        </div>
+      )}
+    </div>
+  );
 
   return (
-    <div className="space-y-4 pb-8">
+    <div className="space-y-4 pb-24">
       {onCancel && (
         <button
           type="button"
           onClick={onCancel}
-          className="flex min-h-11 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700 active:bg-slate-50"
+          className="flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700 active:bg-slate-50"
         >
           <ArrowLeft className="h-4 w-4" />
           Quay lại
         </button>
       )}
-      {/* 3 lối vào nhanh Nói / Chụp / Dán (Chặng 7C-1 — thay nút nổi ở Hôm nay) */}
+
+      {/* 3 lối vào nhanh Nói / Chụp / Dán (Chặng 7C-1) */}
       {onOpenAiHub && (
         <div className="grid grid-cols-3 gap-2" aria-label="Nhập nhanh bằng AI">
           <button
@@ -1411,29 +1865,84 @@ export function QuickJobForm({
           </button>
         </div>
       )}
-      {/* 1. CHỌN CĂN HỘ / TẠO CĂN MỚI */}
+
+      {/* Thanh chọn chế độ đầu form: [Hẹn lịch] / [Làm xong] / [···] (Chặng 7C-2) */}
+      <div className="space-y-1.5">
+        <div className="flex items-center gap-2">
+          <div className="grid flex-1 grid-cols-2 gap-1.5 rounded-2xl bg-slate-200/80 p-1">
+            <button
+              type="button"
+              onClick={() => setStatus('hen')}
+              className={`min-h-11 whitespace-nowrap rounded-xl px-3 text-sm font-extrabold transition ${
+                status === 'hen' ? 'bg-sky-600 text-white shadow-xs' : 'text-slate-700'
+              }`}
+            >
+              Hẹn lịch
+            </button>
+            <button
+              type="button"
+              onClick={() => setStatus('da_xong')}
+              className={`min-h-11 whitespace-nowrap rounded-xl px-3 text-sm font-extrabold transition ${
+                status === 'da_xong' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-700'
+              }`}
+            >
+              Làm xong
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowStatusSheet(true)}
+            aria-label="Trạng thái khác và Hủy"
+            title="Trạng thái khác / Hủy"
+            className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border transition ${
+              isSecondaryStatus
+                ? 'border-slate-800 bg-slate-800 text-white'
+                : 'border-slate-200 bg-white text-slate-700 active:bg-slate-100'
+            }`}
+          >
+            <MoreHorizontal className="h-5 w-5" />
+          </button>
+        </div>
+
+        {isSecondaryStatus && (
+          <div className="flex items-center justify-between gap-2 rounded-2xl border border-slate-300 bg-slate-100 px-3.5 py-2 text-sm">
+            <span className="font-bold text-slate-800">
+              Trạng thái: <strong className="text-slate-950">{STATUS_LABELS[status]}</strong>
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowStatusSheet(true)}
+              className="whitespace-nowrap font-extrabold text-sky-700 underline"
+            >
+              Đổi
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* PHẦN CĂN HỘ & KHÁCH HÀNG */}
       <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-extrabold text-slate-900">1. Căn hộ & Khách hàng</h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="truncate text-base font-extrabold text-slate-900">Căn hộ</h2>
           {!isEditing && (
-            <div className="flex rounded-xl bg-slate-100 p-0.5 text-xs font-bold">
+            <div className="flex shrink-0 rounded-xl bg-slate-100 p-0.5 text-xs font-bold">
               <button
                 type="button"
                 onClick={() => setAptMode('existing')}
-                className={`min-h-11 rounded-lg px-3 py-2 ${
+                className={`min-h-11 whitespace-nowrap rounded-lg px-3 ${
                   aptMode === 'existing' ? 'bg-white text-sky-700 shadow-xs' : 'text-slate-500'
                 }`}
               >
-                Chọn có sẵn
+                Có sẵn
               </button>
               <button
                 type="button"
                 onClick={() => setAptMode('new')}
-                className={`min-h-11 rounded-lg px-3 py-2 ${
+                className={`min-h-11 whitespace-nowrap rounded-lg px-3 ${
                   aptMode === 'new' ? 'bg-white text-sky-700 shadow-xs' : 'text-slate-500'
                 }`}
               >
-                + Căn mới
+                Căn mới
               </button>
             </div>
           )}
@@ -1442,24 +1951,19 @@ export function QuickJobForm({
         {aptMode === 'existing' ? (
           <div className="space-y-2.5">
             {selectedApt ? (
-              <div className="flex items-start justify-between gap-2 rounded-2xl border border-sky-200 bg-sky-50 p-3">
-                <div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="rounded-lg bg-sky-600 px-2 py-0.5 text-xs font-extrabold text-white">
-                      {selectedApt.normalizedUnitCode ||
-                        selectedApt.unitCode ||
-                        selectedApt.detailAddress ||
-                        selectedApt.project}
-                    </span>
-                    <span className="text-xs font-bold text-sky-900">{selectedApt.project}</span>
-                    <span className="rounded bg-white px-2 py-0.5 text-[11px] font-bold text-slate-700">
-                      {ROLE_LABELS[effectiveRole]}
-                    </span>
-                  </div>
-                  <div className="mt-1 text-sm font-bold text-slate-900">
-                    {activeContact?.name || 'Khách hàng'}
-                    {activeContact?.phone ? ` • ${activeContact.phone}` : ''}
-                  </div>
+              <div className="flex items-center justify-between gap-2 rounded-2xl border border-sky-200 bg-sky-50 px-3 py-2">
+                <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                  <span className="shrink-0 whitespace-nowrap rounded-lg bg-sky-600 px-2 py-0.5 text-xs font-extrabold text-white">
+                    {selectedApt.normalizedUnitCode ||
+                      selectedApt.unitCode ||
+                      selectedApt.detailAddress ||
+                      activeContact?.name ||
+                      'Căn hộ'}
+                  </span>
+                  <span className="truncate text-sm font-bold text-slate-900">
+                    {activeContact?.name || selectedApt.project}
+                    {activeContact?.phone ? ` · ${activeContact.phone}` : ''}
+                  </span>
                 </div>
                 {!isEditing && (
                   <button
@@ -1470,9 +1974,9 @@ export function QuickJobForm({
                       setSelectedContactId('');
                       setRepeatRefDecision('pending');
                     }}
-                    className="min-h-11 rounded-xl bg-white px-3 py-2 text-xs font-bold text-slate-600 border border-slate-200"
+                    className="min-h-11 shrink-0 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 active:bg-slate-50"
                   >
-                    Đổi căn
+                    Đổi
                   </button>
                 )}
               </div>
@@ -1485,13 +1989,18 @@ export function QuickJobForm({
                     value={aptSearch}
                     onChange={(e) => setAptSearch(e.target.value)}
                     placeholder="Gõ mã căn (vd: A22308), tên, SĐT..."
-                    className="h-12 w-full rounded-xl border border-slate-300 bg-white pl-10 pr-3 text-base focus:border-sky-500 focus:outline-none"
+                    className="h-12 w-full rounded-xl border border-slate-300 bg-white pl-10 pr-3 text-sm focus:border-sky-500 focus:outline-none"
                   />
                 </div>
+                {!aptSearch.trim() && filteredApartments.length > 0 && (
+                  <div className="text-xs font-semibold text-slate-500">
+                    Gần đây ({filteredApartments.length}) — gõ ở trên để tìm toàn bộ:
+                  </div>
+                )}
                 <div className="max-h-52 space-y-1.5 overflow-y-auto">
                   {filteredApartments.length === 0 ? (
                     <div className="rounded-xl bg-slate-50 p-3 text-center text-xs text-slate-500">
-                      Không thấy căn phù hợp — bấm <strong>"+ Căn mới"</strong> ở góc trên để tạo ngay!
+                      Không thấy căn phù hợp — bấm <strong>"Căn mới"</strong> ở góc trên để tạo ngay!
                     </div>
                   ) : (
                     filteredApartments.map((a) => {
@@ -1500,6 +2009,7 @@ export function QuickJobForm({
                         a.ownerContactId ||
                         a.occupancyHistory?.[a.occupancyHistory.length - 1]?.contactId;
                       const ct = ctId ? contactById.get(ctId) : undefined;
+                      const codeLabel = a.normalizedUnitCode || a.unitCode || a.detailAddress;
                       return (
                         <button
                           key={a.id}
@@ -1510,18 +2020,20 @@ export function QuickJobForm({
                             if (ct) setSource(ct.source);
                             setRepeatRefDecision('pending');
                           }}
-                          className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-left active:bg-sky-50"
+                          className="flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left active:bg-sky-50"
                         >
                           <div className="min-w-0">
-                            <div className="font-bold text-slate-900">
-                              {a.normalizedUnitCode || a.unitCode || a.detailAddress || a.project}{' '}
+                            <div className="truncate text-sm font-bold text-slate-900">
+                              {codeLabel || ct?.name || 'Chưa có mã căn'}{' '}
                               <span className="text-xs font-normal text-slate-500">({a.project})</span>
                             </div>
                             <div className="truncate text-xs text-slate-600">
-                              {ct?.name || 'Khách'} {ct?.phone ? `• ${ct.phone}` : ''}
+                              {ct?.name || 'Khách'} {ct?.phone ? `· ${ct.phone}` : ''}
                             </div>
                           </div>
-                          <span className="shrink-0 text-xs font-bold text-sky-700">Chọn</span>
+                          <span className="shrink-0 whitespace-nowrap text-xs font-bold text-sky-700">
+                            Chọn
+                          </span>
                         </button>
                       );
                     })
@@ -1543,7 +2055,7 @@ export function QuickJobForm({
                       <button
                         type="button"
                         onClick={() => setMachineModal({ mode: 'edit', machine: selectedMachine })}
-                        className="inline-flex min-h-11 items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 active:bg-slate-100"
+                        className="inline-flex min-h-11 items-center gap-1 whitespace-nowrap rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-700 active:bg-slate-100"
                       >
                         <Pencil className="h-3 w-3" />
                         Sửa máy
@@ -1581,17 +2093,14 @@ export function QuickJobForm({
                     </button>
                   )}
 
-                  {/* Khung vàng bổ sung thông tin máy khi máy đang chọn thiếu hãng/loại/model */}
                   {selectedMachine && needsInfo && (
                     <div className="rounded-2xl border border-amber-300 bg-amber-50 p-3 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <div>
-                          <div className="text-xs font-extrabold text-amber-950">
-                            Máy chưa rõ thông tin
-                          </div>
-                          <div className="text-[11px] text-amber-800">
-                            Chưa đủ hãng, loại máy hoặc model — cập nhật trực tiếp giữ nguyên lịch sử thay lõi.
-                          </div>
+                      <div>
+                        <div className="text-xs font-extrabold text-amber-950">
+                          Máy chưa rõ thông tin
+                        </div>
+                        <div className="text-xs text-amber-800">
+                          Chưa đủ hãng, loại máy hoặc model — cập nhật trực tiếp giữ nguyên lịch sử thay lõi.
                         </div>
                       </div>
                       <button
@@ -1617,7 +2126,7 @@ export function QuickJobForm({
                   key={proj}
                   type="button"
                   onClick={() => setNewProject(proj)}
-                  className={`min-h-11 shrink-0 rounded-full px-3.5 py-2 text-xs font-bold ${
+                  className={`min-h-11 shrink-0 whitespace-nowrap rounded-full px-3.5 text-xs font-bold ${
                     newProject === proj
                       ? 'bg-sky-600 text-white'
                       : 'border border-slate-200 bg-slate-50 text-slate-600'
@@ -1635,7 +2144,7 @@ export function QuickJobForm({
                   type="text"
                   value={newProject}
                   onChange={(e) => setNewProject(e.target.value)}
-                  className="h-11 w-full rounded-xl border border-slate-300 px-3"
+                  className="h-11 w-full rounded-xl border border-slate-300 px-3 text-sm"
                 />
               </div>
               <div>
@@ -1647,7 +2156,7 @@ export function QuickJobForm({
                   value={newUnitCode}
                   onChange={(e) => setNewUnitCode(e.target.value)}
                   placeholder="vd: A2.23.08"
-                  className="h-11 w-full rounded-xl border border-slate-300 px-3"
+                  className="h-11 w-full rounded-xl border border-slate-300 px-3 text-sm"
                 />
               </div>
             </div>
@@ -1661,7 +2170,7 @@ export function QuickJobForm({
                 value={newDetailAddr}
                 onChange={(e) => setNewDetailAddr(e.target.value)}
                 placeholder="Số nhà, đường..."
-                className="h-11 w-full rounded-xl border border-slate-300 px-3"
+                className="h-11 w-full rounded-xl border border-slate-300 px-3 text-sm"
               />
             </div>
 
@@ -1673,7 +2182,7 @@ export function QuickJobForm({
                   value={newCustomerName}
                   onChange={(e) => setNewCustomerName(e.target.value)}
                   placeholder="Chị Mai..."
-                  className="h-11 w-full rounded-xl border border-slate-300 px-3"
+                  className="h-11 w-full rounded-xl border border-slate-300 px-3 text-sm"
                 />
               </div>
               <div>
@@ -1684,7 +2193,7 @@ export function QuickJobForm({
                   value={newPhone}
                   onChange={(e) => setNewPhone(e.target.value)}
                   placeholder="09..."
-                  className="h-11 w-full rounded-xl border border-slate-300 px-3"
+                  className="h-11 w-full rounded-xl border border-slate-300 px-3 text-sm"
                 />
               </div>
             </div>
@@ -1709,9 +2218,9 @@ export function QuickJobForm({
                         })
                       )
                     }
-                    className="text-[10px] font-bold text-sky-700"
+                    className="text-[11px] font-bold text-sky-700"
                   >
-                    Dùng mẫu tự động
+                    Mẫu tự động
                   </button>
                 </div>
                 <input
@@ -1719,18 +2228,15 @@ export function QuickJobForm({
                   value={newZaloName}
                   onChange={(e) => setNewZaloName(e.target.value)}
                   placeholder="Ví dụ: Trúc A2.23.08"
-                  className="h-11 w-full rounded-xl border border-slate-300 px-3"
+                  className="h-11 w-full rounded-xl border border-slate-300 px-3 text-sm"
                 />
-                <div className="mt-0.5 text-[10px] text-slate-400">
-                  Nên giống tên gợi nhớ trong Zalo
-                </div>
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-600">Vai trò</label>
                 <select
                   value={newRole}
                   onChange={(e) => setNewRole(e.target.value as ContactRole)}
-                  className="h-11 w-full rounded-xl border border-slate-300 bg-white px-2.5"
+                  className="h-11 w-full rounded-xl border border-slate-300 bg-white px-2.5 text-sm"
                 >
                   <option value="chu_nha">Chủ nhà</option>
                   <option value="khach_thue">Khách thuê</option>
@@ -1747,7 +2253,7 @@ export function QuickJobForm({
                   value={newBrand}
                   onChange={(e) => setNewBrand(e.target.value)}
                   placeholder="Karofi / Geyser..."
-                  className="h-11 w-full rounded-xl border border-slate-300 px-3"
+                  className="h-11 w-full rounded-xl border border-slate-300 px-3 text-sm"
                 />
               </div>
               <div>
@@ -1757,7 +2263,7 @@ export function QuickJobForm({
                   value={newModel}
                   onChange={(e) => setNewModel(e.target.value)}
                   placeholder="U95 / GS107..."
-                  className="h-11 w-full rounded-xl border border-slate-300 px-3"
+                  className="h-11 w-full rounded-xl border border-slate-300 px-3 text-sm"
                 />
               </div>
             </div>
@@ -1765,542 +2271,29 @@ export function QuickJobForm({
         )}
       </section>
 
-      {/* 2. DỊCH VỤ, GÓI MẪU & VẬT TƯ */}
-      <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-3.5">
-        <h2 className="text-base font-extrabold text-slate-900">2. Dịch vụ, Gói & Vật tư</h2>
+      {/* ===================================================================== */}
+      {/* CHẾ ĐỘ 1: HẸN LỊCH (Căn hộ → Dịch vụ dự kiến → Ngày giờ → Ghi chú)   */}
+      {/* ===================================================================== */}
+      {isScheduleMode ? (
+        <>
+          {renderServicesAndPackagesCard('Dịch vụ dự kiến')}
 
-        {/* Loại dịch vụ (chọn nhiều) */}
-        <div className="flex flex-wrap gap-1.5">
-          {ALL_SERVICES.map((sv) => {
-            const active = serviceTypes.includes(sv);
-            return (
-              <button
-                key={sv}
-                type="button"
-                onClick={() => toggleService(sv)}
-                className={`rounded-xl px-3 py-2 text-xs font-bold ${
-                  active
-                    ? 'bg-sky-600 text-white'
-                    : 'border border-slate-200 bg-slate-50 text-slate-600'
-                }`}
-              >
-                {SERVICE_LABELS[sv]}
-              </button>
-            );
-          })}
-        </div>
+          {/* Ngày giờ hẹn */}
+          <section className="rounded-3xl border border-sky-200 bg-white p-4 shadow-xs space-y-3">
+            <h2 className="text-base font-extrabold text-slate-900">Ngày &amp; giờ hẹn</h2>
 
-        {/* Chọn Mẫu máy bán (hiện khi chọn Lắp đặt hoặc đang chốt bán máy mới) */}
-        {(serviceTypes.includes('lap_dat') || Boolean(soldMachineProductId)) &&
-          machineProducts.length > 0 && (
-            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-extrabold text-emerald-950">
-                  Bán / Lắp máy mới từ Danh mục
-                </span>
-                {soldMachineProductId && (
-                  <button
-                    type="button"
-                    onClick={() => setSoldMachineProductId('')}
-                    className="text-[11px] font-bold text-slate-500 underline"
-                  >
-                    Bỏ chọn
-                  </button>
-                )}
-              </div>
-              <select
-                value={soldMachineProductId}
-                onChange={(e) => {
-                  const id = e.target.value;
-                  setSoldMachineProductId(id);
-                  const prod = machineProducts.find((p) => p.id === id);
-                  if (prod) applySoldMachineProduct(prod);
-                }}
-                className="h-10 w-full rounded-xl border border-emerald-300 bg-white px-2.5 text-xs font-bold text-slate-900"
-              >
-                <option value="">-- Không chọn (chỉ làm công lắp đặt) --</option>
-                {machineProducts
-                  .filter((p) => p.status === 'dang_ban' || p.id === soldMachineProductId)
-                  .map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.brand} {p.model} — Bán {formatMoney(p.sellingPrice)}
-                      {showCostProfit ? ` (Vốn ${formatMoney(p.dealerPrice)})` : ''}
-                    </option>
-                  ))}
-              </select>
-              {soldMachineProductId && (
-                <p className="text-[11px] font-semibold text-emerald-900">
-                  Khi chuyển việc sang <strong>Đã xong</strong>, app sẽ tự gắn máy này vào căn hộ với ngày lắp = ngày thi công để bắt đầu tính chu kỳ thay lõi (và tự trừ kho nếu máy có liên kết Kho).
-                </p>
-              )}
-            </div>
-          )}
-
-        {/* Gói mẫu gợi ý theo Chủ nhà / Khách thuê */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-bold text-slate-600">
-              Chọn nhanh Gói mẫu{' '}
-              {effectiveRole !== 'chua_ro' && (
-                <span className="text-sky-700">(gợi ý cho {ROLE_LABELS[effectiveRole]})</span>
-              )}
-            </span>
-          </div>
-          <div className="grid grid-cols-1 gap-2">
-            {sortedPackages.map((pkg) => {
-              const selected = selectedPackageId === pkg.id;
-              const isHighlighted =
-                (effectiveRole === 'chu_nha' && pkg.isFullSet) ||
-                (effectiveRole === 'khach_thue' && !pkg.isFullSet && pkg.targetRole === 'khach_thue');
-              return (
-                <button
-                  key={pkg.id}
-                  type="button"
-                  onClick={() => applyPackage(pkg)}
-                  className={`flex items-center justify-between gap-2 rounded-2xl border p-3 text-left transition-all ${
-                    selected
-                      ? 'border-sky-600 bg-sky-50 ring-1 ring-sky-200'
-                      : isHighlighted
-                        ? 'border-emerald-200 bg-emerald-50/40'
-                        : 'border-slate-200 bg-white'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate text-sm font-bold text-slate-900">{pkg.name}</span>
-                      {isHighlighted && (
-                        <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
-                          <Sparkles className="h-2.5 w-2.5" />
-                          Gợi ý
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <span className="shrink-0 text-sm font-extrabold text-sky-700">
-                    {formatMoney(pkg.price)}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Vật tư lẻ có số lượng */}
-        <div className="space-y-2 border-t border-slate-100 pt-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-600">
-              Vật tư sử dụng ({items.length} món
-              {showCostProfit ? ` • Vốn: ${formatMoney(itemsCostSum)}` : ''})
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowMatPicker(true)}
-              className="flex min-h-11 items-center gap-1 rounded-xl bg-sky-50 px-3 text-xs font-extrabold text-sky-700 border border-sky-200 active:bg-sky-100"
-            >
-              <Plus className="h-4 w-4" />
-              Thêm vật tư
-            </button>
-          </div>
-
-          {items.length > 0 && (
-            <div className="space-y-1.5">
-              {items.map((it, idx) => (
-                <div
-                  key={`${it.materialId ?? it.name}_${idx}`}
-                  className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-semibold text-slate-900">{it.name}</div>
-                    <div className="text-[11px] text-slate-500">
-                      {showCostProfit ? (
-                        <>
-                          Nhập {formatMoney(it.importPrice)} × {it.quantity} ={' '}
-                          <strong>{formatMoney(it.importPrice * it.quantity)}</strong>
-                        </>
-                      ) : (
-                        <>Số lượng: {it.quantity}</>
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => updateItemQty(idx, -1)}
-                      className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700"
-                    >
-                      {it.quantity === 1 ? <Trash2 className="h-3.5 w-3.5 text-rose-500" /> : <Minus className="h-3.5 w-3.5" />}
-                    </button>
-                    <span className="w-6 text-center text-sm font-bold">{it.quantity}</span>
-                    <button
-                      type="button"
-                      onClick={() => updateItemQty(idx, 1)}
-                      className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* Nhóm lõi đã thay (để tính hạn nhắc) */}
-          <div className="pt-1">
-            <div className="mb-1.5 text-xs font-semibold text-slate-500">
-              Nhóm lõi thay (dùng tính hạn nhắc lần sau):
-            </div>
-            <div className="grid grid-cols-3 gap-1.5">
-              {(['loi_tho', 'cum_chuc_nang', 'loi_ro'] as CoreGroup[]).map((cg) => {
-                const active = coreGroups.includes(cg);
-                return (
-                  <button
-                    key={cg}
-                    type="button"
-                    onClick={() => toggleCoreGroup(cg)}
-                    className={`min-h-[40px] rounded-xl px-2 text-xs font-bold ${
-                      active
-                        ? 'bg-emerald-600 text-white'
-                        : 'border border-slate-200 bg-slate-50 text-slate-600'
-                    }`}
-                  >
-                    {CORE_GROUP_LABELS[cg]}
-                  </button>
-                );
-              })}
-            </div>
-            {missingDefaultCore && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (onOpenSettingsSection) {
-                    onOpenSettingsSection('default_cores');
-                  } else {
-                    onNotify('Vào tab Thêm → Vật tư mặc định khi thay lõi để chọn vật tư mặc định.');
-                  }
-                }}
-                className="mt-2 flex w-full items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-left text-xs font-bold text-amber-900 active:bg-amber-100"
-              >
-                <span className="flex items-center gap-1.5">
-                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
-                  Chưa cài vật tư mặc định ({CORE_GROUP_LABELS[missingDefaultCore]}) – chạm để chọn
-                </span>
-              </button>
-            )}
-          </div>
-        </div>
-      </section>
-
-      {/* 3. TIỀN, HOA HỒNG & LỢI NHUẬN */}
-      <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-base font-extrabold text-slate-900">3. Tiền, Nguồn & Hoa hồng</h2>
-          <button
-            type="button"
-            onClick={handleToggleShowCostProfit}
-            aria-label={showCostProfit ? 'Ẩn vốn/lãi' : 'Hiện vốn/lãi'}
-            className="flex min-h-11 items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-700 active:bg-slate-100"
-          >
-            {showCostProfit ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-            {showCostProfit ? 'Ẩn vốn/lãi' : 'Hiện vốn/lãi'}
-          </button>
-        </div>
-
-        <div className={`grid gap-2.5 ${showCostProfit ? 'grid-cols-2' : 'grid-cols-1'}`}>
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-600">Giá thu khách (đ)</label>
-            <input
-              type="number"
-              inputMode="numeric"
-              value={collectedInput}
-              onChange={(e) => setCollectedInput(e.target.value)}
-              placeholder="300000"
-              className="h-12 w-full rounded-xl border border-slate-300 px-3 text-base font-extrabold text-sky-800"
-            />
-          </div>
-          {showCostProfit && (
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">
-                Tổng vốn nhập (đ)
-              </label>
-              <input
-                type="number"
-                inputMode="numeric"
-                value={costTouched ? manualCostInput : itemsCostSum ? String(itemsCostSum) : ''}
-                onChange={(e) => {
-                  setCostTouched(true);
-                  setManualCostInput(e.target.value);
-                }}
-                placeholder="0"
-                className="h-12 w-full rounded-xl border border-slate-300 px-3 text-base font-bold text-slate-800"
-              />
-            </div>
-          )}
-        </div>
-
-        {/* Hỏi lại khi khách quay lại từng có người giới thiệu */}
-        {permanentReferrer && repeatRefDecision === 'pending' && (
-          <div className="rounded-2xl border-2 border-amber-300 bg-amber-50 p-3.5 space-y-2.5">
-            <div className="text-sm font-bold text-amber-950">
-              Khách này trước do <strong>{permanentReferrer.name}</strong> giới thiệu — Có tính hoa hồng lần này không?
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setRepeatRefDecision('yes');
-                  setReferrerId(permanentReferrer.id);
-                  setCommissionTouched(false);
-                }}
-                className="h-11 rounded-xl bg-amber-600 text-xs font-extrabold text-white"
-              >
-                Có, tính hoa hồng
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setRepeatRefDecision('no');
-                  setReferrerId('');
-                  setCommissionInput('0');
-                }}
-                className="h-11 rounded-xl border border-amber-300 bg-white text-xs font-bold text-amber-950"
-              >
-                Không tính lần này
-              </button>
-            </div>
-          </div>
-        )}
-
-        <div className="grid grid-cols-2 gap-2.5">
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-600">Nguồn khách</label>
-            <select
-              value={source}
-              onChange={(e) => setSource(e.target.value as CustomerSource)}
-              className="h-11 w-full rounded-xl border border-slate-300 bg-white px-2.5 text-sm"
-            >
-              {ALL_SOURCES.map((s) => (
-                <option key={s} value={s}>
-                  {SOURCE_LABELS[s]}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <div className="mb-1 flex items-center justify-between">
-              <label className="text-xs font-semibold text-slate-600">Người giới thiệu</label>
-              <button
-                type="button"
-                onClick={() => setAddingRef((v) => !v)}
-                className="inline-flex items-center gap-0.5 text-[11px] font-bold text-sky-700"
-              >
-                <UserPlus className="h-3 w-3" />
-                Thêm
-              </button>
-            </div>
-            <select
-              value={referrerId}
-              onChange={(e) => {
-                setReferrerId(e.target.value);
-                setCommissionTouched(false);
-              }}
-              className="h-11 w-full rounded-xl border border-slate-300 bg-white px-2.5 text-sm"
-            >
-              <option value="">Không có</option>
-              {referrers.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {/* Chặng 6D: Chip chọn nhanh "Khách từ đâu?" theo các nhóm vừa đăng trong 14 ngày */}
-        {recentPostedGroups14d.length > 0 && (
-          <div className="space-y-1.5 rounded-2xl border border-sky-200 bg-sky-50/70 p-2.5">
-            <div className="flex items-center justify-between text-[11px] font-bold text-sky-900">
-              <span>Khách từ nhóm vừa đăng (14 ngày):</span>
-              {sourceGroupId && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSourceGroupId('');
-                    setSourceGroupName('');
-                  }}
-                  className="text-rose-600 underline"
-                >
-                  Bỏ chọn
-                </button>
-              )}
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {recentPostedGroups14d.map((rg) => {
-                const selected = sourceGroupId === rg.groupId;
-                return (
-                  <button
-                    key={rg.groupId}
-                    type="button"
-                    onClick={() => {
-                      if (selected) {
-                        setSourceGroupId('');
-                        setSourceGroupName('');
-                      } else {
-                        setSourceGroupId(rg.groupId);
-                        setSourceGroupName(rg.groupName);
-                        if (rg.platform === 'zalo') setSource('zalo_tu_nhan');
-                        else if (rg.platform === 'facebook') setSource('fb_tu_nhan');
-                      }
-                    }}
-                    className={`min-h-11 rounded-xl px-3 py-2 text-xs font-extrabold ${
-                      selected
-                        ? 'bg-sky-600 text-white'
-                        : 'border border-sky-200 bg-white text-sky-900 active:bg-sky-100'
-                    }`}
-                  >
-                    {rg.platform === 'zalo' ? 'Zalo' : rg.platform === 'facebook' ? 'FB' : 'Nhóm'}:{' '}
-                    {rg.groupName}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {addingRef && (
-          <div className="rounded-2xl border border-sky-200 bg-sky-50 p-3 space-y-2">
-            <div className="text-xs font-bold text-sky-900">Thêm nhanh người giới thiệu</div>
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                type="text"
-                value={newRefName}
-                onChange={(e) => setNewRefName(e.target.value)}
-                placeholder="Tên (vd: Uyên)"
-                className="h-10 rounded-xl border border-slate-300 bg-white px-3 text-sm"
-              />
-              <input
-                type="tel"
-                value={newRefPhone}
-                onChange={(e) => setNewRefPhone(e.target.value)}
-                placeholder="SĐT (tùy chọn)"
-                className="h-10 rounded-xl border border-slate-300 bg-white px-3 text-sm"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={handleQuickAddReferrer}
-              className="h-10 w-full rounded-xl bg-sky-600 text-xs font-bold text-white"
-            >
-              Lưu người giới thiệu
-            </button>
-          </div>
-        )}
-
-        {referrerId && (
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-600">
-              Hoa hồng giới thiệu (đ — sửa tay được)
-            </label>
-            <input
-              type="number"
-              inputMode="numeric"
-              value={commissionTouched ? commissionInput : String(effectiveCommission)}
-              onChange={(e) => {
-                setCommissionTouched(true);
-                setCommissionInput(e.target.value);
-              }}
-              className="h-11 w-full rounded-xl border border-amber-300 bg-amber-50/40 px-3 font-bold text-amber-900"
-            />
-          </div>
-        )}
-
-        {/* Thanh Lợi nhuận dự kiến */}
-        {showCostProfit && (
-          <div
-            className={`flex items-center justify-between rounded-2xl px-4 py-3 ${
-              profit >= 0 ? 'bg-emerald-50 text-emerald-900' : 'bg-rose-50 text-rose-900'
-            }`}
-          >
-            <div>
-              <div className="text-xs font-semibold">Lợi nhuận</div>
-              <div className="text-[11px] opacity-80">
-                Thu {formatMoney(collectedNum)} − Vốn {formatMoney(effectiveCost)}
-                {effectiveCommission > 0 ? ` − HH ${formatMoney(effectiveCommission)}` : ''}
-              </div>
-            </div>
-            <div className="text-xl font-extrabold">{formatMoney(profit)}</div>
-          </div>
-        )}
-      </section>
-
-      {/* 4. TRẠNG THÁI, NGÀY & GHI CHÚ */}
-      <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
-        <h2 className="text-base font-extrabold text-slate-900">4. Trạng thái & Lịch</h2>
-
-        <div className="flex flex-wrap gap-1.5">
-          {ALL_STATUSES.map((st) => (
-            <button
-              key={st}
-              type="button"
-              onClick={() => setStatus(st)}
-              className={`rounded-xl px-3 py-2 text-xs font-bold ${
-                status === st
-                  ? st === 'da_xong'
-                    ? 'bg-emerald-600 text-white'
-                    : st === 'hen'
-                      ? 'bg-sky-600 text-white'
-                      : 'bg-slate-800 text-white'
-                  : 'border border-slate-200 bg-slate-50 text-slate-600'
-              }`}
-            >
-              {STATUS_LABELS[st]}
-            </button>
-          ))}
-        </div>
-
-        <div className="grid grid-cols-2 gap-2.5">
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-600">Ngày liên hệ</label>
-            <input
-              type="date"
-              value={contactDate}
-              onChange={(e) => setContactDate(e.target.value)}
-              className="h-11 w-full rounded-xl border border-slate-300 px-3 text-sm"
-            />
-          </div>
-          {status === 'hen' ? (
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-sky-700">Ngày hẹn làm</label>
-              <input
-                type="date"
-                value={scheduledDate}
-                onChange={(e) => setScheduledDate(e.target.value)}
-                className="h-11 w-full rounded-xl border border-sky-400 bg-sky-50/40 px-3 text-sm font-bold"
-              />
-            </div>
-          ) : (
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-emerald-700">Ngày thi công</label>
-              <input
-                type="date"
-                value={executionDate}
-                onChange={(e) => setExecutionDate(e.target.value)}
-                className="h-11 w-full rounded-xl border border-slate-300 px-3 text-sm"
-              />
-              {isDateBeforeAuditBaseline(executionDate, latestStockAudit) && latestStockAudit && (
-                <p className="mt-1 text-[11px] font-bold text-amber-800">
-                  Trước kỳ kiểm kho ({formatDateVN(latestStockAudit.auditDate)}) – không ảnh hưởng tồn
-                </p>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* GIỜ HẸN, THỜI LƯỢNG, BÁO TRÙNG & GỢI Ý GIỜ TRỐNG (khi trạng thái Hẹn) */}
-        {status === 'hen' && (
-          <div className="space-y-3 rounded-2xl border border-sky-200 bg-sky-50/50 p-3">
             <div className="grid grid-cols-2 gap-2.5">
               <div>
-                <label className="mb-1 flex items-center gap-1 text-xs font-bold text-sky-900">
+                <label className="mb-1 block text-xs font-semibold text-sky-700">Ngày hẹn làm</label>
+                <input
+                  type="date"
+                  value={scheduledDate}
+                  onChange={(e) => setScheduledDate(e.target.value)}
+                  className="h-11 w-full rounded-xl border border-sky-400 bg-sky-50/40 px-3 text-sm font-bold"
+                />
+              </div>
+              <div>
+                <label className="mb-1 flex items-center gap-1 text-xs font-semibold text-sky-700">
                   <Clock className="h-3.5 w-3.5" />
                   Giờ bắt đầu
                 </label>
@@ -2308,11 +2301,14 @@ export function QuickJobForm({
                   type="time"
                   value={scheduledTime}
                   onChange={(e) => setScheduledTime(e.target.value)}
-                  className="h-11 w-full rounded-xl border border-sky-300 bg-white px-3 text-base font-extrabold text-slate-900"
+                  className="h-11 w-full rounded-xl border border-sky-300 bg-white px-3 text-sm font-extrabold text-slate-900"
                 />
               </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
               <div>
-                <label className="mb-1 block text-xs font-bold text-sky-900">
+                <label className="mb-1 block text-xs font-semibold text-slate-600">
                   Thời lượng (phút)
                 </label>
                 <input
@@ -2325,16 +2321,25 @@ export function QuickJobForm({
                     setDurationTouched(true);
                     setDurationInput(e.target.value);
                   }}
-                  className="h-11 w-full rounded-xl border border-sky-300 bg-white px-3 text-base font-extrabold text-slate-900"
+                  className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Ngày liên hệ</label>
+                <input
+                  type="date"
+                  value={contactDate}
+                  onChange={(e) => setContactDate(e.target.value)}
+                  className="h-11 w-full rounded-xl border border-slate-300 px-3 text-sm"
                 />
               </div>
             </div>
 
             {/* Nút chọn nhanh giờ Sáng / Chiều / Tối */}
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 rounded-2xl bg-sky-50/60 p-2.5">
               {QUICK_TIME_GROUPS.map((grp) => (
                 <div key={grp.label} className="flex items-center gap-1.5">
-                  <span className="w-11 shrink-0 text-[11px] font-bold text-slate-500">
+                  <span className="w-11 shrink-0 text-xs font-bold text-slate-500">
                     {grp.label}
                   </span>
                   <div className="flex flex-1 flex-wrap gap-1.5">
@@ -2343,7 +2348,7 @@ export function QuickJobForm({
                         key={t}
                         type="button"
                         onClick={() => setScheduledTime(t)}
-                        className={`h-8 rounded-lg px-2.5 text-xs font-extrabold ${
+                        className={`min-h-9 whitespace-nowrap rounded-lg px-2.5 text-xs font-extrabold ${
                           scheduledTime === t
                             ? 'bg-sky-600 text-white shadow-2xs'
                             : 'border border-slate-200 bg-white text-slate-700'
@@ -2357,7 +2362,7 @@ export function QuickJobForm({
               ))}
             </div>
 
-            {/* CẢNH BÁO TRÙNG LỊCH (KHUNG ĐỎ) */}
+            {/* CẢNH BÁO TRÙNG LỊCH */}
             {scheduleConflicts.length > 0 && (
               <div className="rounded-xl border-2 border-rose-400 bg-rose-50 p-3 space-y-1.5">
                 <div className="flex items-center gap-1.5 text-xs font-extrabold text-rose-800">
@@ -2367,7 +2372,7 @@ export function QuickJobForm({
                 {scheduleConflicts.map((c) => (
                   <div
                     key={c.job.id}
-                    className="rounded-lg bg-white/90 px-2.5 py-1.5 text-xs font-bold text-rose-900 border border-rose-200"
+                    className="rounded-lg border border-rose-200 bg-white/90 px-2.5 py-1.5 text-xs font-bold text-rose-900"
                   >
                     Trùng lịch với {c.unitLabel} – {c.contactName} – {c.timeRange}
                     <span className="block text-[11px] font-medium text-rose-700">
@@ -2380,12 +2385,12 @@ export function QuickJobForm({
               </div>
             )}
 
-            {/* GỢI Ý 3 GIỜ TRỐNG GẦN NHẤT (ưu tiên Gộp tuyến) */}
+            {/* GỢI Ý 3 GIỜ TRỐNG GẦN NHẤT */}
             {slotSuggestions.length > 0 && (
-              <div className="space-y-1.5 pt-0.5">
-                <div className="flex items-center gap-1 text-[11px] font-bold text-slate-600">
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1 text-xs font-bold text-slate-600">
                   <Navigation className="h-3.5 w-3.5 text-emerald-600" />
-                  Gợi ý giờ trống gần nhất (bấm để chọn nhanh):
+                  Gợi ý giờ trống gần nhất:
                 </div>
                 <div className="flex flex-col gap-1.5">
                   {slotSuggestions.map((slot) => (
@@ -2399,7 +2404,7 @@ export function QuickJobForm({
                           `Đã chọn ${slot.startTime} ngày ${formatDateVN(slot.date)}${slot.reason ? ` (${slot.reason})` : ''}`
                         );
                       }}
-                      className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs font-bold active:scale-[0.99] ${
+                      className={`flex min-h-11 items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs font-bold active:scale-[0.99] ${
                         slot.isRouteGrouped
                           ? 'border-emerald-300 bg-emerald-50 text-emerald-950'
                           : 'border-slate-200 bg-white text-slate-800'
@@ -2418,624 +2423,759 @@ export function QuickJobForm({
                           </span>
                         )}
                       </div>
-                      <span className="shrink-0 text-[11px] font-extrabold text-sky-700">
-                        Chọn
-                      </span>
+                      <span className="shrink-0 text-xs font-extrabold text-sky-700">Chọn</span>
                     </button>
                   ))}
                 </div>
               </div>
             )}
 
-            {/* Nút Thêm vào lịch điện thoại trực tiếp khi đang xem/sửa việc Hẹn */}
             {isEditing && (
               <button
                 type="button"
                 onClick={handleAddCurrentToCalendar}
-                className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-sky-300 bg-white text-xs font-extrabold text-sky-800 active:bg-sky-50"
+                className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-sky-300 bg-sky-50 text-xs font-extrabold text-sky-800 active:bg-sky-100"
               >
                 <CalendarPlus className="h-4 w-4" />
                 Thêm vào lịch điện thoại
               </button>
             )}
-          </div>
-        )}
+          </section>
 
-        <div>
-          <label className="mb-1 block text-xs font-semibold text-slate-600">Ghi chú</label>
-          <textarea
-            rows={2}
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="Tình trạng máy, giờ hẹn, lưu ý..."
-            className="w-full rounded-xl border border-slate-300 p-3 text-sm focus:border-sky-500 focus:outline-none"
-          />
-        </div>
+          {/* Ghi chú (+ mục thu gọn Giá dự kiến / Nguồn / NGT để giữ nguyên luồng Chốt từ Sổ hỏi giá) */}
+          <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">Ghi chú</label>
+              <textarea
+                rows={2}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Tình trạng máy, giờ hẹn, lưu ý..."
+                className="w-full rounded-xl border border-slate-300 p-3 text-sm focus:border-sky-500 focus:outline-none"
+              />
+            </div>
 
-        {/* Chặng 6B + 6B.1: Thanh toán nhiều lần & QR chuyển khoản (nguồn tính duy nhất: paymentEngine) */}
-        {(() => {
-          const derivedPay = derivePaymentFieldsFromHistory(
-            collectedNum,
-            paymentEntries,
-            createDefaultNewJobPaymentStatus(collectedNum)
-          );
-          const activePayEntries = getActivePaymentEntries({ payments: paymentEntries });
-          const remainingDebt = Math.max(0, collectedNum - derivedPay.paidAmount);
-          const isZero = collectedNum <= 0;
+            <button
+              type="button"
+              onClick={() => setShowScheduleExtras((v) => !v)}
+              className="flex min-h-11 w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-700"
+            >
+              <span>
+                Giá dự kiến, Nguồn &amp; Người giới thiệu
+                {collectedNum > 0 ? ` (${formatMoney(collectedNum)})` : ''}
+              </span>
+              <ChevronDown
+                className={`h-4 w-4 text-slate-400 transition-transform ${
+                  showScheduleExtras ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
 
-          const handleQuickPayMode = (target: PaymentStatus) => {
-            const devId = getLocalDeviceId();
-            const now = new Date().toISOString();
-            const baseDate = executionDate || todayISO();
-            if (target === 'chua_thu') {
-              // Xóa mềm mọi lần thu hiện có để đồng bộ 2 máy an toàn
-              setPaymentEntries((prev) =>
-                prev.map((p) => ({ ...p, deleted: true, updatedAt: now, deviceId: devId }))
-              );
-              setShowAddPaymentRow(false);
-              return;
-            }
-            if (target === 'thu_mot_phan') {
-              setEditingPaymentId(null);
-              setPayDraftAmount(remainingDebt > 0 ? String(Math.round(remainingDebt / 2)) : '');
-              setPayDraftDate(baseDate);
-              setPayDraftMethod('tien_mat');
-              setPayDraftNote('');
-              setShowAddPaymentRow(true);
-              return;
-            }
-            // Đã thu tiền mặt / Đã chuyển khoản -> thêm 1 lần thu phần còn thiếu (nếu chưa đủ)
-            const method: PaymentMethod =
-              target === 'da_chuyen_khoan' ? 'chuyen_khoan' : 'tien_mat';
-            if (remainingDebt > 0) {
-              setPaymentEntries((prev) => [
-                ...prev,
-                {
-                  id: newUUID(),
-                  amount: remainingDebt,
-                  date: baseDate,
-                  method,
-                  source: 'manual',
-                  createdAt: now,
-                  updatedAt: now,
-                  deviceId: devId,
-                  deleted: false,
-                },
-              ]);
-            } else if (activePayEntries.length > 0) {
-              // Đổi phương thức lần thu cuối cùng
-              const lastId = activePayEntries[activePayEntries.length - 1].id;
-              setPaymentEntries((prev) =>
-                prev.map((p) =>
-                  p.id === lastId ? { ...p, method, updatedAt: now, deviceId: devId } : p
-                )
-              );
-            }
-            setShowAddPaymentRow(false);
-          };
-
-          const handleSavePaymentEntryDraft = () => {
-            const amt = Math.max(0, Math.round(Number(payDraftAmount.replace(/[^\d]/g, '')) || 0));
-            if (amt <= 0) {
-              onNotify('Hãy nhập số tiền thu lớn hơn 0đ.');
-              return;
-            }
-            const devId = getLocalDeviceId();
-            const now = new Date().toISOString();
-            if (editingPaymentId) {
-              setPaymentEntries((prev) =>
-                prev.map((p) =>
-                  p.id === editingPaymentId
-                    ? {
-                        ...p,
-                        amount: amt,
-                        date: payDraftDate || todayISO(),
-                        method: payDraftMethod,
-                        note: payDraftNote.trim() || undefined,
-                        updatedAt: now,
-                        deviceId: devId,
-                      }
-                    : p
-                )
-              );
-            } else {
-              setPaymentEntries((prev) => [
-                ...prev,
-                {
-                  id: newUUID(),
-                  amount: amt,
-                  date: payDraftDate || todayISO(),
-                  method: payDraftMethod,
-                  source: 'manual',
-                  note: payDraftNote.trim() || undefined,
-                  createdAt: now,
-                  updatedAt: now,
-                  deviceId: devId,
-                  deleted: false,
-                },
-              ]);
-            }
-            setEditingPaymentId(null);
-            setShowAddPaymentRow(false);
-            setPayDraftAmount('');
-            setPayDraftNote('');
-          };
-
-          return (
-            <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-3 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800">
-                  <Wallet className="h-4 w-4 text-emerald-600" />
-                  Thanh toán ({isZero ? '0đ — không công nợ' : PAYMENT_STATUS_LABELS[derivedPay.paymentStatus]})
-                </span>
-                {!isZero && remainingDebt > 0 && (
+            {showScheduleExtras && (
+              <div className="space-y-3 border-t border-slate-100 pt-3">
+                <div className="flex justify-end">
                   <button
                     type="button"
-                    onClick={() => setShowQrModal(true)}
-                    className="flex min-h-11 items-center gap-1 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-extrabold text-white active:bg-sky-700"
+                    onClick={handleToggleShowCostProfit}
+                    aria-label={showCostProfit ? 'Ẩn vốn/lãi' : 'Hiện vốn/lãi'}
+                    className="flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-700 active:bg-slate-100"
                   >
-                    <QrCode className="h-3.5 w-3.5" />
-                    QR chuyển khoản
+                    {showCostProfit ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    {showCostProfit ? 'Ẩn vốn/lãi' : 'Hiện vốn/lãi'}
                   </button>
-                )}
+                </div>
+                {renderMoneySourceReferrerInner()}
               </div>
+            )}
+          </section>
+        </>
+      ) : (
+        /* ===================================================================== */
+        /* CHẾ ĐỘ 2: LÀM XONG (và các trạng thái khác từ "···")                 */
+        /* Thứ tự: Căn hộ → Dịch vụ & gói → Vật tư → TDS → Tiền & TT → Ghi chú  */
+        /* ===================================================================== */
+        <>
+          {renderServicesAndPackagesCard('Dịch vụ & gói')}
 
-              {isZero ? (
-                <p className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-[11px] font-semibold text-slate-500">
-                  Việc 0đ (bảo hành / miễn phí): không tính công nợ, không vào danh sách Chưa thu tiền và không tạo mã QR.
-                </p>
-              ) : (
-                <>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {(
-                      [
-                        'chua_thu',
-                        'da_thu_tien_mat',
-                        'da_chuyen_khoan',
-                        'thu_mot_phan',
-                      ] as PaymentStatus[]
-                    ).map((ps) => (
-                      <button
-                        key={ps}
-                        type="button"
-                        onClick={() => handleQuickPayMode(ps)}
-                        className={`rounded-xl border px-2.5 py-2 text-xs font-bold transition ${
-                          derivedPay.paymentStatus === ps
-                            ? ps === 'chua_thu'
-                              ? 'border-rose-500 bg-rose-50 text-rose-800'
-                              : ps === 'thu_mot_phan'
-                                ? 'border-amber-500 bg-amber-50 text-amber-800'
-                                : 'border-emerald-500 bg-emerald-50 text-emerald-800'
-                            : 'border-slate-200 bg-white text-slate-600'
-                        }`}
-                      >
-                        {PAYMENT_STATUS_LABELS[ps]}
-                      </button>
-                    ))}
-                  </div>
+          {/* VẬT TƯ */}
+          <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-extrabold text-slate-900">
+                Vật tư ({items.length}
+                {showCostProfit ? ` · Vốn ${formatMoney(itemsCostSum)}` : ''})
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowMatPicker(true)}
+                className="flex min-h-11 items-center gap-1 whitespace-nowrap rounded-xl border border-sky-200 bg-sky-50 px-3 text-xs font-extrabold text-sky-700 active:bg-sky-100"
+              >
+                <Plus className="h-4 w-4" />
+                Thêm vật tư
+              </button>
+            </div>
 
-                  {/* Tóm tắt Đã thu / Còn nợ + nút Thêm lần thu */}
-                  <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs">
-                    <div>
-                      <span className="text-slate-500">Đã thu: </span>
-                      <strong className="text-emerald-700">{formatMoney(derivedPay.paidAmount)}</strong>
-                      <span className="mx-1.5 text-slate-300">|</span>
-                      <span className="text-slate-500">Còn nợ: </span>
-                      <strong className={remainingDebt > 0 ? 'text-rose-600' : 'text-slate-700'}>
-                        {formatMoney(remainingDebt)}
-                      </strong>
+            {items.length === 0 ? (
+              <p className="rounded-xl bg-slate-50 px-3 py-2.5 text-xs text-slate-500">
+                Chưa chọn vật tư nào — chọn Gói mẫu ở trên hoặc bấm "+ Thêm vật tư".
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                {items.map((it, idx) => (
+                  <div
+                    key={`${it.materialId ?? it.name}_${idx}`}
+                    className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-sm font-semibold text-slate-900">{it.name}</div>
+                      <div className="text-xs text-slate-500">
+                        {showCostProfit ? (
+                          <>
+                            Nhập {formatMoney(it.importPrice)} × {it.quantity} ={' '}
+                            <strong>{formatMoney(it.importPrice * it.quantity)}</strong>
+                          </>
+                        ) : (
+                          <>Số lượng: {it.quantity}</>
+                        )}
+                      </div>
                     </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => updateItemQty(idx, -1)}
+                        className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700"
+                      >
+                        {it.quantity === 1 ? (
+                          <Trash2 className="h-3.5 w-3.5 text-rose-500" />
+                        ) : (
+                          <Minus className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                      <span className="w-6 text-center text-sm font-bold">{it.quantity}</span>
+                      <button
+                        type="button"
+                        onClick={() => updateItemQty(idx, 1)}
+                        className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* TDS 3 ĐIỂM ĐO */}
+          <section className="rounded-3xl border border-cyan-200 bg-white p-4 shadow-xs space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="flex items-center gap-1.5 text-base font-extrabold text-slate-900">
+                <Droplets className="h-5 w-5 text-cyan-600" />
+                Chỉ số TDS
+              </h2>
+              <div>
+                <input
+                  ref={tdsFileRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    const avail = getAiAvailability(settings, 'tds_reader');
+                    if (!avail.available) {
+                      onNotify(avail.reason || 'Chưa cấu hình AI.');
+                      return;
+                    }
+                    const targetSlot = pendingTdsAiSlotRef.current;
+                    setTdsAiBusy(true);
+                    try {
+                      const comp = await compressImageForAI(file);
+                      const res = await runTdsReaderAI({
+                        image: { mimeType: comp.mimeType, base64Data: comp.base64 },
+                        targetFieldLabel: TDS_FIELD_LABELS[targetSlot],
+                      });
+                      const val = res.singleReading ?? res.tdsOut ?? res.tdsIn;
+                      if (val !== undefined) {
+                        if (targetSlot === 'tdsFeed') {
+                          setTdsFeedInput(String(val));
+                        } else if (targetSlot === 'tdsAfterRo') {
+                          setTdsAfterRoInput(String(val));
+                          setTdsLegacyUncertainPoint(false);
+                        } else {
+                          setTdsAfterFunctionalInput(String(val));
+                        }
+                        onNotify(`AI đã điền ${TDS_FIELD_LABELS[targetSlot]}: ${val} ppm!`);
+                      } else {
+                        onNotify('Không đọc được số trên ảnh bút TDS — vui lòng nhập tay.');
+                      }
+                    } catch (err) {
+                      onNotify(err instanceof Error ? err.message : 'Không đọc được ảnh bút TDS.');
+                    } finally {
+                      setTdsAiBusy(false);
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={tdsAiBusy || !getAiAvailability(settings, 'tds_reader').available}
+                  onClick={() => setShowTdsSlotPicker((v) => !v)}
+                  title={getAiAvailability(settings, 'tds_reader').reason}
+                  className="flex min-h-11 items-center gap-1 whitespace-nowrap rounded-xl bg-cyan-600 px-3 text-xs font-extrabold text-white active:bg-cyan-700 disabled:opacity-45"
+                >
+                  {tdsAiBusy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Camera className="h-3.5 w-3.5" />
+                  )}
+                  Chụp bút TDS
+                </button>
+              </div>
+            </div>
+
+            {showTdsSlotPicker && (
+              <div className="rounded-2xl border border-cyan-300 bg-cyan-50/50 p-2.5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-extrabold text-cyan-950">
+                    Bạn đang chụp bút TDS cho ô nào?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowTdsSlotPicker(false)}
+                    className="text-xs font-bold text-slate-500"
+                  >
+                    Đóng
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 gap-1.5">
+                  {TDS_FIELD_ORDER.map((slot, idx) => (
                     <button
+                      key={slot}
                       type="button"
                       onClick={() => {
-                        setEditingPaymentId(null);
-                        setPayDraftAmount(remainingDebt > 0 ? String(remainingDebt) : '');
-                        setPayDraftDate(executionDate || todayISO());
-                        setPayDraftMethod('chuyen_khoan');
-                        setPayDraftNote('');
-                        setShowAddPaymentRow((v) => !v);
+                        pendingTdsAiSlotRef.current = slot;
+                        setShowTdsSlotPicker(false);
+                        tdsFileRef.current?.click();
                       }}
-                      className="rounded-lg bg-sky-50 px-2 py-1 text-[11px] font-extrabold text-sky-700"
+                      className="flex min-h-11 items-center justify-between rounded-xl border border-cyan-200 bg-white px-3 text-xs font-extrabold text-cyan-950 active:bg-cyan-100"
                     >
-                      + Thêm lần thu
+                      <span>
+                        {idx + 1}. {TDS_FIELD_LABELS[slot]}
+                      </span>
+                      <Camera className="h-4 w-4 text-cyan-600" />
                     </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="mb-1 block truncate text-[11px] font-semibold text-cyan-900">
+                  1. Nước cấp
+                </label>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  value={tdsFeedInput}
+                  onChange={(e) => setTdsFeedInput(e.target.value)}
+                  placeholder="120"
+                  className="h-11 w-full rounded-xl border border-cyan-300 bg-white px-2.5 text-center text-sm font-bold"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block truncate text-[11px] font-semibold text-cyan-900">
+                  2. Sau RO
+                </label>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  value={tdsAfterRoInput}
+                  onChange={(e) => {
+                    setTdsAfterRoInput(e.target.value);
+                    if (tdsLegacyUncertainPoint) setTdsLegacyUncertainPoint(false);
+                  }}
+                  placeholder="15"
+                  className="h-11 w-full rounded-xl border border-cyan-300 bg-white px-2.5 text-center text-sm font-bold"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block truncate text-[11px] font-semibold text-cyan-900">
+                  3. Sau khoáng
+                </label>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  value={tdsAfterFunctionalInput}
+                  onChange={(e) => setTdsAfterFunctionalInput(e.target.value)}
+                  placeholder="45"
+                  className="h-11 w-full rounded-xl border border-cyan-300 bg-white px-2.5 text-center text-sm font-bold"
+                />
+              </div>
+            </div>
+
+            {tdsLegacyUncertainPoint && tdsAfterRoInput.trim() !== '' && (
+              <p className="rounded-lg bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-800">
+                ? {TDS_LEGACY_UNCERTAIN_NOTE}
+              </p>
+            )}
+
+            {(tdsAfterRoInput.trim() !== '' || tdsAfterFunctionalInput.trim() !== '') && (() => {
+              const preview = evaluateSingleTdsPreview({
+                machineId: selectedMachineId || undefined,
+                draftTdsFeed: tdsFeedInput.trim() !== '' ? Number(tdsFeedInput) : undefined,
+                draftTdsAfterRo:
+                  tdsAfterRoInput.trim() !== '' ? Number(tdsAfterRoInput) : undefined,
+                draftTdsAfterFunctional:
+                  tdsAfterFunctionalInput.trim() !== ''
+                    ? Number(tdsAfterFunctionalInput)
+                    : undefined,
+                draftLegacyUncertainPoint: tdsLegacyUncertainPoint,
+                draftDateISO: executionDate || todayISO(),
+                excludeJobId: prefill?.jobId,
+                jobs: allJobs,
+                settings,
+              });
+              return (
+                <div className="space-y-1.5">
+                  {preview.needsRoCheck && (
+                    <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700">
+                      Nên kiểm tra màng RO: {preview.warningDetail}
+                    </p>
+                  )}
+                  {preview.functionalAbnormal && preview.functionalNoteDetail && (
+                    <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
+                      {preview.functionalNote}: {preview.functionalNoteDetail}
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
+          </section>
+
+          {/* TIỀN & THANH TOÁN */}
+          <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-extrabold text-slate-900">Tiền &amp; thanh toán</h2>
+              <button
+                type="button"
+                onClick={handleToggleShowCostProfit}
+                aria-label={showCostProfit ? 'Ẩn vốn/lãi' : 'Hiện vốn/lãi'}
+                className="flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-700 active:bg-slate-100"
+              >
+                {showCostProfit ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                {showCostProfit ? 'Ẩn vốn/lãi' : 'Hiện vốn/lãi'}
+              </button>
+            </div>
+
+            {renderMoneySourceReferrerInner()}
+
+            {/* Thanh toán nhiều lần & QR chuyển khoản VietQR */}
+            {(() => {
+              const derivedPay = derivePaymentFieldsFromHistory(
+                collectedNum,
+                paymentEntries,
+                createDefaultNewJobPaymentStatus(collectedNum)
+              );
+              const activePayEntries = getActivePaymentEntries({ payments: paymentEntries });
+              const remainingDebt = Math.max(0, collectedNum - derivedPay.paidAmount);
+              const isZero = collectedNum <= 0;
+
+              const handleQuickPayMode = (target: PaymentStatus) => {
+                const devId = getLocalDeviceId();
+                const now = new Date().toISOString();
+                const baseDate = executionDate || todayISO();
+                if (target === 'chua_thu') {
+                  setPaymentEntries((prev) =>
+                    prev.map((p) => ({ ...p, deleted: true, updatedAt: now, deviceId: devId }))
+                  );
+                  setShowAddPaymentRow(false);
+                  return;
+                }
+                if (target === 'thu_mot_phan') {
+                  setEditingPaymentId(null);
+                  setPayDraftAmount(remainingDebt > 0 ? String(Math.round(remainingDebt / 2)) : '');
+                  setPayDraftDate(baseDate);
+                  setPayDraftMethod('tien_mat');
+                  setPayDraftNote('');
+                  setShowAddPaymentRow(true);
+                  return;
+                }
+                const method: PaymentMethod =
+                  target === 'da_chuyen_khoan' ? 'chuyen_khoan' : 'tien_mat';
+                if (remainingDebt > 0) {
+                  setPaymentEntries((prev) => [
+                    ...prev,
+                    {
+                      id: newUUID(),
+                      amount: remainingDebt,
+                      date: baseDate,
+                      method,
+                      source: 'manual',
+                      createdAt: now,
+                      updatedAt: now,
+                      deviceId: devId,
+                      deleted: false,
+                    },
+                  ]);
+                } else if (activePayEntries.length > 0) {
+                  const lastId = activePayEntries[activePayEntries.length - 1].id;
+                  setPaymentEntries((prev) =>
+                    prev.map((p) =>
+                      p.id === lastId ? { ...p, method, updatedAt: now, deviceId: devId } : p
+                    )
+                  );
+                }
+                setShowAddPaymentRow(false);
+              };
+
+              const handleSavePaymentEntryDraft = () => {
+                const amt = Math.max(
+                  0,
+                  Math.round(Number(payDraftAmount.replace(/[^\d]/g, '')) || 0)
+                );
+                if (amt <= 0) {
+                  onNotify('Hãy nhập số tiền thu lớn hơn 0đ.');
+                  return;
+                }
+                const devId = getLocalDeviceId();
+                const now = new Date().toISOString();
+                if (editingPaymentId) {
+                  setPaymentEntries((prev) =>
+                    prev.map((p) =>
+                      p.id === editingPaymentId
+                        ? {
+                            ...p,
+                            amount: amt,
+                            date: payDraftDate || todayISO(),
+                            method: payDraftMethod,
+                            note: payDraftNote.trim() || undefined,
+                            updatedAt: now,
+                            deviceId: devId,
+                          }
+                        : p
+                    )
+                  );
+                } else {
+                  setPaymentEntries((prev) => [
+                    ...prev,
+                    {
+                      id: newUUID(),
+                      amount: amt,
+                      date: payDraftDate || todayISO(),
+                      method: payDraftMethod,
+                      source: 'manual',
+                      note: payDraftNote.trim() || undefined,
+                      createdAt: now,
+                      updatedAt: now,
+                      deviceId: devId,
+                      deleted: false,
+                    },
+                  ]);
+                }
+                setEditingPaymentId(null);
+                setShowAddPaymentRow(false);
+                setPayDraftAmount('');
+                setPayDraftNote('');
+              };
+
+              return (
+                <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800">
+                      <Wallet className="h-4 w-4 text-emerald-600" />
+                      {isZero ? '0đ — không công nợ' : PAYMENT_STATUS_LABELS[derivedPay.paymentStatus]}
+                    </span>
+                    {!isZero && remainingDebt > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowQrModal(true)}
+                        className="flex min-h-11 items-center gap-1 whitespace-nowrap rounded-xl bg-sky-600 px-3 text-xs font-extrabold text-white active:bg-sky-700"
+                      >
+                        <QrCode className="h-3.5 w-3.5" />
+                        QR chuyển khoản
+                      </button>
+                    )}
                   </div>
 
-                  {/* Lịch sử các lần thu (sửa / xóa từng lần có xác nhận) */}
-                  {activePayEntries.length > 0 && (
-                    <div className="space-y-1.5">
-                      {activePayEntries.map((entry) => (
-                        <div
-                          key={entry.id}
-                          className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs"
-                        >
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <strong className="text-emerald-700">{formatMoney(entry.amount)}</strong>
-                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">
-                                {PAYMENT_METHOD_LABELS[entry.method]}
-                              </span>
-                              <span className="text-[10px] text-slate-500">
-                                {formatDateVN(entry.date)} • {PAYMENT_SOURCE_LABELS[entry.source]}
-                              </span>
-                            </div>
-                            {entry.note && (
-                              <p className="truncate text-[10px] text-slate-500">{entry.note}</p>
-                            )}
-                          </div>
-                          <div className="flex shrink-0 items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingPaymentId(entry.id);
-                                setPayDraftAmount(String(entry.amount));
-                                setPayDraftDate(entry.date);
-                                setPayDraftMethod(entry.method);
-                                setPayDraftNote(entry.note || '');
-                                setShowAddPaymentRow(true);
-                              }}
-                              className="rounded-lg bg-slate-100 p-1.5 text-slate-600 active:bg-slate-200"
-                              aria-label="Sửa lần thu"
-                            >
-                              <Pencil className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (
-                                  !window.confirm(
-                                    `Xác nhận xóa lần thu ${formatMoney(entry.amount)} ngày ${formatDateVN(entry.date)}?`
-                                  )
-                                ) {
-                                  return;
-                                }
-                                const devId = getLocalDeviceId();
-                                const now = new Date().toISOString();
-                                setPaymentEntries((prev) =>
-                                  prev.map((p) =>
-                                    p.id === entry.id
-                                      ? { ...p, deleted: true, updatedAt: now, deviceId: devId }
-                                      : p
-                                  )
-                                );
-                              }}
-                              className="rounded-lg bg-rose-50 p-1.5 text-rose-600 active:bg-rose-100"
-                              aria-label="Xóa lần thu"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Form thêm / sửa 1 lần thu */}
-                  {showAddPaymentRow && (
-                    <div className="rounded-xl border border-amber-300 bg-amber-50/70 p-2.5 space-y-2">
-                      <div className="flex items-center justify-between text-[11px] font-extrabold text-amber-900">
-                        <span>{editingPaymentId ? 'Sửa lần thu' : 'Ghi thêm lần thu tiền'}</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setShowAddPaymentRow(false);
-                            setEditingPaymentId(null);
-                          }}
-                          className="text-slate-500"
-                        >
-                          Đóng
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <input
-                          type="number"
-                          inputMode="numeric"
-                          value={payDraftAmount}
-                          onChange={(e) => setPayDraftAmount(e.target.value)}
-                          placeholder="Số tiền (đ)"
-                          className="h-10 rounded-xl border border-slate-300 bg-white px-2.5 text-sm font-bold"
-                        />
-                        <input
-                          type="date"
-                          value={payDraftDate}
-                          onChange={(e) => setPayDraftDate(e.target.value)}
-                          className="h-10 rounded-xl border border-slate-300 bg-white px-2 text-xs font-bold"
-                        />
-                      </div>
+                  {isZero ? (
+                    <p className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-500">
+                      Việc 0đ (bảo hành / miễn phí): không tính công nợ và không tạo mã QR.
+                    </p>
+                  ) : (
+                    <>
                       <div className="grid grid-cols-2 gap-1.5">
-                        {(['tien_mat', 'chuyen_khoan'] as PaymentMethod[]).map((m) => (
+                        {(
+                          [
+                            'chua_thu',
+                            'da_thu_tien_mat',
+                            'da_chuyen_khoan',
+                            'thu_mot_phan',
+                          ] as PaymentStatus[]
+                        ).map((ps) => (
                           <button
-                            key={m}
+                            key={ps}
                             type="button"
-                            onClick={() => setPayDraftMethod(m)}
-                            className={`h-9 rounded-xl border text-xs font-bold ${
-                              payDraftMethod === m
-                                ? 'border-emerald-600 bg-emerald-600 text-white'
-                                : 'border-slate-200 bg-white text-slate-700'
+                            onClick={() => handleQuickPayMode(ps)}
+                            className={`min-h-11 rounded-xl border px-2 text-xs font-bold transition ${
+                              derivedPay.paymentStatus === ps
+                                ? ps === 'chua_thu'
+                                  ? 'border-rose-500 bg-rose-50 text-rose-800'
+                                  : ps === 'thu_mot_phan'
+                                    ? 'border-amber-500 bg-amber-50 text-amber-800'
+                                    : 'border-emerald-500 bg-emerald-50 text-emerald-800'
+                                : 'border-slate-200 bg-white text-slate-600'
                             }`}
                           >
-                            {PAYMENT_METHOD_LABELS[m]}
+                            {PAYMENT_STATUS_LABELS[ps]}
                           </button>
                         ))}
                       </div>
-                      <input
-                        type="text"
-                        value={payDraftNote}
-                        onChange={(e) => setPayDraftNote(e.target.value)}
-                        placeholder="Ghi chú (tùy chọn, vd: Đợt 1 đặt cọc)"
-                        className="h-9 w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleSavePaymentEntryDraft}
-                        className="h-10 w-full rounded-xl bg-emerald-600 text-xs font-extrabold text-white active:bg-emerald-700"
-                      >
-                        {editingPaymentId ? 'Cập nhật lần thu' : 'Lưu lần thu này'}
-                      </button>
-                    </div>
+
+                      <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs">
+                        <div>
+                          <span className="text-slate-500">Đã thu: </span>
+                          <strong className="text-emerald-700">
+                            {formatMoney(derivedPay.paidAmount)}
+                          </strong>
+                          <span className="mx-1.5 text-slate-300">|</span>
+                          <span className="text-slate-500">Còn nợ: </span>
+                          <strong className={remainingDebt > 0 ? 'text-rose-600' : 'text-slate-700'}>
+                            {formatMoney(remainingDebt)}
+                          </strong>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingPaymentId(null);
+                            setPayDraftAmount(remainingDebt > 0 ? String(remainingDebt) : '');
+                            setPayDraftDate(executionDate || todayISO());
+                            setPayDraftMethod('chuyen_khoan');
+                            setPayDraftNote('');
+                            setShowAddPaymentRow((v) => !v);
+                          }}
+                          className="whitespace-nowrap rounded-lg bg-sky-50 px-2 py-1 text-xs font-extrabold text-sky-700"
+                        >
+                          + Lần thu
+                        </button>
+                      </div>
+
+                      {activePayEntries.length > 0 && (
+                        <div className="space-y-1.5">
+                          {activePayEntries.map((entry) => (
+                            <div
+                              key={entry.id}
+                              className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <strong className="text-emerald-700">
+                                    {formatMoney(entry.amount)}
+                                  </strong>
+                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">
+                                    {PAYMENT_METHOD_LABELS[entry.method]}
+                                  </span>
+                                  <span className="text-[11px] text-slate-500">
+                                    {formatDateVN(entry.date)} · {PAYMENT_SOURCE_LABELS[entry.source]}
+                                  </span>
+                                </div>
+                                {entry.note && (
+                                  <p className="truncate text-[11px] text-slate-500">{entry.note}</p>
+                                )}
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingPaymentId(entry.id);
+                                    setPayDraftAmount(String(entry.amount));
+                                    setPayDraftDate(entry.date);
+                                    setPayDraftMethod(entry.method);
+                                    setPayDraftNote(entry.note || '');
+                                    setShowAddPaymentRow(true);
+                                  }}
+                                  className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-600"
+                                  aria-label="Sửa lần thu"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (
+                                      !window.confirm(
+                                        `Xác nhận xóa lần thu ${formatMoney(entry.amount)} ngày ${formatDateVN(entry.date)}?`
+                                      )
+                                    ) {
+                                      return;
+                                    }
+                                    const devId = getLocalDeviceId();
+                                    const now = new Date().toISOString();
+                                    setPaymentEntries((prev) =>
+                                      prev.map((p) =>
+                                        p.id === entry.id
+                                          ? { ...p, deleted: true, updatedAt: now, deviceId: devId }
+                                          : p
+                                      )
+                                    );
+                                  }}
+                                  className="flex h-9 w-9 items-center justify-center rounded-lg bg-rose-50 text-rose-600"
+                                  aria-label="Xóa lần thu"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {showAddPaymentRow && (
+                        <div className="rounded-xl border border-amber-300 bg-amber-50/70 p-2.5 space-y-2">
+                          <div className="flex items-center justify-between text-xs font-extrabold text-amber-900">
+                            <span>{editingPaymentId ? 'Sửa lần thu' : 'Ghi thêm lần thu tiền'}</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowAddPaymentRow(false);
+                                setEditingPaymentId(null);
+                              }}
+                              className="text-slate-500"
+                            >
+                              Đóng
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              value={payDraftAmount}
+                              onChange={(e) => setPayDraftAmount(e.target.value)}
+                              placeholder="Số tiền (đ)"
+                              className="h-11 rounded-xl border border-slate-300 bg-white px-2.5 text-sm font-bold"
+                            />
+                            <input
+                              type="date"
+                              value={payDraftDate}
+                              onChange={(e) => setPayDraftDate(e.target.value)}
+                              className="h-11 rounded-xl border border-slate-300 bg-white px-2 text-xs font-bold"
+                            />
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {(['tien_mat', 'chuyen_khoan'] as PaymentMethod[]).map((m) => (
+                              <button
+                                key={m}
+                                type="button"
+                                onClick={() => setPayDraftMethod(m)}
+                                className={`h-11 rounded-xl border text-xs font-bold ${
+                                  payDraftMethod === m
+                                    ? 'border-emerald-600 bg-emerald-600 text-white'
+                                    : 'border-slate-200 bg-white text-slate-700'
+                                }`}
+                              >
+                                {PAYMENT_METHOD_LABELS[m]}
+                              </button>
+                            ))}
+                          </div>
+                          <input
+                            type="text"
+                            value={payDraftNote}
+                            onChange={(e) => setPayDraftNote(e.target.value)}
+                            placeholder="Ghi chú (tùy chọn, vd: Đợt 1 đặt cọc)"
+                            className="h-11 w-full rounded-xl border border-slate-300 bg-white px-2.5 text-sm"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleSavePaymentEntryDraft}
+                            className="h-11 w-full rounded-xl bg-emerald-600 text-sm font-extrabold text-white active:bg-emerald-700"
+                          >
+                            {editingPaymentId ? 'Cập nhật lần thu' : 'Lưu lần thu này'}
+                          </button>
+                        </div>
+                      )}
+                    </>
                   )}
-                </>
-              )}
-            </div>
-          );
-        })()}
+                </div>
+              );
+            })()}
 
-        {/* Chặng 6B.2: Chỉ số TDS 3 điểm đo độc lập theo đúng thứ tự chuẩn */}
-        <div className="rounded-2xl border border-cyan-200 bg-cyan-50/50 p-3 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="flex items-center gap-1.5 text-xs font-extrabold text-cyan-900">
-              <Droplets className="h-4 w-4 text-cyan-600" />
-              Chỉ số TDS (ppm — không bắt buộc)
-            </span>
-            <div>
-              <input
-                ref={tdsFileRef}
-                type="file"
-                accept="image/*"
-                capture="environment"
-                className="hidden"
-                onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = '';
-                  if (!file) return;
-                  const avail = getAiAvailability(settings, 'tds_reader');
-                  if (!avail.available) {
-                    onNotify(avail.reason || 'Chưa cấu hình AI.');
-                    return;
-                  }
-                  const targetSlot = pendingTdsAiSlotRef.current;
-                  setTdsAiBusy(true);
-                  try {
-                    const comp = await compressImageForAI(file);
-                    const res = await runTdsReaderAI({
-                      image: { mimeType: comp.mimeType, base64Data: comp.base64 },
-                      targetFieldLabel: TDS_FIELD_LABELS[targetSlot],
-                    });
-                    const val = res.singleReading ?? res.tdsOut ?? res.tdsIn;
-                    if (val !== undefined) {
-                      if (targetSlot === 'tdsFeed') {
-                        setTdsFeedInput(String(val));
-                      } else if (targetSlot === 'tdsAfterRo') {
-                        setTdsAfterRoInput(String(val));
-                        setTdsLegacyUncertainPoint(false);
-                      } else {
-                        setTdsAfterFunctionalInput(String(val));
-                      }
-                      onNotify(`AI đã điền ${TDS_FIELD_LABELS[targetSlot]}: ${val} ppm!`);
-                    } else {
-                      onNotify('Không đọc được số trên ảnh bút TDS — vui lòng nhập tay.');
-                    }
-                  } catch (err) {
-                    onNotify(err instanceof Error ? err.message : 'Không đọc được ảnh bút TDS.');
-                  } finally {
-                    setTdsAiBusy(false);
-                  }
-                }}
-              />
-              <button
-                type="button"
-                disabled={tdsAiBusy || !getAiAvailability(settings, 'tds_reader').available}
-                onClick={() => setShowTdsSlotPicker((v) => !v)}
-                title={getAiAvailability(settings, 'tds_reader').reason}
-                className="flex min-h-11 items-center gap-1 rounded-xl bg-cyan-600 px-3 py-2 text-xs font-extrabold text-white active:bg-cyan-700 disabled:opacity-45"
-              >
-                {tdsAiBusy ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Camera className="h-3.5 w-3.5" />
-                )}
-                Chụp bút TDS (AI)
-              </button>
-            </div>
-          </div>
-
-          {/* Chọn ô đang chụp trước khi mở máy ảnh AI (đúng thứ tự 3 điểm đo) */}
-          {showTdsSlotPicker && (
-            <div className="rounded-xl border border-cyan-300 bg-white p-2.5 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-extrabold text-cyan-950">
-                  Bạn đang chụp bút TDS cho ô nào?
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setShowTdsSlotPicker(false)}
-                  className="text-[11px] font-bold text-slate-400"
-                >
-                  Đóng
-                </button>
-              </div>
-              <div className="grid grid-cols-1 gap-1.5">
-                {TDS_FIELD_ORDER.map((slot, idx) => (
+            {/* Bảo hành & Nút Gửi phiếu dịch vụ (khi Đã xong) */}
+            {status === 'da_xong' && (
+              <div className="rounded-2xl border border-sky-200 bg-sky-50/70 p-3 space-y-2">
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-sky-900">
+                    Ghi chú bảo hành trên Phiếu dịch vụ
+                  </label>
+                  <input
+                    type="text"
+                    value={warrantyText}
+                    onChange={(e) => setWarrantyText(e.target.value)}
+                    placeholder="Mặc định: Bảo hành kỹ thuật lắp đặt & rò rỉ nước 30 ngày"
+                    className="h-11 w-full rounded-xl border border-sky-200 bg-white px-3 text-sm font-semibold"
+                  />
+                </div>
+                {isEditing && loadedExistingJob && (
                   <button
-                    key={slot}
                     type="button"
-                    onClick={() => {
-                      pendingTdsAiSlotRef.current = slot;
-                      setShowTdsSlotPicker(false);
-                      tdsFileRef.current?.click();
-                    }}
-                    className="flex h-10 items-center justify-between rounded-xl border border-cyan-200 bg-cyan-50/70 px-3 text-xs font-extrabold text-cyan-950 active:bg-cyan-100"
+                    onClick={() => setReceiptJob(loadedExistingJob)}
+                    className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-sky-600 text-sm font-extrabold text-white active:bg-sky-700"
                   >
-                    <span>
-                      {idx + 1}. {TDS_FIELD_LABELS[slot]}
-                    </span>
-                    <Camera className="h-3.5 w-3.5 text-cyan-600" />
+                    <FileImage className="h-4 w-4" />
+                    Tạo &amp; Gửi Phiếu dịch vụ
                   </button>
-                ))}
+                )}
               </div>
-            </div>
-          )}
+            )}
+          </section>
 
-          {/* 3 ô TDS theo đúng thứ tự chuẩn */}
-          <div className="space-y-2">
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold text-cyan-900">
-                1. {TDS_FIELD_LABELS.tdsFeed} (ppm)
-              </label>
-              <input
-                type="number"
-                inputMode="numeric"
-                value={tdsFeedInput}
-                onChange={(e) => setTdsFeedInput(e.target.value)}
-                placeholder="VD: 120"
-                className="h-10 w-full rounded-xl border border-cyan-300 bg-white px-3 text-sm font-bold"
-              />
-            </div>
-
-            <div>
-              <div className="mb-1 flex items-center justify-between gap-1">
-                <label className="block text-[11px] font-semibold text-cyan-900">
-                  2. {TDS_FIELD_LABELS.tdsAfterRo} (ppm)
+          {/* NGÀY THI CÔNG & GHI CHÚ */}
+          <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+            <h2 className="text-base font-extrabold text-slate-900">Ngày &amp; Ghi chú</h2>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-emerald-700">
+                  Ngày thi công
                 </label>
-                {tdsLegacyUncertainPoint && tdsAfterRoInput.trim() !== '' && (
-                  <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
-                    ? {TDS_LEGACY_UNCERTAIN_NOTE}
-                  </span>
-                )}
+                <input
+                  type="date"
+                  value={executionDate}
+                  onChange={(e) => setExecutionDate(e.target.value)}
+                  className="h-11 w-full rounded-xl border border-slate-300 px-3 text-sm"
+                />
               </div>
-              <input
-                type="number"
-                inputMode="numeric"
-                value={tdsAfterRoInput}
-                onChange={(e) => {
-                  setTdsAfterRoInput(e.target.value);
-                  if (tdsLegacyUncertainPoint) setTdsLegacyUncertainPoint(false);
-                }}
-                placeholder="VD: 15 (dùng để kiểm tra màng RO)"
-                className="h-10 w-full rounded-xl border border-cyan-300 bg-white px-3 text-sm font-bold"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold text-cyan-900">
-                3. {TDS_FIELD_LABELS.tdsAfterFunctional} (ppm)
-              </label>
-              <input
-                type="number"
-                inputMode="numeric"
-                value={tdsAfterFunctionalInput}
-                onChange={(e) => setTdsAfterFunctionalInput(e.target.value)}
-                placeholder="VD: 45 (có lõi khoáng/hydrogen)"
-                className="h-10 w-full rounded-xl border border-cyan-300 bg-white px-3 text-sm font-bold"
-              />
-            </div>
-          </div>
-
-          {(tdsAfterRoInput.trim() !== '' || tdsAfterFunctionalInput.trim() !== '') && (() => {
-            const preview = evaluateSingleTdsPreview({
-              machineId: selectedMachineId || undefined,
-              draftTdsFeed: tdsFeedInput.trim() !== '' ? Number(tdsFeedInput) : undefined,
-              draftTdsAfterRo: tdsAfterRoInput.trim() !== '' ? Number(tdsAfterRoInput) : undefined,
-              draftTdsAfterFunctional:
-                tdsAfterFunctionalInput.trim() !== '' ? Number(tdsAfterFunctionalInput) : undefined,
-              draftLegacyUncertainPoint: tdsLegacyUncertainPoint,
-              draftDateISO: executionDate || todayISO(),
-              excludeJobId: prefill?.jobId,
-              jobs: allJobs,
-              settings,
-            });
-            return (
-              <div className="space-y-1.5">
-                {preview.needsRoCheck && (
-                  <p className="rounded-xl bg-rose-50 border border-rose-200 px-2.5 py-1.5 text-[11px] font-bold text-rose-700">
-                    Nên kiểm tra màng RO: {preview.warningDetail}
-                  </p>
-                )}
-                {preview.functionalAbnormal && preview.functionalNoteDetail && (
-                  <p className="rounded-xl bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-[11px] font-semibold text-amber-800">
-                    {preview.functionalNote}: {preview.functionalNoteDetail}
-                  </p>
-                )}
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">
+                  Ngày liên hệ
+                </label>
+                <input
+                  type="date"
+                  value={contactDate}
+                  onChange={(e) => setContactDate(e.target.value)}
+                  className="h-11 w-full rounded-xl border border-slate-300 px-3 text-sm"
+                />
               </div>
-            );
-          })()}
-        </div>
-
-        {/* Chặng 6B: Chẩn đoán sự cố & Nguyên nhân thực tế (khi Sửa chữa / Bảo hành) */}
-        {(serviceTypes.includes('sua_chua') || serviceTypes.includes('bao_hanh')) && (
-          <div className="rounded-2xl border border-amber-200 bg-amber-50/60 p-3 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 text-xs font-extrabold text-amber-900">
-                <Wrench className="h-4 w-4 text-amber-600" />
-                Sự cố & Nguyên nhân thực tế
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowTroubleshooter(true)}
-                className="flex min-h-11 items-center gap-1 rounded-xl bg-amber-500 px-3 py-2 text-xs font-extrabold text-white active:bg-amber-600"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                Chẩn đoán AI
-              </button>
             </div>
-            {suggestedMaterialIds.length > 0 && (
-              <p className="text-[11px] font-semibold text-amber-800">
-                Đồ gợi ý cần mang ({suggestedMaterialIds.length} món — đã tự đưa vào Đồ cần mang hôm nay).
+            {isDateBeforeAuditBaseline(executionDate, latestStockAudit) && latestStockAudit && (
+              <p className="text-xs font-bold text-amber-800">
+                Trước kỳ kiểm kho ({formatDateVN(latestStockAudit.auditDate)}) – không ảnh hưởng tồn
               </p>
             )}
             <div>
-              <label className="mb-1 block text-[11px] font-bold text-amber-900">
-                Nguyên nhân thực tế (lưu vào Sổ tay sự cố cho AI học lần sau)
-              </label>
-              <input
-                type="text"
-                value={actualCause}
-                onChange={(e) => setActualCause(e.target.value)}
-                placeholder="VD: Hỏng van áp cao / nghẹt van flow / thủng màng RO..."
-                className="h-10 w-full rounded-xl border border-amber-300 bg-white px-3 text-xs font-semibold"
+              <label className="mb-1 block text-xs font-semibold text-slate-600">Ghi chú</label>
+              <textarea
+                rows={2}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Tình trạng máy, lưu ý..."
+                className="w-full rounded-xl border border-slate-300 p-3 text-sm focus:border-sky-500 focus:outline-none"
               />
             </div>
-          </div>
-        )}
-
-        {/* Bảo hành & Nút Gửi phiếu dịch vụ (khi Đã xong) */}
-        {status === 'da_xong' && (
-          <div className="rounded-2xl border border-sky-200 bg-sky-50/70 p-3 space-y-2">
-            <div>
-              <label className="mb-1 block text-[11px] font-bold text-sky-900">
-                Ghi chú bảo hành trên Phiếu dịch vụ
-              </label>
-              <input
-                type="text"
-                value={warrantyText}
-                onChange={(e) => setWarrantyText(e.target.value)}
-                placeholder="Mặc định: Bảo hành kỹ thuật lắp đặt & rò rỉ nước 30 ngày"
-                className="h-10 w-full rounded-xl border border-sky-200 bg-white px-3 text-xs font-semibold"
-              />
-            </div>
-            {isEditing && loadedExistingJob && (
-              <button
-                type="button"
-                onClick={() => setReceiptJob(loadedExistingJob)}
-                className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-sky-600 text-xs font-extrabold text-white active:bg-sky-700"
-              >
-                <FileImage className="h-4 w-4" />
-                Tạo & Gửi Phiếu dịch vụ cho khách / chủ nhà
-              </button>
-            )}
-          </div>
-        )}
-      </section>
+          </section>
+        </>
+      )}
 
       {/* Thư viện Ảnh hiện trạng khi đang xem/sửa 1 công việc */}
       {isEditing && prefill?.jobId && selectedAptId && (
@@ -3049,41 +3189,114 @@ export function QuickJobForm({
         />
       )}
 
-      {/* Nút Lưu lớn 1 tay */}
-      <button
-        type="button"
-        disabled={saving}
-        onClick={handleSaveJob}
-        className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-sky-600 text-base font-extrabold text-white shadow-md active:bg-sky-700 disabled:opacity-60"
-      >
-        <CheckCircle2 className="h-5 w-5" />
-        {saving
-          ? 'Đang lưu...'
-          : isEditing
-            ? 'Lưu cập nhật công việc'
-            : status === 'da_xong'
-              ? 'Lưu & Hoàn thành việc'
-              : 'Lưu công việc'}
-      </button>
-
-      {isEditing && prefill?.jobId && (
+      {/* Nút Lưu dính đáy màn kèm tổng tiền (Chặng 7C-2) */}
+      <div className="sticky bottom-20 z-20 rounded-2xl border border-slate-200 bg-white/95 p-2 shadow-lg backdrop-blur">
         <button
           type="button"
           disabled={saving}
-          onClick={async () => {
-            const ok = window.confirm(
-              'Xóa công việc này? Nếu việc này đã trừ kho vật tư, app sẽ tự động HOÀN KHO lại.'
-            );
-            if (!ok) return;
-            await softDeleteJobWithStockRefund(prefill.jobId!);
-            onNotify('Đã xóa công việc (và tự hoàn kho nếu có).');
-            onDone();
-          }}
-          className="flex h-11 w-full items-center justify-center gap-1.5 rounded-2xl border border-rose-200 bg-rose-50 text-xs font-extrabold text-rose-700 active:bg-rose-100"
+          onClick={handleSaveJob}
+          className={`flex h-13 w-full items-center justify-between gap-2 rounded-xl px-4 text-sm font-extrabold text-white shadow-sm disabled:opacity-60 ${
+            status === 'da_xong'
+              ? 'bg-emerald-600 active:bg-emerald-700'
+              : status === 'huy'
+                ? 'bg-rose-600 active:bg-rose-700'
+                : 'bg-sky-600 active:bg-sky-700'
+          }`}
         >
-          <Trash2 className="h-4 w-4" />
-          Xóa công việc này (tự hoàn kho nếu đã trừ)
+          <span className="flex items-center gap-2 whitespace-nowrap">
+            <CheckCircle2 className="h-5 w-5 shrink-0" />
+            {saving
+              ? 'Đang lưu...'
+              : isEditing
+                ? 'Lưu cập nhật'
+                : status === 'da_xong'
+                  ? 'Lưu & Hoàn thành'
+                  : status === 'hen'
+                    ? 'Lưu lịch hẹn'
+                    : `Lưu (${STATUS_LABELS[status]})`}
+          </span>
+          <span className="shrink-0 whitespace-nowrap rounded-lg bg-white/20 px-2.5 py-1 text-sm font-black">
+            {formatMoney(collectedNum)}
+          </span>
         </button>
+      </div>
+
+      {/* Bottom sheet "···": chọn mọi trạng thái khác (Hủy, Mới liên hệ, Đã báo giá, Đợi phản hồi, Không phản hồi) + Xóa việc */}
+      {showStatusSheet && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 sm:items-center sm:p-3"
+          onClick={() => setShowStatusSheet(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-t-3xl bg-white p-4 pb-6 shadow-2xl sm:rounded-3xl space-y-2.5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">Trạng thái khác</h3>
+                <p className="text-xs text-slate-500">
+                  Dữ liệu bạn đã nhập sẽ được giữ nguyên khi chuyển trạng thái.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowStatusSheet(false)}
+                className="flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-600"
+                aria-label="Đóng"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              {SECONDARY_JOB_STATUSES.map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => {
+                    setStatus(st);
+                    setShowStatusSheet(false);
+                  }}
+                  className={`flex min-h-11 w-full items-center justify-between rounded-xl border px-3.5 text-sm font-bold ${
+                    status === st
+                      ? st === 'huy'
+                        ? 'border-rose-500 bg-rose-50 text-rose-800'
+                        : 'border-sky-600 bg-sky-50 text-sky-900'
+                      : st === 'huy'
+                        ? 'border-rose-200 bg-white text-rose-700 active:bg-rose-50'
+                        : 'border-slate-200 bg-white text-slate-800 active:bg-slate-50'
+                  }`}
+                >
+                  <span>{STATUS_LABELS[st]}</span>
+                  {status === st && <Check className="h-4 w-4" />}
+                </button>
+              ))}
+            </div>
+
+            {isEditing && prefill?.jobId && (
+              <div className="border-t border-slate-100 pt-2.5">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={async () => {
+                    setShowStatusSheet(false);
+                    const ok = window.confirm(
+                      'Xóa công việc này? Nếu việc này đã trừ kho vật tư, app sẽ tự động HOÀN KHO lại.'
+                    );
+                    if (!ok) return;
+                    await softDeleteJobWithStockRefund(prefill.jobId!);
+                    onNotify('Đã xóa công việc (và tự hoàn kho nếu có).');
+                    onDone();
+                  }}
+                  className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 text-sm font-extrabold text-rose-700 active:bg-rose-100"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Xóa công việc này (tự hoàn kho)
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       {/* Modal bổ sung / sửa máy hiện tại hoặc thêm máy mới */}
