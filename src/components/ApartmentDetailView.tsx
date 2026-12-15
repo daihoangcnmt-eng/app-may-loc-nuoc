@@ -58,6 +58,7 @@ import {
   CUSTOMER_TAG_COLORS,
   CUSTOMER_TAG_LABELS,
   evaluateApartmentTags,
+  MANUAL_CUSTOMER_TAGS,
   PRIVATE_CUSTOMER_TAGS,
   PUBLIC_CUSTOMER_TAGS,
   toggleManualApartmentTag,
@@ -796,11 +797,11 @@ export function ApartmentDetailView({
         )}
       </section>
 
-      {/* KHỐI NHÃN PHÂN LOẠI KHÁCH HÀNG (Chặng 6B.1: tách Công khai / Riêng tư, ẩn nhãn riêng tư mặc định) */}
+      {/* KHỐI NHÃN PHÂN LOẠI KHÁCH HÀNG (Chặng 7A.2: 4 nhãn tự động chỉ đọc, 2 nhãn thủ công riêng tư bật/tắt) */}
       <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-extrabold text-slate-900">Nhãn phân loại khách</h3>
-          <span className="text-[11px] text-slate-400">Chạm để bật / tắt</span>
+          <span className="text-[11px] text-slate-400">Nhãn tự động tự tính & tự mất</span>
         </div>
         {(() => {
           const tagEval = evaluateApartmentTags({
@@ -814,11 +815,15 @@ export function ApartmentDetailView({
             todayISO: today,
           });
           const privateVisible = showPrivateTags || Boolean(settings.showPrivateTagsDefault);
+          const activePublicAutoTags = PUBLIC_CUSTOMER_TAGS.filter((t) =>
+            tagEval.effectiveTags.includes(t)
+          );
+          const hasSlowPayAuto = tagEval.effectiveTags.includes('cham_thanh_toan');
           const activePrivateCount = PRIVATE_CUSTOMER_TAGS.filter((t) =>
             tagEval.effectiveTags.includes(t)
           ).length;
 
-          const renderTagBtn = (tag: (typeof PUBLIC_CUSTOMER_TAGS)[number] | (typeof PRIVATE_CUSTOMER_TAGS)[number]) => {
+          const renderManualTagBtn = (tag: (typeof MANUAL_CUSTOMER_TAGS)[number]) => {
             const active = tagEval.effectiveTags.includes(tag);
             return (
               <button
@@ -836,14 +841,14 @@ export function ApartmentDetailView({
                   });
                   onNotify(
                     active
-                      ? `Đã gỡ nhãn "${CUSTOMER_TAG_LABELS[tag]}" (sẽ không tự gắn lại).`
+                      ? `Đã gỡ nhãn "${CUSTOMER_TAG_LABELS[tag]}".`
                       : `Đã gắn nhãn "${CUSTOMER_TAG_LABELS[tag]}".`
                   );
                 }}
-                className={`rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
+                className={`min-h-11 rounded-full border px-3 py-1.5 text-xs font-bold transition ${
                   active
                     ? CUSTOMER_TAG_COLORS[tag]
-                    : 'border-dashed border-slate-200 bg-slate-50 text-slate-400'
+                    : 'border-dashed border-slate-200 bg-slate-50 text-slate-500'
                 }`}
               >
                 {active ? '✓ ' : '+ '}
@@ -853,9 +858,20 @@ export function ApartmentDetailView({
           };
 
           return (
-            <div className="space-y-2">
-              <div className="flex flex-wrap gap-1.5">
-                {PUBLIC_CUSTOMER_TAGS.map((tag) => renderTagBtn(tag))}
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {activePublicAutoTags.length > 0 ? (
+                  activePublicAutoTags.map((tag) => (
+                    <span
+                      key={tag}
+                      className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-bold ${CUSTOMER_TAG_COLORS[tag]}`}
+                    >
+                      {CUSTOMER_TAG_LABELS[tag]}
+                    </span>
+                  ))
+                ) : (
+                  <span className="text-xs text-slate-400">Chưa có nhãn tự động</span>
+                )}
               </div>
 
               <div className="border-t border-slate-100 pt-2">
@@ -863,12 +879,12 @@ export function ApartmentDetailView({
                   <button
                     type="button"
                     onClick={() => setShowPrivateTags(true)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-bold text-slate-600 active:bg-slate-100"
+                    className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-600 active:bg-slate-100"
                   >
                     Hiện nhãn riêng{activePrivateCount > 0 ? ` (${activePrivateCount})` : ''}
                   </button>
                 ) : (
-                  <div className="space-y-1.5">
+                  <div className="space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="text-[11px] font-bold text-slate-500">
                         Nhãn riêng tư (chỉ nội bộ, không đưa vào tin gửi khách):
@@ -883,8 +899,17 @@ export function ApartmentDetailView({
                         </button>
                       )}
                     </div>
+                    {hasSlowPayAuto && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-bold ${CUSTOMER_TAG_COLORS.cham_thanh_toan}`}
+                        >
+                          {CUSTOMER_TAG_LABELS.cham_thanh_toan} (tự động)
+                        </span>
+                      </div>
+                    )}
                     <div className="flex flex-wrap gap-1.5">
-                      {PRIVATE_CUSTOMER_TAGS.map((tag) => renderTagBtn(tag))}
+                      {MANUAL_CUSTOMER_TAGS.map((tag) => renderManualTagBtn(tag))}
                     </div>
                   </div>
                 )}

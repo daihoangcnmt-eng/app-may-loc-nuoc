@@ -587,5 +587,41 @@ console.log('\n=== CHẶNG 7A.2 – MỤC 1: Rút gọn bộ 6 nhãn & quy tắc
   );
 }
 
+console.log('\n=== CHẶNG 7A.2 – MỤC 2: Chi tiết căn tách nhãn tự động (chỉ đọc) / thủ công & Lắp đặt xong tự gỡ ===');
+{
+  const detailSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/ApartmentDetailView.tsx'),
+    'utf8'
+  );
+  const jobFormSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/QuickJobForm.tsx'),
+    'utf8'
+  );
+
+  check(
+    'ApartmentDetailView chỉ render nút bấm toggleManualApartmentTag cho MANUAL_CUSTOMER_TAGS, nhãn tự động chỉ đọc và bỏ câu "(sẽ không tự gắn lại)"',
+    detailSrc.includes('MANUAL_CUSTOMER_TAGS.map((tag) => renderManualTagBtn(tag))') &&
+      !detailSrc.includes('PUBLIC_CUSTOMER_TAGS.map((tag) => renderTagBtn(tag))') &&
+      !detailSrc.includes('PRIVATE_CUSTOMER_TAGS.map((tag) => renderTagBtn(tag))') &&
+      !detailSrc.includes('(sẽ không tự gắn lại)'),
+    'ApartmentDetailView vẫn đang cho bấm toggle trên toàn bộ PUBLIC/PRIVATE tags'
+  );
+
+  const cleanedManual = tagEngine.clearPotentialBuyTagOnCompletedInstall([
+    'khach_quen',
+    'tiem_nang_mua_may',
+    'khach_so_gia',
+  ]);
+  check(
+    'QuickJobForm tự gỡ nhãn "tiem_nang_mua_may" trên căn khi lưu việc Lắp đặt Đã xong (giữ nguyên dữ liệu thô khác)',
+    Array.isArray(cleanedManual) &&
+      !cleanedManual.includes('tiem_nang_mua_may') &&
+      cleanedManual.includes('khach_so_gia') &&
+      cleanedManual.includes('khach_quen') &&
+      jobFormSrc.includes('clearPotentialBuyTagOnCompletedInstall'),
+    'QuickJobForm chưa gọi clearPotentialBuyTagOnCompletedInstall khi hoàn thành việc Lắp đặt'
+  );
+}
+
 console.log(`\nKẾT QUẢ TEST 7A.2: ${passed} PASS / ${failed} FAIL`);
 if (failed > 0) process.exit(1);

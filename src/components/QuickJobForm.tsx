@@ -52,6 +52,7 @@ import { normalizeUnitCode } from '../utils/unitCode';
 import { buildZaloAutoKeyword, normalizePhoneVN } from '../utils/zalo';
 import { getLocalDeviceId, newUUID } from '../utils/uuid';
 import { getSessionShowCostProfit, toggleSessionShowCostProfit } from '../utils/jobCostVisibility';
+import { clearPotentialBuyTagOnCompletedInstall } from '../utils/customerTagEngine';
 import { buildInstalledMachineFromSale } from '../utils/machineCatalogEngine';
 import {
   CORE_GROUP_LABELS,
@@ -1134,6 +1135,17 @@ export function QuickJobForm({
 
       await db.jobs.put(jobRecord);
       setLoadedExistingJob(jobRecord);
+
+      // Chặng 7A.2: Khi hoàn thành việc Lắp đặt máy mới -> tự gỡ nhãn thủ công "Tiềm năng mua máy"
+      if (status === 'da_xong' && (serviceTypes.includes('lap_dat') || Boolean(soldProduct))) {
+        const currentApt = await db.apartments.get(aptId);
+        if (currentApt?.manualTags?.includes('tiem_nang_mua_may')) {
+          await db.apartments.update(aptId, {
+            manualTags: clearPotentialBuyTagOnCompletedInstall(currentApt.manualTags),
+            updatedAt: nowISO,
+          });
+        }
+      }
 
       // Chặng 6B: Nếu đóng việc Sửa chữa có "Nguyên nhân thực tế" -> tự lưu vào Sổ tay sự cố (troubleshootingLogs)
       if (actualCause.trim() && (status === 'da_xong' || serviceTypes.includes('sua_chua'))) {
