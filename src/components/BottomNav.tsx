@@ -43,7 +43,7 @@ export function BottomNav({ activeTab, onChange, reviewBadge = 0 }: BottomNavPro
                   <Icon className="h-7 w-7 stroke-[2.5]" />
                 </span>
                 <span
-                  className={`mt-1 text-[11px] font-semibold ${
+                  className={`mt-1 whitespace-nowrap text-[11px] font-semibold ${
                     isActive ? 'text-sky-700' : 'text-slate-600'
                   }`}
                 >
@@ -63,7 +63,7 @@ export function BottomNav({ activeTab, onChange, reviewBadge = 0 }: BottomNavPro
               }`}
             >
               <Icon className={`h-6 w-6 ${isActive ? 'stroke-[2.4]' : 'stroke-[1.9]'}`} />
-              <span className={`mt-0.5 text-[11px] ${isActive ? 'font-bold' : 'font-medium'}`}>
+              <span className={`mt-0.5 whitespace-nowrap text-[11px] ${isActive ? 'font-bold' : 'font-medium'}`}>
                 {item.label}
               </span>
               {item.key === 'more' && reviewBadge > 0 && (

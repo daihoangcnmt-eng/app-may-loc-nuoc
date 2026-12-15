@@ -141,6 +141,7 @@ export function TodaySocialProposalCard({
     };
   }, [proposal]);
 
+  const [expanded, setExpanded] = useState(false);
   const [sequentialMode, setSequentialMode] = useState(false);
   const [highlightedGroupId, setHighlightedGroupId] = useState<string | null>(null);
   const [undoBanner, setUndoBanner] = useState<PendingUndoBanner | null>(null);
@@ -231,9 +232,29 @@ export function TodaySocialProposalCard({
   }, []);
 
   if (!proposal || proposal.items.length === 0) {
-    // Nếu chưa có đề xuất nào nhưng đã có nhóm -> không chiếm chỗ lớn, chỉ hiện khi có đề xuất hoặc bỏ qua
     if (groups.length === 0) return null;
-    return null;
+    return (
+      <section className="flex items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-xs">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-sky-700">
+            <Megaphone className="h-4 w-4" />
+          </span>
+          <div className="min-w-0">
+            <div className="truncate text-sm font-extrabold text-slate-900">Đề xuất đăng bài</div>
+            <div className="truncate text-xs text-slate-500">
+              {groups.length} nhóm đang bật · Chưa đến chu kỳ đăng mới
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onOpenSocialGroups}
+          className="flex min-h-11 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-sky-200 bg-sky-50 px-3 text-xs font-extrabold text-sky-800 active:bg-sky-100"
+        >
+          Mở nhóm
+        </button>
+      </section>
+    );
   }
 
   async function handleOneTapPost(item: SocialProposalGroupItem) {
@@ -313,32 +334,46 @@ export function TodaySocialProposalCard({
   const pendingCount = proposal.items.filter((i) => i.status === 'pending').length;
 
   return (
-    <section className="rounded-3xl border-2 border-sky-300 bg-gradient-to-br from-sky-50 via-white to-indigo-50/40 p-3.5 shadow-xs space-y-3">
-      {/* Header thẻ đề xuất */}
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-sky-600 text-white shadow-xs">
-            <Megaphone className="h-5 w-5" />
-          </span>
-          <div>
-            <h2 className="text-sm font-extrabold text-slate-900">
-              📣 Đề xuất đăng bài hôm nay
-            </h2>
-            <p className="text-[11px] text-slate-500">
-              {pendingCount}/{proposal.items.length} nhóm chờ đăng
-              {proposal.holidayName ? ` • ${proposal.holidayName}` : ''}
-            </p>
-          </div>
-        </div>
-
+    <section className="rounded-3xl border border-sky-200 bg-gradient-to-br from-sky-50 via-white to-indigo-50/40 p-3.5 shadow-xs space-y-3">
+      {/* Header thẻ đề xuất gọn 1 thẻ nhỏ */}
+      <div className="flex items-center justify-between gap-2">
         <button
           type="button"
-          onClick={onOpenSocialGroups}
-          className="flex h-8 shrink-0 items-center gap-1 rounded-xl border border-slate-200 bg-white px-2 text-[11px] font-bold text-slate-600"
+          onClick={() => setExpanded((v) => !v)}
+          className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
         >
-          <Settings2 className="h-3.5 w-3.5" />
-          Nhóm
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-sky-600 text-white shadow-xs">
+            <Megaphone className="h-5 w-5" />
+          </span>
+          <div className="min-w-0">
+            <h2 className="truncate text-sm font-extrabold text-slate-900">
+              Đề xuất đăng bài hôm nay
+            </h2>
+            <p className="truncate text-xs text-slate-600">
+              {pendingCount}/{proposal.items.length} nhóm chờ đăng
+              {proposal.holidayName ? ` · ${proposal.holidayName}` : ''}
+            </p>
+          </div>
         </button>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="flex min-h-11 items-center whitespace-nowrap rounded-xl bg-sky-600 px-3 text-xs font-extrabold text-white active:bg-sky-700"
+          >
+            {expanded ? 'Thu gọn' : 'Đăng ngay'}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenSocialGroups}
+            className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 active:bg-slate-50"
+            title="Quản lý nhóm đăng bài"
+            aria-label="Quản lý nhóm đăng bài"
+          >
+            <Settings2 className="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
       {/* Thanh Hoàn tác 10 giây sau khi quay lại từ "Mở nhóm + Dán" */}
@@ -363,6 +398,8 @@ export function TodaySocialProposalCard({
         </div>
       )}
 
+      {expanded && (
+        <div className="space-y-3">
       {/* Nút "Đăng tất cả lần lượt" khi còn >= 2 nhóm chờ đăng */}
       {pendingCount >= 2 && (
         <button
@@ -525,6 +562,8 @@ export function TodaySocialProposalCard({
           Bỏ qua lần này
         </button>
       </div>
+        </div>
+      )}
 
       {/* Modal xem trước & sửa nhanh 1 nhóm (sửa chữ tự vẽ lại thẻ) */}
       {editingItem && (

@@ -143,7 +143,9 @@ type MoreSubView =
   | 'ai_settings'
   | 'referrers'
   | 'templates'
-  | 'notebook';
+  | 'notebook'
+  | 'app_settings'
+  | 'sync_backup';
 
 interface ReturnDestination {
   tab: TabKey;
@@ -429,125 +431,135 @@ export default function App() {
     activeTab === 'more' && moreSubView === 'backfill'
       ? 'Nhập bù việc cũ'
       : activeTab === 'more' && moreSubView === 'social_groups'
-        ? 'Nhóm đăng bài & Kho ảnh'
-        : activeTab === 'more' && moreSubView === 'review'
-      ? 'Cần kiểm tra'
-      : activeTab === 'more' && moreSubView === 'inventory'
-        ? 'Kho vật tư'
-        : activeTab === 'more' && moreSubView === 'machine_catalog'
-          ? 'Máy bán & Tư vấn'
-          : activeTab === 'more' && moreSubView === 'ai_settings'
-            ? 'Trợ lý AI & Hồ sơ'
-            : activeTab === 'more' && moreSubView === 'referrers'
-          ? 'Người giới thiệu & Hoa hồng'
-          : activeTab === 'more' && moreSubView === 'templates'
-            ? 'Tin nhắn mẫu'
-            : activeTab === 'more' && moreSubView === 'notebook'
-              ? 'Sổ tay'
-              : activeTab === 'more' && moreSubView === 'excel_import'
-                ? 'Nhập file Excel'
-                : activeTab === 'more' && (moreSubView === 'materials' || moreSubView === 'packages')
-                  ? 'Bảng giá & Gói mẫu'
-                  : pageTitle[activeTab];
+        ? 'Nhóm đăng bài'
+        : activeTab === 'more' && moreSubView === 'inquiries'
+          ? 'Khách hỏi giá'
+          : activeTab === 'more' && moreSubView === 'receivables'
+            ? 'Chưa thu tiền'
+            : activeTab === 'more' && moreSubView === 'review'
+              ? 'Dữ liệu cần kiểm tra'
+              : activeTab === 'more' && moreSubView === 'inventory'
+                ? 'Kho vật tư'
+                : activeTab === 'more' && moreSubView === 'machine_catalog'
+                  ? 'Máy bán và tư vấn'
+                  : activeTab === 'more' && moreSubView === 'ai_settings'
+                    ? 'Trợ lý AI'
+                    : activeTab === 'more' && moreSubView === 'referrers'
+                      ? 'Người giới thiệu & Hoa hồng'
+                      : activeTab === 'more' && moreSubView === 'templates'
+                        ? 'Tin nhắn mẫu'
+                        : activeTab === 'more' && moreSubView === 'notebook'
+                          ? 'Sổ tay'
+                          : activeTab === 'more' && moreSubView === 'app_settings'
+                            ? 'Cài đặt'
+                            : activeTab === 'more' && moreSubView === 'sync_backup'
+                              ? 'Đồng bộ và sao lưu'
+                              : activeTab === 'more' && moreSubView === 'excel_import'
+                                ? 'Nhập file Excel'
+                                : activeTab === 'more' &&
+                                    (moreSubView === 'materials' || moreSubView === 'packages')
+                                  ? 'Bảng giá & Gói mẫu'
+                                  : pageTitle[activeTab];
+
+  // 1 biểu tượng trạng thái duy nhất trên thanh tiêu đề (gộp Đồng bộ + Bảo vệ dữ liệu → bấm mở Đồng bộ và sao lưu)
+  const headerStatus = (() => {
+    if (!isOnline) {
+      return {
+        tone: 'bg-slate-900/35 text-white',
+        icon: 'offline' as const,
+        label: 'Offline',
+        title: 'Đang Offline — bấm xem Đồng bộ và sao lưu',
+      };
+    }
+    if (syncState.enabled) {
+      if (syncState.status === 'syncing') {
+        return {
+          tone: 'bg-white/25 text-white',
+          icon: 'syncing' as const,
+          label: 'Đồng bộ',
+          title: 'Đang đồng bộ Google Drive...',
+        };
+      }
+      if (
+        syncState.status === 'needs_reauth' ||
+        syncState.status === 'needs_app_update' ||
+        syncState.status === 'error'
+      ) {
+        return {
+          tone: 'bg-rose-500 text-white',
+          icon: 'error' as const,
+          label: 'Lỗi đồng bộ',
+          title: 'Lỗi đồng bộ — bấm để kiểm tra Đồng bộ và sao lưu',
+        };
+      }
+      if (
+        syncState.status === 'offline_pending' ||
+        syncState.status === 'awaiting_merge_confirm'
+      ) {
+        return {
+          tone: 'bg-amber-400 text-amber-950',
+          icon: 'warn' as const,
+          label: 'Chờ đồng bộ',
+          title: 'Đang chờ đồng bộ — bấm để xem Đồng bộ và sao lưu',
+        };
+      }
+      return {
+        tone: storageStatus.persisted
+          ? 'bg-emerald-500/30 text-white'
+          : 'bg-amber-400 text-amber-950',
+        icon: storageStatus.persisted ? ('cloud_ok' as const) : ('warn_shield' as const),
+        label: storageStatus.persisted ? 'An toàn' : 'Chưa bảo vệ',
+        title: 'Đã đồng bộ & trạng thái bảo vệ dữ liệu — bấm mở Đồng bộ và sao lưu',
+      };
+    }
+    return {
+      tone: storageStatus.persisted
+        ? 'bg-emerald-500/25 text-white'
+        : 'bg-amber-400 text-amber-950',
+      icon: storageStatus.persisted ? ('shield_ok' as const) : ('warn_shield' as const),
+      label: storageStatus.persisted ? 'An toàn' : 'Chưa bảo vệ',
+      title: 'Trạng thái bảo vệ dữ liệu — bấm mở Đồng bộ và sao lưu',
+    };
+  })();
 
   return (
     <div className="min-h-screen bg-slate-50 pb-24">
-      {/* Header gọn gàng cho màn hình dọc */}
+      {/* Header gọn 1 dòng (Chặng 7C-1) */}
       <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-sky-600 text-white shadow-xs safe-top">
-        <div className="mx-auto flex max-w-md items-center justify-between px-4 pb-3 pt-1">
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/15">
-              <Droplets className="h-5 w-5 text-white" />
+        <div className="mx-auto flex max-w-md items-center justify-between gap-2 px-4 py-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/15">
+              <Droplets className="h-4.5 w-4.5 text-white" />
             </span>
-            <div>
-              <h1 className="text-lg font-extrabold leading-tight">{headerTitle}</h1>
-              <p className="text-[11px] text-sky-100">Quản lý dịch vụ máy lọc nước</p>
-            </div>
+            <h1 className="truncate whitespace-nowrap text-base font-extrabold leading-tight">
+              {headerTitle}
+            </h1>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            {!isOnline && (
-              <span className="flex items-center gap-1 rounded-full bg-slate-900/30 px-2 py-1 text-[11px] font-bold">
-                <WifiOff className="h-3.5 w-3.5" />
-                Offline
-              </span>
+          <button
+            type="button"
+            onClick={() => openMoreSubView('sync_backup')}
+            title={headerStatus.title}
+            aria-label={headerStatus.title}
+            className={`flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-extrabold ${headerStatus.tone}`}
+          >
+            {headerStatus.icon === 'offline' ? (
+              <WifiOff className="h-4 w-4 shrink-0" />
+            ) : headerStatus.icon === 'syncing' ? (
+              <RefreshCw className="h-4 w-4 shrink-0 animate-spin" />
+            ) : headerStatus.icon === 'error' ? (
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+            ) : headerStatus.icon === 'warn' ? (
+              <CloudOff className="h-4 w-4 shrink-0" />
+            ) : headerStatus.icon === 'cloud_ok' ? (
+              <Cloud className="h-4 w-4 shrink-0" />
+            ) : headerStatus.icon === 'shield_ok' ? (
+              <ShieldCheck className="h-4 w-4 shrink-0" />
+            ) : (
+              <ShieldAlert className="h-4 w-4 shrink-0" />
             )}
-
-            {/* Biểu tượng trạng thái Đồng bộ Google Drive trên thanh trên cùng */}
-            {syncState.enabled && (
-              <button
-                type="button"
-                onClick={() => handleTabChange('more')}
-                title={
-                  syncState.status === 'syncing'
-                    ? 'Đang đồng bộ Google Drive...'
-                    : syncState.status === 'offline_pending'
-                      ? 'Đang chờ mạng để đồng bộ'
-                      : syncState.status === 'needs_app_update'
-                        ? 'Máy này cần cập nhật trước khi đồng bộ'
-                        : syncState.status === 'needs_reauth' || syncState.status === 'error'
-                          ? 'Lỗi đồng bộ — bấm để kiểm tra'
-                          : syncState.status === 'awaiting_merge_confirm'
-                            ? 'Chờ xác nhận gộp dữ liệu'
-                            : 'Đã đồng bộ Google Drive'
-                }
-                className={`flex h-7 items-center gap-1 rounded-full px-2 text-[11px] font-bold ${
-                  syncState.status === 'syncing'
-                    ? 'bg-white/25 text-white'
-                    : syncState.status === 'offline_pending' ||
-                        syncState.status === 'awaiting_merge_confirm'
-                      ? 'bg-amber-400 text-amber-950'
-                      : syncState.status === 'needs_reauth' ||
-                          syncState.status === 'needs_app_update' ||
-                          syncState.status === 'error'
-                        ? 'bg-rose-500 text-white'
-                        : 'bg-emerald-500/30 text-white'
-                }`}
-              >
-                {syncState.status === 'syncing' ? (
-                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                ) : syncState.status === 'offline_pending' ? (
-                  <CloudOff className="h-3.5 w-3.5" />
-                ) : syncState.status === 'needs_reauth' ||
-                  syncState.status === 'needs_app_update' ||
-                  syncState.status === 'error' ||
-                  syncState.status === 'awaiting_merge_confirm' ? (
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                ) : (
-                  <Cloud className="h-3.5 w-3.5" />
-                )}
-                <span className="hidden sm:inline">
-                  {syncState.status === 'syncing'
-                    ? 'Đồng bộ'
-                    : syncState.status === 'offline_pending'
-                      ? 'Chờ mạng'
-                      : syncState.status === 'needs_app_update'
-                        ? 'Cập nhật'
-                        : syncState.status === 'needs_reauth' || syncState.status === 'error'
-                          ? 'Lỗi sync'
-                          : 'Drive'}
-                </span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => handleTabChange('more')}
-              title="Trạng thái bảo vệ dữ liệu"
-              className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${
-                storageStatus.persisted
-                  ? 'bg-emerald-500/25 text-white'
-                  : 'bg-amber-400/90 text-amber-950'
-              }`}
-            >
-              {storageStatus.persisted ? (
-                <ShieldCheck className="h-3.5 w-3.5" />
-              ) : (
-                <ShieldAlert className="h-3.5 w-3.5" />
-              )}
-              {storageStatus.persisted ? 'Đã bảo vệ' : 'Chưa bảo vệ'}
-            </button>
-          </div>
+            <span>{headerStatus.label}</span>
+          </button>
         </div>
       </header>
 
@@ -840,6 +852,7 @@ export default function App() {
               onDone={finishJobForm}
               onCancel={returnAfterJob ? finishJobForm : undefined}
               onOpenSettingsSection={openSettingsSection}
+              onOpenAiHub={(tab) => setAiHubTab(tab)}
               onNotify={notify}
             />
           </div>

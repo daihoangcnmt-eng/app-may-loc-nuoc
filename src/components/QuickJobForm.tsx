@@ -7,12 +7,14 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  ClipboardPaste,
   Clock,
   Droplets,
   Eye,
   EyeOff,
   FileImage,
   Loader2,
+  Mic,
   Minus,
   Navigation,
   Pencil,
@@ -127,6 +129,7 @@ interface QuickJobFormProps {
   onDone: (info?: { savedDoneJob?: Job }) => void;
   onCancel?: () => void;
   onOpenSettingsSection?: (section: 'default_cores' | 'bank') => void;
+  onOpenAiHub?: (tab: 'voice' | 'bill' | 'chat' | 'label') => void;
   onNotify: (msg: string) => void;
 }
 
@@ -176,6 +179,7 @@ export function QuickJobForm({
   onDone,
   onCancel,
   onOpenSettingsSection,
+  onOpenAiHub,
   onNotify,
 }: QuickJobFormProps) {
   const apartments =
@@ -1377,6 +1381,35 @@ export function QuickJobForm({
           <ArrowLeft className="h-4 w-4" />
           Quay lại
         </button>
+      )}
+      {/* 3 lối vào nhanh Nói / Chụp / Dán (Chặng 7C-1 — thay nút nổi ở Hôm nay) */}
+      {onOpenAiHub && (
+        <div className="grid grid-cols-3 gap-2" aria-label="Nhập nhanh bằng AI">
+          <button
+            type="button"
+            onClick={() => onOpenAiHub('voice')}
+            className="flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-2xl border border-violet-200 bg-violet-50 px-2 text-sm font-bold text-violet-900 active:bg-violet-100"
+          >
+            <Mic className="h-4 w-4 shrink-0 text-violet-600" />
+            Nói
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenAiHub('label')}
+            className="flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-2xl border border-sky-200 bg-sky-50 px-2 text-sm font-bold text-sky-900 active:bg-sky-100"
+          >
+            <Camera className="h-4 w-4 shrink-0 text-sky-600" />
+            Chụp
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenAiHub('chat')}
+            className="flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-2xl border border-amber-200 bg-amber-50 px-2 text-sm font-bold text-amber-900 active:bg-amber-100"
+          >
+            <ClipboardPaste className="h-4 w-4 shrink-0 text-amber-600" />
+            Dán
+          </button>
+        </div>
       )}
       {/* 1. CHỌN CĂN HỘ / TẠO CĂN MỚI */}
       <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
