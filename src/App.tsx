@@ -343,9 +343,10 @@ export default function App() {
       setReturnToNewJobFromSettings(true);
     }
     setShowScheduleView(false);
-    setMoreSubView(null);
+    setMoreSubView('app_settings');
     setActiveTab('more');
     setSettingsFocus((prev) => ({ section, nonce: (prev?.nonce ?? 0) + 1 }));
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   function openInventorySubView(tab: InventorySubTab = 'stock') {
@@ -424,7 +425,7 @@ export default function App() {
     apartments: selectedApartmentId ? 'Chi tiết căn hộ' : 'Khách & Căn hộ',
     new_job: jobPrefill?.jobId ? 'Cập nhật công việc' : 'Tạo việc nhanh',
     stats: 'Thống kê',
-    more: 'Quản lý & Cài đặt',
+    more: 'Thêm',
   };
 
   const headerTitle =
@@ -760,6 +761,14 @@ export default function App() {
               </button>
             )}
             <SettingsView
+              mode={
+                moreSubView === 'app_settings'
+                  ? 'app_settings'
+                  : moreSubView === 'sync_backup'
+                    ? 'sync_backup'
+                    : 'hub'
+              }
+              onBack={() => setMoreSubView(null)}
               storageStatus={storageStatus}
               urgentReviewCount={urgentReviewCount}
               unpaidJobsCount={unpaidJobsCount}
@@ -773,6 +782,8 @@ export default function App() {
               onOpenInventory={() => openInventorySubView('stock')}
               onOpenMachineCatalog={() => openMachineCatalogSubView('catalog')}
               onOpenAiSettings={() => setMoreSubView('ai_settings')}
+              onOpenAppSettings={() => setMoreSubView('app_settings')}
+              onOpenSyncBackup={() => setMoreSubView('sync_backup')}
               onOpenReferrers={() => setMoreSubView('referrers')}
               onOpenTemplates={() => setMoreSubView('templates')}
               onOpenNotebook={() => setMoreSubView('notebook')}

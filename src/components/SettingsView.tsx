@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertTriangle,
+  ArrowLeft,
   BookOpen,
   Boxes,
   CalendarClock,
@@ -9,6 +10,7 @@ import {
   ChevronDown,
   ChevronRight,
   ClipboardCheck,
+  Cloud,
   CloudUpload,
   Coins,
   ExternalLink,
@@ -23,6 +25,7 @@ import {
   Package,
   QrCode,
   RefreshCw,
+  Settings,
   Share2,
   ShieldAlert,
   ShieldCheck,
@@ -112,11 +115,22 @@ import {
   loadAiLogs,
 } from '../ai/aiLogs';
 import { computeReceivablesSummary } from '../utils/paymentEngine';
+import { useSyncEngineState } from '../utils/syncStore';
 import { findBankByBin, isBankAccountConfigured, VIETNAM_BANKS } from '../utils/vietqr';
 
 export type SettingsFocusSection = 'default_cores' | 'bank';
+export type SettingsViewMode = 'hub' | 'app_settings' | 'sync_backup';
+
+function formatTimeHHMM(iso?: string): string {
+  if (!iso) return 'chưa có';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'chưa có';
+  return d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+}
 
 interface SettingsViewProps {
+  mode?: SettingsViewMode;
+  onBack?: () => void;
   storageStatus: StorageProtectionStatus;
   urgentReviewCount: number;
   unpaidJobsCount: number;
@@ -130,6 +144,8 @@ interface SettingsViewProps {
   onOpenInventory: () => void;
   onOpenMachineCatalog: () => void;
   onOpenAiSettings: () => void;
+  onOpenAppSettings?: () => void;
+  onOpenSyncBackup?: () => void;
   onOpenReferrers: () => void;
   onOpenTemplates: () => void;
   onOpenNotebook: () => void;
@@ -139,6 +155,8 @@ interface SettingsViewProps {
 }
 
 export function SettingsView({
+  mode = 'hub',
+  onBack,
   storageStatus,
   urgentReviewCount,
   unpaidJobsCount,
@@ -152,6 +170,8 @@ export function SettingsView({
   onOpenInventory,
   onOpenMachineCatalog,
   onOpenAiSettings,
+  onOpenAppSettings,
+  onOpenSyncBackup,
   onOpenReferrers,
   onOpenTemplates,
   onOpenNotebook,
@@ -159,6 +179,8 @@ export function SettingsView({
   onOpenExcelImport,
   onNotify,
 }: SettingsViewProps) {
+  const syncState = useSyncEngineState();
+  const [quickSyncBusy, setQuickSyncBusy] = useState(false);
   const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
   const materialCount =
     useLiveQuery(() => db.materials.filter((x) => !x.deleted).count(), []) ?? 0;
@@ -851,29 +873,595 @@ export function SettingsView({
     }
   }
 
-  return (
-    <div className="space-y-4 pb-6">
-      {/* Dòng Phiên bản nhỏ đầu tab Thêm */}
-      <div className="flex items-center justify-between px-1 text-[11px] font-semibold text-slate-500">
-        <span>{APP_VERSION_LABEL}</span>
-        {pwaUpdate.needRefresh && (
+  async function handleQuickSyncFromHub() {
+    if (!syncState.enabled) {
+      onOpenSyncBackup?.();
+      return;
+    }
+    if (quickSyncBusy || syncState.status === 'syncing') return;
+    setQuickSyncBusy(true);
+    try {
+      const { runSyncNow } = await import('../utils/syncEngine');
+      const res = await runSyncNow({ reason: 'manual' });
+      onNotify(
+        res.ok
+          ? res.pushed === 0 && res.pulled === 0
+            ? 'Dữ liệu 2 máy đã khớp mới nhất!'
+            : `Đồng bộ xong: gửi ${res.pushed}, nhận ${res.pulled} bản ghi.`
+          : res.message || 'Chưa đồng bộ được — bấm vào thẻ để kiểm tra.'
+      );
+    } finally {
+      setQuickSyncBusy(false);
+    }
+  }
+
+  const latestBackupIso = settings.lastDriveBackupAt || settings.lastBackupAt;
+  const syncTimeText = syncState.enabled
+    ? `Đồng bộ ${formatTimeHHMM(syncState.lastSyncedAt)}`
+    : 'Chưa bật đồng bộ';
+  const backupTimeText = `Sao lưu ${formatTimeHHMM(latestBackupIso)}`;
+
+  // =========================================================================
+  // CHẾ ĐỘ 1: TAB THÊM (HUB — 1 thẻ trạng thái + 4 nhóm rõ ràng + 1 dòng phiên bản cuối)
+  // =========================================================================
+  if (mode === 'hub') {
+    const syncHasError =
+      syncState.enabled &&
+      (syncState.status === 'error' ||
+        syncState.status === 'needs_reauth' ||
+        syncState.status === 'needs_app_update');
+    return (
+      <div className="space-y-4 pb-6">
+        {/* Thẻ trạng thái trên cùng: Đồng bộ HH:MM · Sao lưu HH:MM + nút [Đồng bộ] */}
+        <section
+          className={`flex items-center justify-between gap-2.5 rounded-3xl border bg-white p-3.5 shadow-xs ${
+            syncHasError
+              ? 'border-rose-300'
+              : !storageStatus.persisted
+                ? 'border-amber-300'
+                : 'border-slate-200'
+          }`}
+        >
           <button
             type="button"
-            onClick={() => void applyPwaUpdate()}
-            className="rounded-full bg-emerald-600 px-2.5 py-0.5 text-[10px] font-extrabold text-white"
+            onClick={() => onOpenSyncBackup?.()}
+            className="flex min-w-0 flex-1 items-center gap-3 text-left"
           >
-            Cập nhật ngay
+            <span
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
+                syncHasError
+                  ? 'bg-rose-100 text-rose-700'
+                  : storageStatus.persisted
+                    ? 'bg-emerald-100 text-emerald-700'
+                    : 'bg-amber-100 text-amber-700'
+              }`}
+            >
+              <Cloud className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="truncate text-sm font-extrabold text-slate-900">
+                {syncTimeText} · {backupTimeText}
+              </div>
+              <div className="truncate text-xs text-slate-500">
+                {syncHasError
+                  ? 'Có lỗi đồng bộ — chạm để kiểm tra'
+                  : storageStatus.persisted
+                    ? 'Dữ liệu đã bảo vệ · Chạm để xem chi tiết'
+                    : 'Chưa bật bảo vệ dữ liệu · Chạm để cấu hình'}
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            disabled={quickSyncBusy || syncState.status === 'syncing'}
+            onClick={() => void handleQuickSyncFromHub()}
+            className="flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-sky-600 px-3.5 text-sm font-extrabold text-white shadow-xs active:bg-sky-700 disabled:opacity-60"
+          >
+            <RefreshCw
+              className={`h-4 w-4 shrink-0 ${
+                quickSyncBusy || syncState.status === 'syncing' ? 'animate-spin' : ''
+              }`}
+            />
+            Đồng bộ
+          </button>
+        </section>
+
+        {/* NHÓM 1: CÔNG VIỆC */}
+        <section className="space-y-1.5">
+          <h2 className="px-1 text-xs font-extrabold uppercase tracking-wider text-slate-500">
+            Công việc
+          </h2>
+          <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white divide-y divide-slate-100 shadow-xs">
+            <button
+              type="button"
+              onClick={onOpenReceivables}
+              className="flex min-h-[60px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <span
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl ${
+                    unpaidJobsCount > 0
+                      ? 'bg-rose-100 text-rose-700'
+                      : 'bg-emerald-100 text-emerald-700'
+                  }`}
+                >
+                  <Wallet className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-sm font-bold text-slate-900">Chưa thu tiền</span>
+                    {unpaidJobsCount > 0 ? (
+                      <span className="shrink-0 whitespace-nowrap rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-extrabold text-white">
+                        {unpaidJobsCount}
+                      </span>
+                    ) : (
+                      <span className="shrink-0 whitespace-nowrap rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                        Thu đủ
+                      </span>
+                    )}
+                  </div>
+                  <div className="truncate text-xs text-slate-500">
+                    {receivablesSummaryMini.totalUnpaidAmount > 0
+                      ? `Còn nợ ${formatMoney(receivablesSummaryMini.totalUnpaidAmount)} · QR thu tiền`
+                      : 'Không có công nợ'}
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+            </button>
+
+            {onOpenInquiries && (
+              <button
+                type="button"
+                onClick={onOpenInquiries}
+                className="flex min-h-[60px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
+                    <MessageCircle className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-sm font-bold text-slate-900">Khách hỏi giá</span>
+                      {inquirySummary.dueTodayCount > 0 ? (
+                        <span className="shrink-0 whitespace-nowrap rounded-full bg-amber-600 px-2 py-0.5 text-[11px] font-extrabold text-white">
+                          {inquirySummary.dueTodayCount} đến hạn
+                        </span>
+                      ) : inquirySummary.activeCount > 0 ? (
+                        <span className="shrink-0 whitespace-nowrap rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600">
+                          {inquirySummary.activeCount} đang theo
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="truncate text-xs text-slate-500">
+                      Sổ khách hỏi giá · lịch nhắc 7/7/7 &amp; chốt sang việc
+                    </div>
+                  </div>
+                </div>
+                <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onOpenReview}
+              className="flex min-h-[60px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <span
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl ${
+                    urgentReviewCount > 0
+                      ? 'bg-amber-100 text-amber-700'
+                      : 'bg-emerald-100 text-emerald-700'
+                  }`}
+                >
+                  <ClipboardCheck className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-sm font-bold text-slate-900">
+                      Dữ liệu cần kiểm tra
+                    </span>
+                    {urgentReviewCount > 0 ? (
+                      <span className="shrink-0 whitespace-nowrap rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-extrabold text-white">
+                        {urgentReviewCount}
+                      </span>
+                    ) : (
+                      <span className="shrink-0 whitespace-nowrap rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                        Sạch lỗi
+                      </span>
+                    )}
+                  </div>
+                  <div className="truncate text-xs text-slate-500">
+                    {urgentReviewCount > 0
+                      ? `${urgentReviewCount} mục cần sửa ngay`
+                      : 'Không có lỗi cần sửa ngay'}
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenBackfill}
+              className="flex min-h-[60px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-indigo-100 text-indigo-700">
+                  <History className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-sm font-bold text-slate-900">Nhập bù việc cũ</span>
+                    {pendingBackfillCount > 0 && (
+                      <span className="shrink-0 whitespace-nowrap rounded-full bg-indigo-600 px-2 py-0.5 text-[11px] font-extrabold text-white">
+                        {pendingBackfillCount} chờ duyệt
+                      </span>
+                    )}
+                  </div>
+                  <div className="truncate text-xs text-slate-500">
+                    Nạp ảnh máy (EXIF), ảnh Zalo, sao kê ngân hàng
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+            </button>
+          </div>
+        </section>
+
+        {/* NHÓM 2: KHO VÀ DANH MỤC */}
+        <section className="space-y-1.5">
+          <h2 className="px-1 text-xs font-extrabold uppercase tracking-wider text-slate-500">
+            Kho và danh mục
+          </h2>
+          <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white divide-y divide-slate-100 shadow-xs">
+            <button
+              type="button"
+              onClick={onOpenInventory}
+              className="flex min-h-[60px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <span
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl ${
+                    inventorySummaryMini.negativeCount > 0
+                      ? 'bg-rose-100 text-rose-700'
+                      : inventorySummaryMini.lowOrOutCount > 0
+                        ? 'bg-amber-100 text-amber-700'
+                        : 'bg-sky-100 text-sky-700'
+                  }`}
+                >
+                  <Boxes className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-sm font-bold text-slate-900">Kho vật tư</span>
+                    {inventorySummaryMini.lowOrOutCount > 0 && (
+                      <span
+                        className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-extrabold text-white ${
+                          inventorySummaryMini.negativeCount > 0 ? 'bg-rose-600' : 'bg-amber-500'
+                        }`}
+                      >
+                        {inventorySummaryMini.lowOrOutCount} sắp hết
+                      </span>
+                    )}
+                  </div>
+                  <div className="truncate text-xs text-slate-500">
+                    Tồn {inventorySummaryMini.totalStockQty} · Giá trị{' '}
+                    {formatMoney(inventorySummaryMini.totalStockValue)}
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onOpenCatalog('materials')}
+              className="flex min-h-[60px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-sky-50 text-sky-700">
+                  <Wrench className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-bold text-slate-900">Bảng giá vật tư</div>
+                  <div className="truncate text-xs text-slate-500">
+                    Đang có {materialCount} vật tư (giá nhập &amp; tham khảo)
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onOpenCatalog('packages')}
+              className="flex min-h-[60px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700">
+                  <Package className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-bold text-slate-900">Gói giá mẫu</div>
+                  <div className="truncate text-xs text-slate-500">
+                    Đang có {packageCount} gói dịch vụ
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenMachineCatalog}
+              className="flex min-h-[60px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700">
+                  <Store className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-sm font-bold text-slate-900">
+                      Máy bán và tư vấn
+                    </span>
+                    {machineProductSummaryMini.active > 0 && (
+                      <span className="shrink-0 whitespace-nowrap rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-extrabold text-emerald-800">
+                        {machineProductSummaryMini.active} mẫu
+                      </span>
+                    )}
+                  </div>
+                  <div className="truncate text-xs text-slate-500">
+                    Danh mục máy bán, tư vấn 3 gợi ý &amp; gửi báo giá
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+            </button>
+          </div>
+        </section>
+
+        {/* NHÓM 3: KHÁCH VÀ TIẾP THỊ */}
+        <section className="space-y-1.5">
+          <h2 className="px-1 text-xs font-extrabold uppercase tracking-wider text-slate-500">
+            Khách và tiếp thị
+          </h2>
+          <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white divide-y divide-slate-100 shadow-xs">
+            <button
+              type="button"
+              onClick={onOpenReferrers}
+              className="flex min-h-[60px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
+                  <Coins className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-sm font-bold text-slate-900">
+                      Người giới thiệu và hoa hồng
+                    </span>
+                    {referrerSummaryMini.unpaid > 0 && (
+                      <span className="shrink-0 whitespace-nowrap rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
+                        Nợ {formatMoney(referrerSummaryMini.unpaid)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="truncate text-xs text-slate-500">
+                    {referrerSummaryMini.count > 0
+                      ? `${referrerSummaryMini.count} người giới thiệu`
+                      : 'Danh bạ & thanh toán hoa hồng'}
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenSocialGroups}
+              className="flex min-h-[60px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-sky-100 text-sky-700">
+                  <Megaphone className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-sm font-bold text-slate-900">Nhóm đăng bài</span>
+                    {socialGroupsCount > 0 && (
+                      <span className="shrink-0 whitespace-nowrap rounded-full bg-sky-600 px-2 py-0.5 text-[11px] font-extrabold text-white">
+                        {socialGroupsCount} nhóm
+                      </span>
+                    )}
+                  </div>
+                  <div className="truncate text-xs text-slate-500">
+                    Nhóm Zalo/Facebook, kho ảnh &amp; lịch đăng bài
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenTemplates}
+              className="flex min-h-[60px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-sky-100 text-sky-700">
+                  <MessageSquareText className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-bold text-slate-900">Tin nhắn mẫu</div>
+                  <div className="truncate text-xs text-slate-500">
+                    Đang có {templateCount} mẫu tin
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenNotebook}
+              className="flex min-h-[60px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-violet-100 text-violet-700">
+                  <BookOpen className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-bold text-slate-900">Sổ tay</div>
+                  <div className="truncate text-xs text-slate-500">
+                    Đang có {notebookCount} ghi chú
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+            </button>
+          </div>
+        </section>
+
+        {/* NHÓM 4: HỆ THỐNG */}
+        <section className="space-y-1.5">
+          <h2 className="px-1 text-xs font-extrabold uppercase tracking-wider text-slate-500">
+            Hệ thống
+          </h2>
+          <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white divide-y divide-slate-100 shadow-xs">
+            <button
+              type="button"
+              onClick={onOpenAiSettings}
+              className="flex min-h-[60px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <span
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl ${
+                    settings.apiKey
+                      ? 'bg-violet-100 text-violet-700'
+                      : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  <Sparkles className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-sm font-bold text-slate-900">Trợ lý AI</span>
+                    {settings.apiKey ? (
+                      <span className="shrink-0 whitespace-nowrap rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-extrabold text-violet-800">
+                        {getCurrentMonthAiUsage().total} lượt/tháng
+                      </span>
+                    ) : (
+                      <span className="shrink-0 whitespace-nowrap rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                        Chưa cài khóa
+                      </span>
+                    )}
+                  </div>
+                  <div className="truncate text-xs text-slate-500">
+                    Khóa Gemini, model AI &amp; Hồ sơ chủ app
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onOpenAppSettings?.()}
+              className="flex min-h-[60px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-slate-100 text-slate-700">
+                  <Settings className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-bold text-slate-900">Cài đặt</div>
+                  <div className="truncate text-xs text-slate-500">
+                    Quy tắc &amp; Chu kỳ · Lịch nhắc 7/7/7 · VietQR · Zalo
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onOpenSyncBackup?.()}
+              className="flex min-h-[60px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-sky-100 text-sky-700">
+                  <CloudUpload className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-bold text-slate-900">
+                    Đồng bộ và sao lưu
+                  </div>
+                  <div className="truncate text-xs text-slate-500">
+                    Google Drive · Bảo vệ dữ liệu · Xuất Excel
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+            </button>
+          </div>
+        </section>
+
+        {/* Dòng phiên bản CHỈ 1 LẦN DUY NHẤT ở cuối tab Thêm */}
+        <section className="rounded-3xl border border-slate-200 bg-white p-3.5 shadow-xs space-y-2 text-center">
+          <div className="text-xs font-bold text-slate-700">{APP_VERSION_LABEL}</div>
+          <div className="flex justify-center gap-2">
+            <button
+              type="button"
+              disabled={pwaUpdate.checking}
+              onClick={handleCheckPwaUpdate}
+              className="inline-flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-300 bg-slate-50 px-4 text-xs font-extrabold text-slate-700 active:bg-slate-100 disabled:opacity-60"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${pwaUpdate.checking ? 'animate-spin' : ''}`} />
+              {pwaUpdate.checking ? 'Đang kiểm tra...' : 'Kiểm tra cập nhật'}
+            </button>
+            {pwaUpdate.needRefresh && (
+              <button
+                type="button"
+                onClick={() => void applyPwaUpdate()}
+                className="inline-flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-emerald-600 px-4 text-xs font-extrabold text-white active:bg-emerald-700"
+              >
+                Cập nhật ngay
+              </button>
+            )}
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // CHẾ ĐỘ 2: TRANG CON "ĐỒNG BỘ VÀ SAO LƯU"
+  // =========================================================================
+  if (mode === 'sync_backup') {
+    return (
+      <div className="space-y-4 pb-6">
+        {onBack && (
+          <button
+            type="button"
+            onClick={onBack}
+            className="flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3.5 text-sm font-bold text-slate-700 active:bg-slate-50"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Quay lại Thêm
           </button>
         )}
-      </div>
 
-      {/* Đồng bộ 2 máy qua Google Drive */}
-      <GoogleSyncSection
-        googleClientId={settings.googleClientId}
-        onNotify={onNotify}
-      />
+        {/* Đồng bộ 2 máy qua Google Drive */}
+        <GoogleSyncSection
+          googleClientId={settings.googleClientId}
+          onNotify={onNotify}
+        />
 
-      {/* Thẻ Bảo vệ dữ liệu & Sao lưu */}
+        {/* Thẻ Bảo vệ dữ liệu & Sao lưu */}
       <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -1090,375 +1678,37 @@ export function SettingsView({
         )}
       </section>
 
-      {/* Danh mục Khách hỏi giá, Nhóm đăng bài, Nhập bù việc cũ, Kho vật tư, Bảng giá & Gói mẫu */}
-      <section className="rounded-3xl border border-slate-200 bg-white divide-y divide-slate-100 overflow-hidden shadow-xs">
-        {onOpenInquiries && (
-          <button
-            type="button"
-            onClick={onOpenInquiries}
-            className="flex min-h-[68px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
-                <MessageCircle className="h-5 w-5" />
-              </span>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="font-bold text-slate-900">Sổ khách hỏi giá</span>
-                  {inquirySummary.dueTodayCount > 0 ? (
-                    <span className="rounded-full bg-amber-600 px-2 py-0.5 text-[11px] font-extrabold text-white">
-                      {inquirySummary.dueTodayCount} đến hạn
-                    </span>
-                  ) : inquirySummary.activeCount > 0 ? (
-                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600">
-                      {inquirySummary.activeCount} đang theo
-                    </span>
-                  ) : null}
-                </div>
-                <div className="text-xs text-slate-500 truncate">
-                  Nhập nhanh khách hỏi máy/lõi, lịch nhắc 7/7/7, chốt sang việc & chống trùng SĐT
-                </div>
-              </div>
-            </div>
-            <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
-          </button>
+        {/* Modal Khôi phục 2 tab: Từ Google Drive / Từ file trên máy */}
+        {showRestoreModal && (
+          <RestoreBackupModal
+            syncEnabled={Boolean(settings.syncEnabled)}
+            folderId={settings.driveBackupFolderId}
+            folderName={settings.driveBackupFolderName}
+            onClose={() => setShowRestoreModal(false)}
+            onNotify={onNotify}
+          />
         )}
+      </div>
+    );
+  }
 
+  // =========================================================================
+  // CHẾ ĐỘ 3: TRANG CON "CÀI ĐẶT" (gom TẤT CẢ mục cài đặt rải rác vào 1 trang)
+  // =========================================================================
+  return (
+    <div className="space-y-4 pb-6">
+      {onBack && (
         <button
           type="button"
-          onClick={onOpenSocialGroups}
-          className="flex min-h-[68px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
+          onClick={onBack}
+          className="flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3.5 text-sm font-bold text-slate-700 active:bg-slate-50"
         >
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-sky-100 text-sky-700">
-              <Megaphone className="h-5 w-5" />
-            </span>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-slate-900">Nhóm đăng bài</span>
-                {socialGroupsCount > 0 && (
-                  <span className="rounded-full bg-sky-600 px-2 py-0.5 text-[11px] font-extrabold text-white">
-                    {socialGroupsCount} nhóm
-                  </span>
-                )}
-              </div>
-              <div className="text-xs text-slate-500 truncate">
-                Quản lý nhóm Zalo/Facebook, kho ảnh, ưu đãi, lịch lễ & tạo thẻ 1 chạm
-              </div>
-            </div>
-          </div>
-          <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
+          <ArrowLeft className="h-4 w-4" />
+          Quay lại Thêm
         </button>
+      )}
 
-        <button
-          type="button"
-          onClick={onOpenBackfill}
-          className="flex min-h-[68px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-indigo-100 text-indigo-700">
-              <History className="h-5 w-5" />
-            </span>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-slate-900">Nhập bù việc cũ</span>
-                {pendingBackfillCount > 0 && (
-                  <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-[11px] font-extrabold text-white">
-                    {pendingBackfillCount} chờ duyệt
-                  </span>
-                )}
-              </div>
-              <div className="text-xs text-slate-500 truncate">
-                Nạp ảnh điện thoại (EXIF), ảnh Zalo, sao kê ngân hàng → duyệt nhanh
-              </div>
-            </div>
-          </div>
-          <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenReceivables}
-          className="flex min-h-[68px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <span
-              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
-                unpaidJobsCount > 0
-                  ? 'bg-rose-100 text-rose-700'
-                  : 'bg-emerald-100 text-emerald-700'
-              }`}
-            >
-              <Wallet className="h-5 w-5" />
-            </span>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-slate-900">Chưa thu tiền</span>
-                {unpaidJobsCount > 0 ? (
-                  <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-extrabold text-white">
-                    {unpaidJobsCount}
-                  </span>
-                ) : (
-                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
-                    Thu đủ ✓
-                  </span>
-                )}
-              </div>
-              <div className="text-xs text-slate-500 truncate">
-                {receivablesSummaryMini.totalUnpaidAmount > 0
-                  ? `Còn nợ ${formatMoney(receivablesSummaryMini.totalUnpaidAmount)} • QR thu tiền & AI đọc ảnh CK`
-                  : 'Không có công nợ • Bấm để xem hoặc đọc ảnh chuyển khoản AI'}
-              </div>
-            </div>
-          </div>
-          <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenReview}
-          className="flex min-h-[68px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <span
-              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
-                urgentReviewCount > 0
-                  ? 'bg-amber-100 text-amber-700'
-                  : 'bg-emerald-100 text-emerald-700'
-              }`}
-            >
-              <ClipboardCheck className="h-5 w-5" />
-            </span>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-slate-900">Cần kiểm tra</span>
-                {urgentReviewCount > 0 ? (
-                  <span className="rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-extrabold text-white">
-                    {urgentReviewCount}
-                  </span>
-                ) : (
-                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
-                    Sạch lỗi ✓
-                  </span>
-                )}
-              </div>
-              <div className="text-xs text-slate-500 truncate">
-                {urgentReviewCount > 0
-                  ? `${urgentReviewCount} mục cần sửa ngay (trùng căn, ngày sai, thiếu thông tin...)`
-                  : 'Không có lỗi cần sửa ngay • Xem tổng Bổ sung dần'}
-              </div>
-            </div>
-          </div>
-          <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenInventory}
-          className="flex min-h-[68px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <span
-              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
-                inventorySummaryMini.negativeCount > 0
-                  ? 'bg-rose-100 text-rose-700'
-                  : inventorySummaryMini.lowOrOutCount > 0
-                    ? 'bg-amber-100 text-amber-700'
-                    : 'bg-sky-100 text-sky-700'
-              }`}
-            >
-              <Boxes className="h-5 w-5" />
-            </span>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-slate-900">Kho vật tư</span>
-                {inventorySummaryMini.lowOrOutCount > 0 && (
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold text-white ${
-                      inventorySummaryMini.negativeCount > 0 ? 'bg-rose-600' : 'bg-amber-500'
-                    }`}
-                  >
-                    {inventorySummaryMini.lowOrOutCount} sắp hết
-                  </span>
-                )}
-              </div>
-              <div className="text-xs text-slate-500 truncate">
-                Tồn {inventorySummaryMini.totalStockQty} • Giá trị{' '}
-                {formatMoney(inventorySummaryMini.totalStockValue)} • Nhập, kiểm kho & báo cáo
-              </div>
-            </div>
-          </div>
-          <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenAiSettings}
-          className="flex min-h-[68px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <span
-              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
-                settings.apiKey
-                  ? 'bg-violet-100 text-violet-700'
-                  : 'bg-slate-100 text-slate-600'
-              }`}
-            >
-              <Sparkles className="h-5 w-5" />
-            </span>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-slate-900">Trợ lý AI & Hồ sơ của tôi</span>
-                {settings.apiKey ? (
-                  <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-extrabold text-violet-800">
-                    {getCurrentMonthAiUsage().total} lượt/tháng
-                  </span>
-                ) : (
-                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
-                    Chưa cài khóa
-                  </span>
-                )}
-              </div>
-              <div className="text-xs text-slate-500 truncate">
-                Khóa Gemini miễn phí, chọn model, bật/tắt AI & Hồ sơ chủ app
-              </div>
-            </div>
-          </div>
-          <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenMachineCatalog}
-          className="flex min-h-[68px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700">
-              <Store className="h-5 w-5" />
-            </span>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-slate-900">Máy bán & Tư vấn</span>
-                {machineProductSummaryMini.active > 0 && (
-                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-extrabold text-emerald-800">
-                    {machineProductSummaryMini.active} mẫu
-                  </span>
-                )}
-              </div>
-              <div className="text-xs text-slate-500 truncate">
-                Danh mục máy bán, tư vấn 3 gợi ý, so sánh, nhập JSON/CSV & gửi báo giá
-              </div>
-            </div>
-          </div>
-          <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenReferrers}
-          className="flex min-h-[68px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
-              <Coins className="h-5 w-5" />
-            </span>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-slate-900">Người giới thiệu & Hoa hồng</span>
-                {referrerSummaryMini.unpaid > 0 && (
-                  <span className="rounded-full bg-rose-500 px-2 py-0.5 text-[10px] font-extrabold text-white">
-                    Nợ {formatMoney(referrerSummaryMini.unpaid)}
-                  </span>
-                )}
-              </div>
-              <div className="text-xs text-slate-500 truncate">
-                {referrerSummaryMini.count > 0
-                  ? `${referrerSummaryMini.count} người trong danh bạ • Theo dõi trả hoa hồng`
-                  : 'Danh bạ người giới thiệu, mức hoa hồng & thanh toán'}
-              </div>
-            </div>
-          </div>
-          <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenTemplates}
-          className="flex min-h-[64px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-sky-100 text-sky-700">
-              <MessageSquareText className="h-5 w-5" />
-            </span>
-            <div className="min-w-0">
-              <div className="font-bold text-slate-900">Tin nhắn mẫu</div>
-              <div className="text-xs text-slate-500 truncate">
-                Đang có {templateCount} mẫu • Sửa, chèn biến, xem trước & sắp xếp
-              </div>
-            </div>
-          </div>
-          <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenNotebook}
-          className="flex min-h-[64px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-violet-100 text-violet-700">
-              <BookOpen className="h-5 w-5" />
-            </span>
-            <div className="min-w-0">
-              <div className="font-bold text-slate-900">Sổ tay</div>
-              <div className="text-xs text-slate-500 truncate">
-                Đang có {notebookCount} ghi chú • Tìm không dấu & ghim lên đầu
-              </div>
-            </div>
-          </div>
-          <ChevronRight className="h-5 w-5 shrink-0 text-slate-400" />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onOpenCatalog('materials')}
-          className="flex min-h-[64px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
-        >
-          <div className="flex items-center gap-3">
-            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-sky-50 text-sky-700">
-              <Wrench className="h-5 w-5" />
-            </span>
-            <div>
-              <div className="font-bold text-slate-900">Bảng giá vật tư</div>
-              <div className="text-xs text-slate-500">
-                Đang có {materialCount} vật tư (xem, thêm, sửa giá nhập & tham khảo)
-              </div>
-            </div>
-          </div>
-          <ChevronRight className="h-5 w-5 text-slate-400" />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onOpenCatalog('packages')}
-          className="flex min-h-[64px] w-full items-center justify-between px-4 py-3 text-left active:bg-slate-50"
-        >
-          <div className="flex items-center gap-3">
-            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700">
-              <Package className="h-5 w-5" />
-            </span>
-            <div>
-              <div className="font-bold text-slate-900">Gói giá mẫu</div>
-              <div className="text-xs text-slate-500">
-                Đang có {packageCount} gói (gồm cả 3 gói thay toàn bộ cho Chủ nhà)
-              </div>
-            </div>
-          </div>
-          <ChevronRight className="h-5 w-5 text-slate-400" />
-        </button>
-      </section>
-
-      {/* Cài đặt quy tắc nhắc lõi & hoa hồng */}
+      {/* Quy tắc & Chu kỳ (gồm Lịch nhắc Sổ khách hỏi giá 7/7/7) */}
       <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs">
         <button
           type="button"
@@ -1466,21 +1716,20 @@ export function SettingsView({
           className="flex w-full items-center justify-between text-left"
         >
           <div className="flex items-center gap-3">
-            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-violet-50 text-violet-700">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-violet-50 text-violet-700">
               <SlidersHorizontal className="h-5 w-5" />
             </span>
             <div>
-              <div className="font-bold text-slate-900">Cài đặt hạn lõi, nhắc khách & hoa hồng</div>
+              <div className="text-sm font-bold text-slate-900">Quy tắc &amp; Chu kỳ</div>
               <div className="text-xs text-slate-500">
-                Thô {settings.coreMonths.loi_tho}th • CN {settings.coreMonths.cum_chuc_nang}th • RO {settings.coreMonths.loi_ro}th • Hoa hồng{' '}
-                {settings.commissionMode === 'fixed'
-                  ? formatMoney(settings.commissionFixedDefault)
-                  : `${settings.commissionPercentDefault}%`}
+                Thô {settings.coreMonths.loi_tho}th · CN {settings.coreMonths.cum_chuc_nang}th · RO{' '}
+                {settings.coreMonths.loi_ro}th · Hỏi giá {settings.inquiryFollowUp1Days ?? 7}/
+                {settings.inquiryFollowUp2Days ?? 7}/{settings.inquiryAutoCloseDays ?? 7} ngày
               </div>
             </div>
           </div>
           <ChevronDown
-            className={`h-5 w-5 text-slate-400 transition-transform ${showRulesEditor ? 'rotate-180' : ''}`}
+            className={`h-5 w-5 shrink-0 text-slate-400 transition-transform ${showRulesEditor ? 'rotate-180' : ''}`}
           />
         </button>
 
@@ -2846,44 +3095,6 @@ export function SettingsView({
           </div>
         )}
       </section>
-
-      {/* Thông tin phiên bản & Kiểm tra cập nhật cuối Cài đặt */}
-      <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs space-y-2.5 text-center">
-        <div className="text-xs font-bold text-slate-700">{APP_VERSION_LABEL}</div>
-        <div className="text-[11px] text-slate-400">
-          Cập nhật chỉ làm mới giao diện ứng dụng, tuyệt đối giữ nguyên dữ liệu IndexedDB.
-        </div>
-        <div className="flex justify-center gap-2">
-          <button
-            type="button"
-            disabled={pwaUpdate.checking}
-            onClick={handleCheckPwaUpdate}
-            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-4 text-xs font-extrabold text-slate-700 active:bg-slate-100 disabled:opacity-60"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${pwaUpdate.checking ? 'animate-spin' : ''}`} />
-            {pwaUpdate.checking ? 'Đang kiểm tra...' : 'Kiểm tra cập nhật'}
-          </button>
-          {pwaUpdate.needRefresh && (
-            <button
-              type="button"
-              onClick={() => void applyPwaUpdate()}
-              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-extrabold text-white active:bg-emerald-700"
-            >
-              Cập nhật ngay
-            </button>
-          )}
-        </div>
-      </section>
-      {/* Modal Khôi phục 2 tab: Từ Google Drive / Từ file trên máy */}
-      {showRestoreModal && (
-        <RestoreBackupModal
-          syncEnabled={Boolean(settings.syncEnabled)}
-          folderId={settings.driveBackupFolderId}
-          folderName={settings.driveBackupFolderName}
-          onClose={() => setShowRestoreModal(false)}
-          onNotify={onNotify}
-        />
-      )}
     </div>
   );
 }
