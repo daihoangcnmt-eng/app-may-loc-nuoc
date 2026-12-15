@@ -29,6 +29,9 @@ import {
   matchesApartmentSearch,
   resolveApartmentContactBundle,
 } from '../utils/apartmentActions';
+import {
+  resetApartmentFilters,
+} from '../utils/apartmentListHelper';
 import type { DueBucket } from '../utils/dueEngine';
 import { formatDateVN, ROLE_LABELS, todayISO } from '../utils/format';
 import { ApartmentFormModal } from './ApartmentFormModal';
@@ -215,7 +218,23 @@ export function ApartmentsView({
 
   const displayed = filtered.slice(0, visibleLimit);
   const hasActiveFilter =
-    roleFilter !== 'all' || tagFilter !== 'all' || onlyDue || onlyReferrer || search.trim() !== '';
+    roleFilter !== 'all' ||
+    tagFilter !== 'all' ||
+    onlyDue ||
+    onlyReferrer ||
+    sortMode !== 'due_priority' ||
+    search.trim() !== '';
+
+  function resetAllFilters() {
+    const next = resetApartmentFilters();
+    setSearch(next.search);
+    setSortMode(next.sortMode);
+    setRoleFilter(next.roleFilter);
+    setTagFilter('all');
+    setOnlyDue(next.onlyDue);
+    setOnlyReferrer(next.onlyReferrer);
+    setVisibleLimit(30);
+  }
 
   return (
     <div className="space-y-3.5 pb-6">
@@ -399,12 +418,7 @@ export function ApartmentsView({
           {hasActiveFilter && (
             <button
               type="button"
-              onClick={() => {
-                setSearch('');
-                setRoleFilter('all');
-                setOnlyDue(false);
-                setOnlyReferrer(false);
-              }}
+              onClick={resetAllFilters}
               className="min-h-11 rounded-full px-3 py-2 text-xs font-bold text-slate-500 underline"
             >
               Xóa lọc
