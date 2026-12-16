@@ -57,6 +57,58 @@ export function computeTargetResizeDimensions(
 
 export type ReceiptRecipientMode = 'chu_nha' | 'khach_thue' | 'ca_hai';
 
+export interface InitialReceiptRecipientResolution {
+  initialRecipient: ReceiptRecipientMode | null;
+  requiresRecipientSelection: boolean;
+  canDispatch: boolean;
+  defaultHidePrice: boolean;
+}
+
+/**
+ * Quyết định người nhận mặc định khi mở Phiếu dịch vụ (Chặng 7B.4 – C2):
+ * - Căn CÓ khách thuê và khác chủ nhà -> chưa chọn (`null`), khóa nút Gửi/Chép cho tới khi chủ app tự chọn
+ *   [Chủ nhà] hoặc [Khách thuê] để tránh vô tình gửi giá cho khách thuê.
+ * - Căn chỉ có chủ nhà (hoặc không có khách thuê khác chủ) -> mặc định `'chu_nha'` như cũ, gửi được ngay.
+ */
+export function resolveInitialReceiptRecipient(params: {
+  apartment?: Pick<Apartment, 'ownerContactId' | 'currentTenantContactId'>;
+  ownerContact?: Pick<Contact, 'id'>;
+  tenantContact?: Pick<Contact, 'id'>;
+}): InitialReceiptRecipientResolution {
+  const ownerId = params.ownerContact?.id || params.apartment?.ownerContactId;
+  const tenantId = params.tenantContact?.id || params.apartment?.currentTenantContactId;
+  const hasDistinctTenant = Boolean(tenantId && tenantId !== ownerId);
+
+  if (hasDistinctTenant) {
+    return {
+      initialRecipient: null,
+      requiresRecipientSelection: true,
+      canDispatch: false,
+      defaultHidePrice: false,
+    };
+  }
+  return {
+    initialRecipient: 'chu_nha',
+    requiresRecipientSelection: false,
+    canDispatch: true,
+    defaultHidePrice: false,
+  };
+}
+
+/**
+ * Tính trạng thái người nhận + cờ Ẩn giá khi chủ app bấm chọn [Chủ nhà] / [Khách thuê] / [Cả hai] (Chặng 7B.4 – C2):
+ * - Chọn Khách thuê -> tự động Ẩn giá (`hidePrice = true`).
+ * - Chọn Chủ nhà hoặc Cả hai -> hiện giá (`hidePrice = false`).
+ */
+export function computeReceiptRecipientSelectionChange(
+  mode: ReceiptRecipientMode
+): { recipientMode: ReceiptRecipientMode; hidePrice: boolean } {
+  return {
+    recipientMode: mode,
+    hidePrice: mode === 'khach_thue',
+  };
+}
+
 export interface NextDueLine {
   coreGroup: CoreGroup;
   label: string;

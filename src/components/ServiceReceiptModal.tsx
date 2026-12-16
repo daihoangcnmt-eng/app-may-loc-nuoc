@@ -24,7 +24,9 @@ import {
 import {
   buildServiceReceiptModel,
   buildServiceReceiptSummaryText,
+  computeReceiptRecipientSelectionChange,
   renderServiceReceiptImageBlob,
+  resolveInitialReceiptRecipient,
   type ReceiptRecipientMode,
 } from '../utils/serviceReceiptRenderer';
 import { newUUID } from '../utils/uuid';
@@ -37,7 +39,12 @@ interface ServiceReceiptModalProps {
 
 export function ServiceReceiptModal({ job, onClose, onNotify }: ServiceReceiptModalProps) {
   const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
-  const apartment = useLiveQuery(() => db.apartments.get(job.apartmentId), [job.apartmentId]);
+  const apartmentResult = useLiveQuery(
+    async () => (await db.apartments.get(job.apartmentId)) ?? null,
+    [job.apartmentId]
+  );
+  const apartmentLoaded = apartmentResult !== undefined;
+  const apartment = apartmentResult ?? undefined;
   const machine = useLiveQuery(
     () => (job.machineId ? db.machines.get(job.machineId) : undefined),
     [job.machineId]
@@ -67,9 +74,23 @@ export function ServiceReceiptModal({ job, onClose, onNotify }: ServiceReceiptMo
     [contacts, job.contactId]
   );
 
-  const [recipientMode, setRecipientMode] = useState<ReceiptRecipientMode>(() =>
-    apartment?.currentTenantContactId && apartment?.ownerContactId ? 'chu_nha' : 'chu_nha'
+  const initialRecipientInfo = useMemo(
+    () =>
+      resolveInitialReceiptRecipient({
+        apartment,
+        ownerContact,
+        tenantContact,
+      }),
+    [apartment, ownerContact, tenantContact]
   );
+  const [hasPickedRecipient, setHasPickedRecipient] = useState(false);
+  const [pickedRecipientMode, setPickedRecipientMode] = useState<ReceiptRecipientMode | null>(null);
+  const recipientMode: ReceiptRecipientMode | null = hasPickedRecipient
+    ? pickedRecipientMode
+    : apartmentLoaded
+      ? initialRecipientInfo.initialRecipient
+      : null;
+  const canDispatchReceipt = Boolean(apartmentLoaded && recipientMode !== null);
   const [hidePrice, setHidePrice] = useState(false);
   const [includePhotos, setIncludePhotos] = useState(true);
   const [aiComment, setAiComment] = useState('');
@@ -111,7 +132,7 @@ export function ServiceReceiptModal({ job, onClose, onNotify }: ServiceReceiptMo
         fallbackContact,
         allJobs,
         settings,
-        recipientMode,
+        recipientMode: recipientMode ?? 'chu_nha',
         hidePrice,
         aiComment,
         catalogMaterialNames: materials.map((m) => m.name),
@@ -203,6 +224,10 @@ export function ServiceReceiptModal({ job, onClose, onNotify }: ServiceReceiptMo
   }
 
   async function handleShareReceiptFile() {
+    if (!canDispatchReceipt || !recipientMode) {
+      onNotify('Vui lòng chọn gửi cho Chủ nhà hay Khách thuê trước khi gửi phiếu.');
+      return;
+    }
     if (!rendered) {
       onNotify('Đang tạo ảnh phiếu, chờ 1 giây nhé...');
       return;
@@ -247,6 +272,10 @@ export function ServiceReceiptModal({ job, onClose, onNotify }: ServiceReceiptMo
   }
 
   async function handleCopyAndOpenZalo() {
+    if (!canDispatchReceipt || !recipientMode) {
+      onNotify('Vui lòng chọn gửi cho Chủ nhà hay Khách thuê trước khi chép/mở Zalo.');
+      return;
+    }
     const gate = await trySendWithinLimit({
       limit: settings.dailyBatchMessageLimit,
       skipIncrement: receiptSentCountedRef.current,
@@ -312,6 +341,11 @@ export function ServiceReceiptModal({ job, onClose, onNotify }: ServiceReceiptMo
         <div className="rounded-2xl border border-slate-200 bg-white p-3 space-y-3">
           <div>
             <p className="mb-1.5 text-xs font-bold text-slate-700">Gửi cho ai?</p>
+            {apartmentLoaded && recipientMode === null && (
+              <p className="mb-2 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-900">
+                Căn này có Khách thuê — chọn Chủ nhà hoặc Khách thuê trước khi gửi để tránh lộ giá.
+              </p>
+            )}
             <div className="grid grid-cols-3 gap-1.5">
               {(
                 [
@@ -324,17 +358,17 @@ export function ServiceReceiptModal({ job, onClose, onNotify }: ServiceReceiptMo
                   key={mode}
                   type="button"
                   onClick={() => {
-                    setRecipientMode(mode);
-                    if (mode === 'khach_thue' && ownerContact) {
-                      setHidePrice(true);
-                    } else if (mode === 'chu_nha') {
-                      setHidePrice(false);
-                    }
+                    const next = computeReceiptRecipientSelectionChange(mode);
+                    setHasPickedRecipient(true);
+                    setPickedRecipientMode(next.recipientMode);
+                    setHidePrice(next.hidePrice);
                   }}
-                  className={`rounded-xl px-2 py-2 text-xs font-extrabold transition ${
+                  className={`flex min-h-11 items-center justify-center rounded-xl px-2 py-2 text-xs font-extrabold transition ${
                     recipientMode === mode
                       ? 'bg-sky-600 text-white'
-                      : 'bg-slate-100 text-slate-700'
+                      : recipientMode === null
+                        ? 'border border-amber-300 bg-amber-50 text-amber-900'
+                        : 'bg-slate-100 text-slate-700'
                   }`}
                 >
                   {label}
@@ -420,7 +454,7 @@ export function ServiceReceiptModal({ job, onClose, onNotify }: ServiceReceiptMo
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
-            disabled={!rendered}
+            disabled={!rendered || !canDispatchReceipt}
             onClick={handleShareReceiptFile}
             className="flex min-h-12 items-center justify-center gap-1.5 whitespace-nowrap rounded-2xl bg-sky-600 px-3 text-sm font-extrabold text-white active:bg-sky-700 disabled:opacity-50"
           >
@@ -429,8 +463,9 @@ export function ServiceReceiptModal({ job, onClose, onNotify }: ServiceReceiptMo
           </button>
           <button
             type="button"
+            disabled={!canDispatchReceipt}
             onClick={handleCopyAndOpenZalo}
-            className="flex min-h-12 items-center justify-center gap-1.5 whitespace-nowrap rounded-2xl bg-blue-50 px-3 text-sm font-bold text-blue-700 active:bg-blue-100"
+            className="flex min-h-12 items-center justify-center gap-1.5 whitespace-nowrap rounded-2xl bg-blue-50 px-3 text-sm font-bold text-blue-700 active:bg-blue-100 disabled:opacity-50"
           >
             <Copy className="h-4 w-4 shrink-0" />
             Chép chữ &amp; mở Zalo
