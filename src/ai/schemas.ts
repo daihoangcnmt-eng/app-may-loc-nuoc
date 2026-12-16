@@ -628,6 +628,8 @@ export interface CustomerChatReplySuggestion {
   text: string;
   /** Các mức giá trong câu trả lời không khớp bảng giá/Máy bán (tô vàng cảnh báo!) */
   unverifiedPrices: number[];
+  /** Chặng 7B.4 (C1): các SĐT / tên khách khác đã bị hậu kiểm tự lọc khỏi câu trả lời */
+  removedPrivacyItems?: string[];
 }
 
 export interface CustomerChatAnalysisResult {
@@ -808,6 +810,58 @@ export function matchCustomerFromChat(params: {
   return { contact: matchedContact, apartment: matchedApt };
 }
 
+/**
+ * Hậu kiểm câu trả lời gợi ý của AI Đọc tin khách (Chặng 7B.4 – C1):
+ * - Gỡ mọi SĐT VN không thuộc chính người đang nhắn hoặc SĐT chủ shop.
+ * - Gỡ mọi tên khách KHÁC có trong danh bạ (tránh rò thông tin khách khác sang tin nhắn trả lời).
+ */
+export function sanitizeCustomerChatReplyPrivacy(params: {
+  text: string;
+  allowedPhones: string[];
+  forbiddenOtherNames: string[];
+}): { cleaned: string; removedPrivacyItems: string[] } {
+  let out = (params.text || '').trim();
+  const removedPrivacyItems: string[] = [];
+  const allowedPhones = new Set(
+    params.allowedPhones.map((p) => normalizePhoneVN(p)).filter((p) => p.length >= 9)
+  );
+
+  // 1. Quét mọi SĐT VN 9–11 số: chỉ giữ lại SĐT của chính người đang nhắn hoặc chủ shop
+  out = out.replace(/(?:\+84|0)(?:[\s.-]?\d){8,10}/g, (match) => {
+    const norm = normalizePhoneVN(match);
+    if (norm.length >= 9 && norm.length <= 11 && !allowedPhones.has(norm)) {
+      removedPrivacyItems.push(`phone:${norm}`);
+      return '';
+    }
+    return match;
+  });
+
+  // 2. Quét tên khách khác trong danh bạ (dài nhất trước, dùng biên chữ Unicode cho tiếng Việt)
+  const uniqueNames = Array.from(
+    new Set(
+      params.forbiddenOtherNames
+        .map((n) => n.trim())
+        .filter((n) => n.length >= 4)
+    )
+  ).sort((a, b) => b.length - a.length);
+
+  for (const name of uniqueNames) {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(^|[^\\p{L}\\p{N}])(${escaped})(?=$|[^\\p{L}\\p{N}])`, 'giu');
+    if (re.test(out)) {
+      removedPrivacyItems.push(`customer:${name}`);
+      out = out.replace(re, '$1khách hàng');
+    }
+  }
+
+  out = out
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\s+([,.;!?])/g, '$1')
+    .trim();
+
+  return { cleaned: out, removedPrivacyItems };
+}
+
 export function validateAndEnrichCustomerChatJSON(
   raw: unknown,
   context: {
@@ -816,6 +870,7 @@ export function validateAndEnrichCustomerChatJSON(
     materials: Material[];
     packages: ServicePackage[];
     machineProducts: MachineProduct[];
+    shopPhone?: string;
   }
 ): CustomerChatAnalysisResult {
   if (!raw || typeof raw !== 'object') {
@@ -850,20 +905,55 @@ export function validateAndEnrichCustomerChatJSON(
     apartments: context.apartments,
   });
 
+  const allowedPhones = [
+    phoneClean,
+    contact?.phone || '',
+    context.shopPhone || '',
+  ].filter(Boolean);
+
+  const allowedNamesNorm = [
+    customerName || '',
+    contact?.name || '',
+    contact?.zaloName || '',
+  ]
+    .map((n) => stripVietnameseAccents(n.trim()))
+    .filter(Boolean);
+
+  const forbiddenOtherNames: string[] = [];
+  for (const c of context.contacts) {
+    if (c.deleted) continue;
+    if (contact && c.id === contact.id) continue;
+    for (const candidate of [c.name, c.zaloName]) {
+      const trimmed = (candidate || '').trim();
+      if (trimmed.length < 4) continue;
+      const norm = stripVietnameseAccents(trimmed);
+      if (!norm) continue;
+      // Không chặn nếu tên trùng hoặc nằm trong tên chính người đang nhắn
+      if (allowedNamesNorm.some((a) => a === norm || a.includes(norm))) continue;
+      forbiddenOtherNames.push(trimmed);
+    }
+  }
+
   const rawReplies = Array.isArray(obj.replies) ? obj.replies : [];
   const replies: CustomerChatReplySuggestion[] = rawReplies
     .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
     .map((r) => {
-      const text = String(r.text || '').trim();
-      const unverifiedPrices = findUnverifiedPricesInReply(text, {
+      const rawText = String(r.text || '').trim();
+      const sanitized = sanitizeCustomerChatReplyPrivacy({
+        text: rawText,
+        allowedPhones,
+        forbiddenOtherNames,
+      });
+      const unverifiedPrices = findUnverifiedPricesInReply(sanitized.cleaned, {
         materials: context.materials,
         packages: context.packages,
         machineProducts: context.machineProducts,
       });
       return {
         label: String(r.label || 'Gợi ý trả lời').trim(),
-        text,
+        text: sanitized.cleaned,
         unverifiedPrices,
+        removedPrivacyItems: sanitized.removedPrivacyItems,
       };
     })
     .filter((r) => Boolean(r.text))

@@ -795,6 +795,7 @@ export async function runCustomerChatReaderAI(params: {
       materials,
       packages,
       machineProducts,
+      shopPhone: settings.businessProfile?.phone,
     });
     // Làm sạch các câu trả lời gợi ý qua textClean (giữ nguyên link)
     parsed.replies = parsed.replies.map((r) => ({

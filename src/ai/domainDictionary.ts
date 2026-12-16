@@ -81,7 +81,9 @@ export function buildDomainDictionarySlice(
     }
   }
 
-  // Dự án / tòa nhà & khách quen (cho nhập liệu nhanh & đọc tin khách)
+  // Dự án / tòa nhà (cho nhập liệu nhanh & đọc tin khách).
+  // Chặng 7B.4 (C1): KHÔNG gửi danh sách tên/SĐT khách hàng hay mã căn trong sổ cho `customer_chat_reader`
+  // vì `matchCustomerFromChat` khớp hoàn toàn cục bộ trong app sau khi AI trích xuất tin nhắn.
   if (feature === 'voice_quick_entry' || feature === 'customer_chat_reader') {
     const projects = Array.from(
       new Set((input.apartments ?? []).filter((a) => !a.deleted && a.project).map((a) => a.project.trim()))
@@ -90,20 +92,22 @@ export function buildDomainDictionarySlice(
       parts.push(`DỰ ÁN / TÒA NHÀ HAY LÀM: ${projects.join(', ')}`);
     }
 
-    const sampleUnits = (input.apartments ?? [])
-      .filter((a) => !a.deleted && (a.normalizedUnitCode || a.unitCode))
-      .slice(0, 30)
-      .map((a) => `${a.normalizedUnitCode || a.unitCode} (${a.project})`);
-    if (sampleUnits.length) {
-      parts.push(`MỘT SỐ MÃ CĂN TRONG SỔ: ${sampleUnits.join(', ')}`);
-    }
+    if (feature === 'voice_quick_entry') {
+      const sampleUnits = (input.apartments ?? [])
+        .filter((a) => !a.deleted && (a.normalizedUnitCode || a.unitCode))
+        .slice(0, 30)
+        .map((a) => `${a.normalizedUnitCode || a.unitCode} (${a.project})`);
+      if (sampleUnits.length) {
+        parts.push(`MỘT SỐ MÃ CĂN TRONG SỔ: ${sampleUnits.join(', ')}`);
+      }
 
-    const sampleContacts = (input.contacts ?? [])
-      .filter((c) => !c.deleted && c.name)
-      .slice(0, 30)
-      .map((c) => `${c.name}${c.phone ? ` (${c.phone})` : ''}`);
-    if (sampleContacts.length) {
-      parts.push(`MỘT SỐ KHÁCH HÀNG: ${sampleContacts.join(', ')}`);
+      const sampleContacts = (input.contacts ?? [])
+        .filter((c) => !c.deleted && c.name)
+        .slice(0, 30)
+        .map((c) => `${c.name}${c.phone ? ` (${c.phone})` : ''}`);
+      if (sampleContacts.length) {
+        parts.push(`MỘT SỐ KHÁCH HÀNG: ${sampleContacts.join(', ')}`);
+      }
     }
 
     parts.push(`NGUỒN KHÁCH HỢP LỆ: ${Object.entries(SOURCE_LABELS).map(([k, v]) => `${k}=${v}`).join(', ')}`);

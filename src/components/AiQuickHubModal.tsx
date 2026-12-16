@@ -1503,6 +1503,11 @@ export function AiQuickHubModal({
                           </span>
                         )}
                       </div>
+                      {(rep.removedPrivacyItems?.length ?? 0) > 0 && (
+                        <div className="rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-900">
+                          Đã tự lọc thông tin khách khác (SĐT/tên) khỏi gợi ý — kiểm tra lại trước khi gửi.
+                        </div>
+                      )}
                       <p className="whitespace-pre-wrap text-xs leading-relaxed text-slate-800">
                         {rep.text}
                       </p>
