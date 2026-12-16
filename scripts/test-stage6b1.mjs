@@ -718,7 +718,7 @@ console.log('\n=== 5. Bảo vệ đồng bộ khác phiên bản & merge không 
     localDeviceName: 'Máy A',
     remoteSnapshots: [
       {
-        schemaVersion: CURRENT_SYNC_SCHEMA_VERSION,
+        schemaVersion: CURRENT_SYNC_SCHEMA_VERSION - 1, // máy bản cũ hơn chưa có futureFeatureField
         deviceId: 'dev-B',
         deviceName: 'Máy B',
         exportedAt: '2026-12-12T09:05:00Z',

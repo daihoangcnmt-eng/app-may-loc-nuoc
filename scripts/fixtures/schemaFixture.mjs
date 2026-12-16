@@ -5,7 +5,7 @@
  */
 export const SCHEMA_FIXTURE = {
   dexieVersion: 16,
-  syncSchemaVersion: 7,
+  syncSchemaVersion: 8,
   syncedTables: [
     'apartments',
     'machines',

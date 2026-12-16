@@ -531,6 +531,8 @@ console.log('\n=== 4. ĐỒNG BỘ 2 MÁY, SAO LƯU JSON & XUẤT EXCEL KHÔNG M
     remoteDeviceName: 'Máy 2 (cũ)',
     localDeviceName: 'Máy 1 (6F)',
     lastSyncedAt: '2026-12-16T08:30:00Z',
+    localSchemaVersion: CURRENT_SYNC_SCHEMA_VERSION,
+    remoteSchemaVersion: CURRENT_SYNC_SCHEMA_VERSION - 1,
   });
   const mergedJob = mergedRes.mergedRows.find((j) => j.id === 'job-sync-6f');
   check(

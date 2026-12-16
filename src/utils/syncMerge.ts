@@ -18,8 +18,8 @@ import { migrateJobLegacyTdsFields } from './tdsEngine.ts';
 import type { SyncTablesDataset } from './uuidMigration.ts';
 import { slugText } from './reviewEngine.ts';
 
-/** Phiên bản cấu trúc file đồng bộ Google Drive hiện tại (Chặng 6E-1 nâng lên 7 do thêm bảng inquiries & Dexie v16) */
-export const CURRENT_SYNC_SCHEMA_VERSION = 7;
+/** Phiên bản cấu trúc file đồng bộ Google Drive hiện tại (Chặng 7B.1 nâng lên 8: chỉ giữ trường vắng mặt khi bản thắng từ schema cũ hơn, tránh hồi sinh trường đã xóa trắng) */
+export const CURRENT_SYNC_SCHEMA_VERSION = 8;
 
 export interface SharedAppSettings {
   coreMonths: AppSettings['coreMonths'];
@@ -451,6 +451,8 @@ export function mergeTableLWW<T extends { id: string } & SyncMeta>(params: {
   localDeviceName: string;
   lastSyncedAt?: string;
   preserveLocalBlob?: boolean;
+  localSchemaVersion?: number;
+  remoteSchemaVersion?: number;
 }): {
   mergedRows: T[];
   toWriteLocally: T[];
@@ -466,6 +468,8 @@ export function mergeTableLWW<T extends { id: string } & SyncMeta>(params: {
     lastSyncedAt,
     preserveLocalBlob,
   } = params;
+  const localSchemaVersion = params.localSchemaVersion ?? CURRENT_SYNC_SCHEMA_VERSION;
+  const remoteSchemaVersion = params.remoteSchemaVersion ?? CURRENT_SYNC_SCHEMA_VERSION;
 
   const lastSyncMs = parseUtcMs(lastSyncedAt);
   const localMap = new Map<string, T>(localRows.map((r) => [r.id, r]));
@@ -537,9 +541,19 @@ export function mergeTableLWW<T extends { id: string } & SyncMeta>(params: {
 
     const winner = remoteWins ? remote : local;
     const loser = remoteWins ? local : remote;
-    let nextRecord = mergeRecordPreserveAbsentFields(
-      winner as unknown as Record<string, unknown>,
-      loser as unknown as Record<string, unknown>
+    const winnerSchemaVersion = remoteWins ? remoteSchemaVersion : localSchemaVersion;
+    const loserSchemaVersion = remoteWins ? localSchemaVersion : remoteSchemaVersion;
+
+    // Chặng 7B.1 (A1): chỉ giữ trường vắng mặt từ bên thua khi bản thắng đến từ máy schema CŨ hơn
+    // (bảo vệ trường mới ở máy bản mới). Khi 2 máy cùng phiên bản (hoặc bản thắng mới hơn),
+    // tôn trọng việc xóa trắng trường (undefined / vắng key sau JSON) để không hồi sinh giá trị cũ.
+    let nextRecord = (
+      winnerSchemaVersion < loserSchemaVersion
+        ? mergeRecordPreserveAbsentFields(
+            winner as unknown as Record<string, unknown>,
+            loser as unknown as Record<string, unknown>
+          )
+        : { ...(winner as unknown as Record<string, unknown>) }
     ) as unknown as T;
 
     // Riêng bảng `jobs`: gộp lịch sử các lần thu `payments` theo `id` từng lần (KHÔNG ghi đè cả mảng!)
@@ -684,8 +698,10 @@ export function mergeAllRemoteSnapshots(params: {
   localDeviceName: string;
   remoteSnapshots: DeviceSyncSnapshot[];
   lastSyncedAt?: string;
+  localSchemaVersion?: number;
 }): FullMergeResult {
   const { localSettings, localDeviceName, remoteSnapshots, lastSyncedAt } = params;
+  const localSchemaVersion = params.localSchemaVersion ?? CURRENT_SYNC_SCHEMA_VERSION;
 
   let currentDataset: SyncTablesDataset = {
     apartments: [...params.localDataset.apartments],
@@ -764,6 +780,7 @@ export function mergeAllRemoteSnapshots(params: {
 
   for (const snap of sortedSnaps) {
     if (!snap?.tables) continue;
+    const remoteSchemaVersion = typeof snap.schemaVersion === 'number' ? snap.schemaVersion : 1;
 
     for (const key of tableKeys) {
       const remoteList = (snap.tables[key] ?? []) as Array<{ id: string } & SyncMeta>;
@@ -777,6 +794,8 @@ export function mergeAllRemoteSnapshots(params: {
         localDeviceName,
         lastSyncedAt,
         preserveLocalBlob: key === 'jobPhotos' || key === 'socialAssets',
+        localSchemaVersion,
+        remoteSchemaVersion,
       });
 
       (currentDataset as unknown as Record<string, unknown>)[key] = res.mergedRows;
