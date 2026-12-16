@@ -414,11 +414,20 @@ export function computeJobStockDeltaMovements(params: {
     (m) => !m.deleted && m.jobId === job.id
   );
 
-  // Tính tổng đã xuất ròng cho việc này (xuat - hoan)
+  // Tính tổng đã xuất ròng cho việc này (xuat - hoan) & đơn giá vốn lúc xuất gốc (Chặng 7B.3 – B7)
   const deductedByMat = new Map<string, number>();
+  const exportCostStatsByMat = new Map<string, { totalQty: number; totalValue: number }>();
   for (const m of activeJobMovements) {
     if (m.type === 'xuat') {
-      deductedByMat.set(m.materialId, (deductedByMat.get(m.materialId) ?? 0) + Math.abs(m.quantity));
+      const q = Math.abs(m.quantity);
+      deductedByMat.set(m.materialId, (deductedByMat.get(m.materialId) ?? 0) + q);
+      const uc = Math.max(0, Number(m.unitCost) || 0);
+      if (q > 0 && uc > 0) {
+        const cur = exportCostStatsByMat.get(m.materialId) ?? { totalQty: 0, totalValue: 0 };
+        cur.totalQty += q;
+        cur.totalValue += q * uc;
+        exportCostStatsByMat.set(m.materialId, cur);
+      }
     } else if (m.type === 'hoan') {
       deductedByMat.set(m.materialId, (deductedByMat.get(m.materialId) ?? 0) - Math.abs(m.quantity));
     }
@@ -494,12 +503,17 @@ export function computeJobStockDeltaMovements(params: {
           : job.status !== 'da_xong'
             ? 'chuyển trạng thái khỏi Đã xong'
             : 'giảm số lượng vật tư';
+      const origExport = exportCostStatsByMat.get(materialId);
+      const refundUnitCost =
+        origExport && origExport.totalQty > 0
+          ? Math.round(origExport.totalValue / origExport.totalQty)
+          : unitCost;
       movementsToAdd.push({
         id: newUUID(),
         materialId,
         type: 'hoan',
         quantity: Math.abs(diff),
-        unitCost,
+        unitCost: refundUnitCost,
         date: todayISO,
         jobId: job.id,
         note: `Hoàn kho do ${reason}${labelSuffix}`,
