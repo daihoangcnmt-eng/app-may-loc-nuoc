@@ -315,18 +315,25 @@ export function getJobPaidAmount(
   return 0;
 }
 
+/**
+ * Số tiền khách đã đặt cọc / trả trước cho việc CHƯA hoàn thành (không bao gồm Đã xong & Hủy).
+ * Chặng 7B.3 (B3): dùng để hiển thị "Đã cọc X đ", KHÔNG tính là công nợ.
+ */
+export function getJobDepositAmount(
+  job: Pick<Job, 'paymentStatus' | 'status' | 'collectedAmount' | 'paidAmount' | 'payments'>
+): number {
+  if (job.status === 'da_xong' || job.status === 'huy') return 0;
+  return getJobPaidAmount(job);
+}
+
 /** Số tiền CÒN CHƯA THU (công nợ khách) của 1 công việc (NGUỒN TÍNH DUY NHẤT) */
 export function getJobRemainingDebt(
   job: Pick<Job, 'paymentStatus' | 'status' | 'collectedAmount' | 'paidAmount' | 'payments'>
 ): number {
-  if (job.status === 'huy') return 0;
+  // Chặng 7B.3 (B3): CHỈ việc Đã xong mới có công nợ. Tiền cọc của việc Hẹn/Đợi phản hồi... KHÔNG tính là nợ!
+  if (job.status !== 'da_xong') return 0;
   const total = Math.max(0, Math.round(Number(job.collectedAmount) || 0));
   if (total <= 0) return 0; // Việc 0đ (bảo hành, miễn phí) KHÔNG BAO GIỜ tính công nợ
-
-  const effStatus = getEffectivePaymentStatus(job);
-  // Chỉ tính nợ cho việc Đã xong hoặc việc đã chủ động có thanh toán một phần
-  const hasPartialHistory = effStatus === 'thu_mot_phan';
-  if (job.status !== 'da_xong' && !hasPartialHistory) return 0;
 
   return Math.max(0, total - getJobPaidAmount(job));
 }
@@ -571,6 +578,62 @@ export function findJobsWithDuplicatePayments(params: {
       duplicateGroups,
       activePaymentCount: active.length,
       rawPaidTotal: getJobRawPaidTotal(job),
+    });
+  }
+
+  results.sort((a, b) =>
+    (b.job.executionDate || b.job.scheduledDate || b.job.contactDate || '').localeCompare(
+      a.job.executionDate || a.job.scheduledDate || a.job.contactDate || ''
+    )
+  );
+  return results;
+}
+
+export interface CancelledJobWithPaidMoneyItem {
+  job: Job;
+  apartment?: Apartment;
+  contact?: Contact;
+  paidAmount: number;
+}
+
+/**
+ * Quét CHỈ ĐỌC các việc đã Hủy (`status === 'huy'`) nhưng có ghi nhận tiền đã thu/cọc (Chặng 7B.3 – B3).
+ * Có thể cần hoàn cọc cho khách — không tự sửa dữ liệu, chỉ liệt kê để chủ app mở việc xử lý.
+ */
+export function findCancelledJobsWithPaidMoney(params: {
+  jobs: Job[];
+  apartments: Apartment[];
+  contacts: Contact[];
+}): CancelledJobWithPaidMoneyItem[] {
+  const aptMap = new Map(params.apartments.filter((a) => !a.deleted).map((a) => [a.id, a]));
+  const ctMap = new Map(params.contacts.filter((c) => !c.deleted).map((c) => [c.id, c]));
+  const results: CancelledJobWithPaidMoneyItem[] = [];
+
+  for (const job of params.jobs) {
+    if (job.deleted || job.status !== 'huy') continue;
+    let recordedPaid = 0;
+    if (Array.isArray(job.payments)) {
+      recordedPaid = getActivePaymentEntries(job).reduce(
+        (sum, p) => sum + Math.max(0, Math.round(Number(p.amount) || 0)),
+        0
+      );
+    } else if (job.paymentStatus === 'thu_mot_phan') {
+      recordedPaid = Math.max(0, Math.round(Number(job.paidAmount) || 0));
+    } else if (
+      job.paymentStatus === 'da_thu_tien_mat' ||
+      job.paymentStatus === 'da_chuyen_khoan'
+    ) {
+      recordedPaid = Math.max(0, Math.round(Number(job.collectedAmount) || 0));
+    } else if ((job.paidAmount || 0) > 0) {
+      recordedPaid = Math.max(0, Math.round(Number(job.paidAmount) || 0));
+    }
+
+    if (recordedPaid <= 0) continue;
+    results.push({
+      job,
+      apartment: aptMap.get(job.apartmentId),
+      contact: ctMap.get(job.contactId),
+      paidAmount: recordedPaid,
     });
   }
 

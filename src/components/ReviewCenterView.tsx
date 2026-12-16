@@ -37,7 +37,10 @@ import {
   todayISO,
 } from '../utils/format';
 import { computeInventorySnapshot } from '../utils/inventoryEngine';
-import { findJobsWithDuplicatePayments } from '../utils/paymentEngine';
+import {
+  findCancelledJobsWithPaidMoney,
+  findJobsWithDuplicatePayments,
+} from '../utils/paymentEngine';
 import { findJobsWithPaidCommissionNotDone } from '../utils/statsEngine';
 import {
   cleanResolvedReviewFlags,
@@ -152,12 +155,18 @@ export function ReviewCenterView({
     [jobs, apartments, contacts, referrers]
   );
 
+  const cancelledPaidJobs = useMemo(
+    () => findCancelledJobsWithPaidMoney({ jobs, apartments, contacts }),
+    [jobs, apartments, contacts]
+  );
+
   const totalUrgentWithStock =
     summary.urgentTotalCount +
     negativeStockItems.length +
     missingDealerMachineProducts.length +
     duplicatePaymentJobs.length +
-    paidCommissionNotDoneJobs.length;
+    paidCommissionNotDoneJobs.length +
+    cancelledPaidJobs.length;
 
   const aptById = useMemo(() => new Map(apartments.map((a) => [a.id, a])), [apartments]);
   const contactById = useMemo(() => new Map(contacts.map((c) => [c.id, c])), [contacts]);
@@ -1160,6 +1169,87 @@ export function ReviewCenterView({
                           </div>
                           <div className="text-[11px] text-slate-600">
                             Trạng thái việc: <strong>{STATUS_LABELS[item.job.status]}</strong>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onOpenQuickJob({ jobId: item.job.id })}
+                          className="flex min-h-11 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl bg-sky-600 px-3 text-xs font-extrabold text-white active:bg-sky-700"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          Mở việc
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Mục kiểm tra chỉ đọc: Việc Hủy nhưng có tiền đã thu (Chặng 7B.3 – B3) */}
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+            <button
+              type="button"
+              onClick={() =>
+                setOpenCategories((prev) => ({
+                  ...prev,
+                  viec_huy_co_tien: !prev.viec_huy_co_tien,
+                }))
+              }
+              className="flex w-full items-center justify-between gap-2 px-3.5 py-3 text-left active:bg-slate-50"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-extrabold text-slate-900">
+                    Việc Hủy nhưng có tiền đã thu
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold ${
+                      cancelledPaidJobs.length === 0
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-rose-100 text-rose-800'
+                    }`}
+                  >
+                    {cancelledPaidJobs.length}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-500 line-clamp-1">
+                  Chỉ đọc — có thể cần hoàn cọc cho khách, mở việc để kiểm tra
+                </p>
+              </div>
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${
+                  openCategories.viec_huy_co_tien ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {openCategories.viec_huy_co_tien && (
+              <div className="border-t border-slate-100 bg-slate-50/70 p-3 space-y-2">
+                {cancelledPaidJobs.length === 0 ? (
+                  <div className="py-2 text-center text-xs font-semibold text-emerald-700">
+                    Không có việc Hủy nào đang còn tiền đã thu ✓
+                  </div>
+                ) : (
+                  cancelledPaidJobs.map((item) => {
+                    const unitLabel =
+                      item.apartment?.normalizedUnitCode ||
+                      item.apartment?.unitCode ||
+                      item.apartment?.detailAddress ||
+                      'Chưa có mã căn';
+                    return (
+                      <div
+                        key={item.job.id}
+                        className="flex items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-white p-3"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-sm font-extrabold text-slate-900">
+                            {unitLabel}
+                            {item.contact?.name ? ` • ${item.contact.name}` : ''}
+                          </div>
+                          <div className="mt-0.5 text-xs font-semibold text-rose-700">
+                            Đã thu / cọc: {formatMoney(item.paidAmount)} (có thể cần hoàn cọc)
                           </div>
                         </div>
                         <button

@@ -77,6 +77,7 @@ import {
 } from '../utils/scheduler';
 import { normalizePhoneVN } from '../utils/zalo';
 import { isBackupReminderDue } from '../utils/driveBackupLogic';
+import { getJobDepositAmount } from '../utils/paymentEngine';
 import {
   getMachinesNeedingFunctionalCheck,
   getMachinesNeedingRoCheck,
@@ -631,6 +632,7 @@ export function TodayView({
       apt?.normalizedUnitCode || apt?.unitCode || apt?.detailAddress || apt?.project || 'Chưa rõ căn';
     const serviceText =
       job.serviceTypes.map((s) => SERVICE_LABELS[s]).join(', ') || 'Thay lõi lọc';
+    const depositAmount = getJobDepositAmount(job);
 
     return (
       <div
@@ -658,6 +660,7 @@ export function TodayView({
               : job.quotedPrice
                 ? ` · Báo giá ${formatMoney(job.quotedPrice)}`
                 : ''}
+            {depositAmount > 0 ? ` · Đã cọc ${formatMoney(depositAmount)}` : ''}
           </p>
         </button>
 

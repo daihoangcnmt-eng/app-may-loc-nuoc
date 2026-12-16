@@ -2482,6 +2482,13 @@ export function QuickJobForm({
               <span>
                 Giá dự kiến, Nguồn &amp; Người giới thiệu
                 {collectedNum > 0 ? ` (${formatMoney(collectedNum)})` : ''}
+                {(() => {
+                  const dep = getActivePaymentEntries({ payments: paymentEntries }).reduce(
+                    (s, p) => s + (p.amount || 0),
+                    0
+                  );
+                  return dep > 0 ? ` · Đã cọc ${formatMoney(dep)}` : '';
+                })()}
               </span>
               <ChevronDown
                 className={`h-4 w-4 text-slate-400 transition-transform ${
@@ -2901,14 +2908,22 @@ export function QuickJobForm({
                 setPayDraftNote('');
               };
 
+              const isDoneStatus = status === 'da_xong';
+              const isCancelledStatus = status === 'huy';
               return (
                 <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-3 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800">
                       <Wallet className="h-4 w-4 text-emerald-600" />
-                      {isZero ? '0đ — không công nợ' : PAYMENT_STATUS_LABELS[derivedPay.paymentStatus]}
+                      {isZero
+                        ? '0đ — không công nợ'
+                        : !isDoneStatus && !isCancelledStatus && derivedPay.paidAmount > 0
+                          ? `Đã cọc ${formatMoney(derivedPay.paidAmount)} (chưa tính nợ)`
+                          : !isDoneStatus
+                            ? 'Chưa làm xong — chưa tính công nợ'
+                            : PAYMENT_STATUS_LABELS[derivedPay.paymentStatus]}
                     </span>
-                    {!isZero && remainingDebt > 0 && (
+                    {!isZero && remainingDebt > 0 && !isCancelledStatus && (
                       <button
                         type="button"
                         onClick={() => setShowQrModal(true)}
@@ -2956,15 +2971,32 @@ export function QuickJobForm({
 
                       <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs">
                         <div>
-                          <span className="text-slate-500">Đã thu: </span>
+                          <span className="text-slate-500">
+                            {isDoneStatus ? 'Đã thu: ' : 'Đã cọc: '}
+                          </span>
                           <strong className="text-emerald-700">
                             {formatMoney(derivedPay.paidAmount)}
                           </strong>
                           <span className="mx-1.5 text-slate-300">|</span>
-                          <span className="text-slate-500">Còn nợ: </span>
-                          <strong className={remainingDebt > 0 ? 'text-rose-600' : 'text-slate-700'}>
-                            {formatMoney(remainingDebt)}
-                          </strong>
+                          {isDoneStatus ? (
+                            <>
+                              <span className="text-slate-500">Còn nợ: </span>
+                              <strong className={remainingDebt > 0 ? 'text-rose-600' : 'text-slate-700'}>
+                                {formatMoney(remainingDebt)}
+                              </strong>
+                            </>
+                          ) : (
+                            <>
+                              <span className="text-slate-500">Nợ: </span>
+                              <strong className="text-slate-700">0đ</strong>
+                              {remainingDebt > 0 && !isCancelledStatus && (
+                                <span className="text-slate-500">
+                                  {' '}
+                                  (còn {formatMoney(remainingDebt)} khi xong)
+                                </span>
+                              )}
+                            </>
+                          )}
                         </div>
                         <button
                           type="button"
