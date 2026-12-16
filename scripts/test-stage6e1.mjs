@@ -284,15 +284,35 @@ console.log('\n=== 3. SOẠN TIN OFFLINE THEO GIÁ APP, CHỐNG TRÙNG SĐT, CH�
     `dupInq=${dupInq.kind}, dupCust=${dupCust.kind === 'existing_customer' ? dupCust.message : dupCust.kind}`
   );
 
-  // Chốt (khách mới giữ nguyên nguồn/nhóm 6D/giá app; và ca trùng mã căn tự gắn vào căn cũ!)
+  // Chốt (khách mới giữ nguyên nguồn/nhóm 6D/giá app; Chặng 7B.3 B2: khác dự án KHÔNG ghép nhầm, cùng dự án trả ứng viên xác nhận & giữ nguyên tên người hỏi giá)
   const convNew = buildConvertInquiryToJobPrefill({
     inquiry: inq,
     apartments: [existingApt],
     contacts: [existingCt],
     machineProducts: [prod],
   });
-  const convDupUnit = buildConvertInquiryToJobPrefill({
-    inquiry: { ...inq, id: 'inq-dup-unit', phone: undefined, phoneNormalized: undefined, unitCodeHint: 'a2 2308' },
+  const convDupUnitSameProj = buildConvertInquiryToJobPrefill({
+    inquiry: {
+      ...inq,
+      id: 'inq-dup-unit',
+      phone: undefined,
+      phoneNormalized: undefined,
+      areaOrBuilding: 'Rivana',
+      unitCodeHint: 'a2 2308',
+    },
+    apartments: [existingApt],
+    contacts: [existingCt],
+    machineProducts: [prod],
+  });
+  const convDupUnitDiffProj = buildConvertInquiryToJobPrefill({
+    inquiry: {
+      ...inq,
+      id: 'inq-dup-unit-diff-proj',
+      phone: undefined,
+      phoneNormalized: undefined,
+      areaOrBuilding: 'Opal Skyline',
+      unitCodeHint: 'a2 2308',
+    },
     apartments: [existingApt],
     contacts: [existingCt],
     machineProducts: [prod],
@@ -304,14 +324,17 @@ console.log('\n=== 3. SOẠN TIN OFFLINE THEO GIÁ APP, CHỐNG TRÙNG SĐT, CH�
   );
   const rejectedRec = applyInquiryRejected(inq, 'gia_cao', 'Thích dòng rẻ hơn', '2026-12-16');
   check(
-    'Chốt giữ đúng nguồn nhóm 6D, máy bán, giá app & kiểm tra trùng mã căn; Từ chối lưu đúng lý do',
+    'Chốt giữ đúng nguồn nhóm 6D, máy bán, giá app & kiểm tra trùng mã căn theo dự án; Từ chối lưu đúng lý do',
     !convNew.existingApartment &&
       convNew.prefill.soldMachineProductId === prod.id &&
       convNew.prefill.collectedAmount === 5_400_000 &&
       convNew.prefill.newSourceGroupId === 'grp-1' &&
       convNew.prefill.newSourceGroupName === 'Cư dân Opal' &&
-      convDupUnit.existingApartment?.id === existingApt.id &&
-      Boolean(convDupUnit.duplicateUnitWarning) &&
+      !convDupUnitDiffProj.existingApartment &&
+      !convDupUnitDiffProj.unitConflictCandidate &&
+      convDupUnitSameProj.unitConflictCandidate?.apartment.id === existingApt.id &&
+      convDupUnitSameProj.prefill.newCustomerName === inq.customerName &&
+      Boolean(convDupUnitSameProj.duplicateUnitWarning) &&
       convertedRec.status === 'da_chot' &&
       convertedRec.convertedJobId === 'job-new-1' &&
       rejectedRec.status === 'tu_choi' &&
