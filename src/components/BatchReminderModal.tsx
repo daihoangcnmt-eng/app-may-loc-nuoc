@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertTriangle,
@@ -15,7 +15,7 @@ import {
 import { db } from '../db/database';
 import { DEFAULT_SETTINGS } from '../data/defaultCatalog';
 import type { Material, MessageTemplate, ServicePackage } from '../types/models';
-import { recordBatchMessageSentInDb } from '../utils/batchLimitDb';
+import { trySendWithinLimit } from '../utils/batchLimitDb';
 import {
   computeDailyBatchSendStatus,
   getTodayDateISOVN,
@@ -78,6 +78,7 @@ export function BatchReminderModal({
   const [addingPhone, setAddingPhone] = useState(false);
   const [phoneInput, setPhoneInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const countedForIndexRef = useRef<number | null>(null);
 
   const current = snapshot[index];
   const isFinished = index >= snapshot.length;
@@ -111,7 +112,41 @@ export function BatchReminderModal({
   });
   const showAndroidSharePrimary = !hasPhone && canNativeShare();
 
+  async function ensureBatchLimitForCurrent(): Promise<{
+    allowed: boolean;
+    limitJustReached: boolean;
+    limit: number;
+  }> {
+    if (countedForIndexRef.current === index) {
+      return {
+        allowed: true,
+        limitJustReached: batchLimitStatus.isLimitReached,
+        limit: batchLimitStatus.limit,
+      };
+    }
+    const res = await trySendWithinLimit({ limit: settings.dailyBatchMessageLimit });
+    if (!res.allowed) {
+      onNotify(
+        res.message ||
+          `Đã đạt giới hạn gửi tin hôm nay (${res.status.usedToday}/${res.status.limit} tin trên cả 2 máy).`
+      );
+      return {
+        allowed: false,
+        limitJustReached: true,
+        limit: res.status.limit,
+      };
+    }
+    countedForIndexRef.current = index;
+    return {
+      allowed: true,
+      limitJustReached: res.status.isLimitReached,
+      limit: res.status.limit,
+    };
+  }
+
   async function handleOpenChatWithPhone() {
+    const check = await ensureBatchLimitForCurrent();
+    if (!check.allowed) return;
     await openZaloChatWithPhone({
       phone: normalizedPhone,
       message,
@@ -122,6 +157,8 @@ export function BatchReminderModal({
 
   async function handleCopyKeywordAndOpenZalo() {
     if (!current) return;
+    const check = await ensureBatchLimitForCurrent();
+    if (!check.allowed) return;
     await copyKeywordAndOpenZalo({
       contact: activeContact,
       apartment: current.apartment,
@@ -132,11 +169,15 @@ export function BatchReminderModal({
   }
 
   async function handleCopy() {
+    const check = await ensureBatchLimitForCurrent();
+    if (!check.allowed) return;
     const ok = await copyToClipboard(cleanMessageText(message));
     onNotify(ok ? 'Đã chép tin nhắn!' : 'Không thể chép tin nhắn.');
   }
 
   async function handleShare() {
+    const check = await ensureBatchLimitForCurrent();
+    if (!check.allowed) return;
     const cleaned = cleanMessageText(message);
     const ok = await shareMessageNative(cleaned);
     if (!ok) {
@@ -164,21 +205,16 @@ export function BatchReminderModal({
 
   async function handleMarkAndNext() {
     if (!current || busy) return;
-    if (batchLimitStatus.isLimitReached) {
-      onNotify(
-        `Đã đạt giới hạn gửi hàng loạt hôm nay (${batchLimitStatus.usedToday}/${batchLimitStatus.limit} tin trên cả 2 máy). Dừng tại đây để bảo vệ tài khoản Zalo!`
-      );
-      return;
-    }
     setBusy(true);
     try {
+      const check = await ensureBatchLimitForCurrent();
+      if (!check.allowed) return;
       await markReminderSent(current);
-      const nextStatus = await recordBatchMessageSentInDb(settings.dailyBatchMessageLimit);
       setRemindedCount((c) => c + 1);
       setIndex((i) => i + 1);
-      if (nextStatus.isLimitReached) {
+      if (check.limitJustReached) {
         onNotify(
-          `Đã đạt giới hạn ${nextStatus.limit} tin hàng loạt hôm nay (tính chung cả 2 máy) — tạm dừng gửi tiếp.`
+          `Đã đạt giới hạn ${check.limit} tin hôm nay (tính chung cả 2 máy) — tạm dừng gửi tiếp.`
         );
       }
     } finally {
@@ -228,7 +264,7 @@ export function BatchReminderModal({
 
       {/* Nội dung */}
       <main className="mx-auto flex w-full max-w-md flex-1 flex-col overflow-y-auto px-4 py-4">
-        {!isFinished && batchLimitStatus.isLimitReached ? (
+        {!isFinished && batchLimitStatus.isLimitReached && countedForIndexRef.current !== index ? (
           <div className="my-auto rounded-3xl border-2 border-amber-400 bg-amber-50 p-6 text-center shadow-sm space-y-4">
             <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
               <AlertTriangle className="h-8 w-8" />

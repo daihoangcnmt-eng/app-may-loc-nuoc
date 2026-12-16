@@ -1820,10 +1820,10 @@ export function TodayView({
               messageTarget.inquiry
                 ? async () => {
                     const targetInq = messageTarget.inquiry!;
-                    const res = await markInquiryRemindedInDb(targetInq.id);
+                    const res = await markInquiryRemindedInDb(targetInq.id, { recordBatch: false });
                     setWaitingReturnInquiry(res.updated ?? targetInq);
                     onNotify(
-                      `Đã ghi nhận nhắc lần ${res.updated?.remindCount ?? targetInq.remindCount + 1}/2 (hôm nay ${res.batchSentToday}/${res.batchLimit} tin).`
+                      `Đã ghi nhận nhắc lần ${res.updated?.remindCount ?? targetInq.remindCount}/2 (hôm nay ${res.batchSentToday}/${res.batchLimit} tin).`
                     );
                   }
                 : undefined

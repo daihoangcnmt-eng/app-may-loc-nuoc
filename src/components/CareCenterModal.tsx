@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertTriangle,
@@ -14,7 +14,7 @@ import {
 import { db, notifyLocalDataMutated } from '../db/database';
 import { DEFAULT_SETTINGS } from '../data/defaultCatalog';
 import { getAiAvailability, runCareMessageComposerAI } from '../ai/aiActions';
-import { recordBatchMessageSentInDb } from '../utils/batchLimitDb';
+import { trySendWithinLimit } from '../utils/batchLimitDb';
 import {
   computeDailyBatchSendStatus,
   getTodayDateISOVN,
@@ -110,6 +110,7 @@ export function CareCenterModal({ onClose, onNotify }: CareCenterModalProps) {
   const [batchQueue, setBatchQueue] = useState<CareQueueItem[] | null>(null);
   const [batchIdx, setBatchIdx] = useState(0);
   const [batchSentCount, setBatchSentCount] = useState(0);
+  const countedBatchItemIdRef = useRef<string | null>(null);
 
   const aiAvail = getAiAvailability(settings, 'care_message_composer');
   const thankYouEnabled = settings.thankYouFollowUpEnabled !== false;
@@ -273,7 +274,9 @@ export function CareCenterModal({ onClose, onNotify }: CareCenterModalProps) {
       <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2.5">
         {/* Chế độ gửi hàng loạt lần lượt từng khách */}
         {batchQueue ? (
-          batchCurrent && batchLimitStatus.isLimitReached ? (
+          batchCurrent &&
+          batchLimitStatus.isLimitReached &&
+          countedBatchItemIdRef.current !== batchCurrent.id ? (
             <div className="rounded-3xl border-2 border-amber-400 bg-amber-50 p-5 text-center space-y-3">
               <AlertTriangle className="mx-auto h-9 w-9 text-amber-600" />
               <p className="text-base font-extrabold text-amber-950">
@@ -343,6 +346,16 @@ export function CareCenterModal({ onClose, onNotify }: CareCenterModalProps) {
                 <button
                   type="button"
                   onClick={async () => {
+                    const alreadyCounted = countedBatchItemIdRef.current === batchCurrent.id;
+                    const gate = await trySendWithinLimit({
+                      limit: settings.dailyBatchMessageLimit,
+                      skipIncrement: alreadyCounted,
+                    });
+                    if (!gate.allowed) {
+                      onNotify(gate.message || 'Đã đạt giới hạn gửi tin hôm nay.');
+                      return;
+                    }
+                    countedBatchItemIdRef.current = batchCurrent.id;
                     const msg = customMessages[batchCurrent.id] ?? batchCurrent.defaultMessage;
                     const phone = normalizePhoneVN(batchCurrent.contact?.phone);
                     if (phone.length >= 9) {
@@ -365,16 +378,21 @@ export function CareCenterModal({ onClose, onNotify }: CareCenterModalProps) {
                 <button
                   type="button"
                   onClick={async () => {
-                    if (batchLimitStatus.isLimitReached) {
-                      onNotify(`Đã đạt giới hạn ${batchLimitStatus.limit} tin hôm nay (cả 2 máy).`);
+                    const alreadyCounted = countedBatchItemIdRef.current === batchCurrent.id;
+                    const gate = await trySendWithinLimit({
+                      limit: settings.dailyBatchMessageLimit,
+                      skipIncrement: alreadyCounted,
+                    });
+                    if (!gate.allowed) {
+                      onNotify(gate.message || 'Đã đạt giới hạn gửi tin hôm nay.');
                       return;
                     }
                     await markItemDone(batchCurrent, { fromBatch: true });
-                    const nextSt = await recordBatchMessageSentInDb(settings.dailyBatchMessageLimit);
+                    countedBatchItemIdRef.current = null;
                     setBatchSentCount((c) => c + 1);
                     setBatchIdx((i) => i + 1);
-                    if (nextSt.isLimitReached) {
-                      onNotify(`Đã đạt giới hạn ${nextSt.limit} tin hàng loạt hôm nay (cả 2 máy).`);
+                    if (gate.status.isLimitReached) {
+                      onNotify(`Đã đạt giới hạn ${gate.status.limit} tin hôm nay (cả 2 máy).`);
                     }
                   }}
                   className="flex items-center justify-center gap-1.5 rounded-2xl bg-emerald-600 py-3 text-xs font-extrabold text-white active:bg-emerald-700"
@@ -497,7 +515,7 @@ export function CareCenterModal({ onClose, onNotify }: CareCenterModalProps) {
           onMessageDispatched={
             activeSheet.item.category === 'hoi_gia_chua_mua' && activeSheet.item.inquiry
               ? async () => {
-                  await markItemDone(activeSheet.item);
+                  await markItemDone(activeSheet.item, { fromBatch: true });
                 }
               : undefined
           }

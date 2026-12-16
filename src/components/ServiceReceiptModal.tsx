@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   CheckCircle2,
@@ -15,6 +15,7 @@ import { db } from '../db/database';
 import { DEFAULT_SETTINGS } from '../data/defaultCatalog';
 import { getAiAvailability, runReceiptCommentAI } from '../ai/aiActions';
 import type { Job } from '../types/models';
+import { trySendWithinLimit } from '../utils/batchLimitDb';
 import {
   copyKeywordAndOpenZalo,
   copyToClipboard,
@@ -85,6 +86,7 @@ export function ServiceReceiptModal({ job, onClose, onNotify }: ServiceReceiptMo
   const [rendering, setRendering] = useState(false);
   const [savingPhoto, setSavingPhoto] = useState(false);
   const [savedToHistory, setSavedToHistory] = useState(false);
+  const receiptSentCountedRef = useRef(false);
 
   const beforeAfterPhotos = useMemo(() => {
     const before = jobPhotos.find((p) => p.category === 'truoc' && p.blob);
@@ -205,6 +207,15 @@ export function ServiceReceiptModal({ job, onClose, onNotify }: ServiceReceiptMo
       onNotify('Đang tạo ảnh phiếu, chờ 1 giây nhé...');
       return;
     }
+    const gate = await trySendWithinLimit({
+      limit: settings.dailyBatchMessageLimit,
+      skipIncrement: receiptSentCountedRef.current,
+    });
+    if (!gate.allowed) {
+      onNotify(gate.message || 'Đã đạt giới hạn gửi tin hôm nay.');
+      return;
+    }
+    receiptSentCountedRef.current = true;
     const summaryText = buildServiceReceiptSummaryText(model);
     const nav = navigator as Navigator & { canShare?: (d?: ShareData) => boolean };
     if (
@@ -236,6 +247,15 @@ export function ServiceReceiptModal({ job, onClose, onNotify }: ServiceReceiptMo
   }
 
   async function handleCopyAndOpenZalo() {
+    const gate = await trySendWithinLimit({
+      limit: settings.dailyBatchMessageLimit,
+      skipIncrement: receiptSentCountedRef.current,
+    });
+    if (!gate.allowed) {
+      onNotify(gate.message || 'Đã đạt giới hạn gửi tin hôm nay.');
+      return;
+    }
+    receiptSentCountedRef.current = true;
     const targetContact =
       recipientMode === 'khach_thue'
         ? tenantContact ?? fallbackContact

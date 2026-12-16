@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Check,
@@ -36,6 +36,11 @@ import {
   renderTemplateString,
   shareMessageNative,
 } from '../utils/messaging';
+import { trySendWithinLimit } from '../utils/batchLimitDb';
+import {
+  computeDailyBatchSendStatus,
+  getTodayDateISOVN,
+} from '../utils/batchLimitEngine';
 import { sortMessageTemplates } from '../utils/templatesNotebookLogic';
 import {
   buildZaloAutoKeyword,
@@ -83,6 +88,23 @@ export function MessageSheet({
   onNotify,
 }: MessageSheetProps) {
   const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
+  const todayVN = getTodayDateISOVN();
+  const todayBatchRows =
+    useLiveQuery(
+      () => db.dailyBatchSendCounts.where('dateISO').equals(todayVN).toArray(),
+      [todayVN]
+    ) ?? [];
+  const batchLimitStatus = useMemo(
+    () =>
+      computeDailyBatchSendStatus({
+        counts: todayBatchRows,
+        dateISO: todayVN,
+        limit: settings.dailyBatchMessageLimit,
+      }),
+    [todayBatchRows, todayVN, settings.dailyBatchMessageLimit]
+  );
+  // Mỗi phiên mở MessageSheet cho 1 khách chỉ cộng tối đa 1 lượt vào giới hạn ngày (không đếm 2 lần)
+  const sentCountedInSheetRef = useRef(false);
 
   const baseContact = dueItem?.contact ?? directContact;
   const liveContact = useLiveQuery(
@@ -248,7 +270,21 @@ export function MessageSheet({
     onNotify(`Đã lưu SĐT ${cleaned} — chuyển sang mở thẳng chat Zalo!`);
   }
 
+  async function checkAndConsumeDailyLimit(): Promise<boolean> {
+    const gate = await trySendWithinLimit({
+      limit: settings.dailyBatchMessageLimit,
+      skipIncrement: sentCountedInSheetRef.current,
+    });
+    if (!gate.allowed) {
+      onNotify(gate.message || 'Đã đạt giới hạn gửi tin hôm nay.');
+      return false;
+    }
+    sentCountedInSheetRef.current = true;
+    return true;
+  }
+
   async function handleOpenChatWithPhone() {
+    if (!(await checkAndConsumeDailyLimit())) return;
     await openZaloChatWithPhone({
       phone: normalizedPhone,
       message,
@@ -259,6 +295,7 @@ export function MessageSheet({
   }
 
   async function handleCopyKeywordAndOpenZalo() {
+    if (!(await checkAndConsumeDailyLimit())) return;
     await copyKeywordAndOpenZalo({
       contact: activeContact,
       apartment: activeApartment,
@@ -270,11 +307,13 @@ export function MessageSheet({
   }
 
   async function handleCopyMessage() {
+    if (!(await checkAndConsumeDailyLimit())) return;
     const ok = await copyToClipboard(cleanMessageText(message));
     onNotify(ok ? 'Đã chép tin nhắn — dán vào Zalo gửi khách!' : 'Không thể sao chép tin nhắn.');
   }
 
   async function handleShare() {
+    if (!(await checkAndConsumeDailyLimit())) return;
     const cleaned = cleanMessageText(message);
     const ok = await shareMessageNative(cleaned);
     if (!ok) {
@@ -308,6 +347,14 @@ export function MessageSheet({
               {dueItem
                 ? `${dueItem.apartment.normalizedUnitCode || dueItem.apartment.unitCode || dueItem.apartment.detailAddress} (${dueItem.apartment.project}) • ${ROLE_LABELS[dueItem.effectiveRole]} • ${CORE_GROUP_LABELS[dueItem.coreGroup]} (${formatOverdueLabel(dueItem)})`
                 : titleSubtitle || ''}
+            </p>
+            <p
+              className={`mt-1 text-[11px] font-bold ${
+                batchLimitStatus.isLimitReached ? 'text-rose-600' : 'text-slate-500'
+              }`}
+            >
+              Hôm nay: {batchLimitStatus.usedToday}/{batchLimitStatus.limit} tin (2 máy)
+              {batchLimitStatus.isLimitReached ? ' — Đã đạt giới hạn hôm nay' : ''}
             </p>
           </div>
           <button

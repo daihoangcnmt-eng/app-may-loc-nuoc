@@ -1,7 +1,10 @@
 import { db, runWithRemoteSyncContext } from '../db/database';
 import { DEFAULT_SETTINGS } from '../data/defaultCatalog';
 import type { Inquiry, InquiryRejectReason } from '../types/models';
-import { recordBatchMessageSentInDb } from './batchLimitDb';
+import {
+  getTodayBatchSendStatusFromDb,
+  trySendWithinLimit,
+} from './batchLimitDb';
 import { todayISO } from './format';
 import {
   applyInquiryAutoClose,
@@ -34,30 +37,42 @@ export async function markInquiryRemindedInDb(
   updated?: Inquiry;
   batchSentToday: number;
   batchLimit: number;
+  blockedByLimit?: boolean;
+  message?: string;
 }> {
   const [existing, settings] = await Promise.all([
     db.inquiries.get(inquiryId),
     db.settings.get('main'),
   ]);
   const effSettings = settings ?? DEFAULT_SETTINGS;
+
+  // Chặng 7B.4 (B4): kiểm tra giới hạn tin/ngày TRƯỚC khi ghi nhận nếu gọi độc lập (recordBatch !== false)
+  let batchStatus = await getTodayBatchSendStatusFromDb(effSettings.dailyBatchMessageLimit);
+  if (options?.recordBatch !== false) {
+    const gate = await trySendWithinLimit({ limit: effSettings.dailyBatchMessageLimit });
+    if (!gate.allowed) {
+      return {
+        updated: existing,
+        batchSentToday: gate.status.usedToday,
+        batchLimit: gate.status.limit,
+        blockedByLimit: true,
+        message: gate.message,
+      };
+    }
+    batchStatus = gate.status;
+  }
+
   const today = todayISO();
   let updated: Inquiry | undefined;
   if (existing && !existing.deleted) {
     updated = applyInquiryReminded(existing, today, effSettings);
     await db.inquiries.put(updated);
   }
-  if (options?.recordBatch === false) {
-    return {
-      updated,
-      batchSentToday: 0,
-      batchLimit: effSettings.dailyBatchMessageLimit ?? 20,
-    };
-  }
-  const batchStatus = await recordBatchMessageSentInDb(effSettings.dailyBatchMessageLimit);
   return {
     updated,
     batchSentToday: batchStatus.usedToday,
     batchLimit: batchStatus.limit,
+    blockedByLimit: false,
   };
 }
 

@@ -617,10 +617,10 @@ export function InquiriesView({
             packages={packages}
             materials={materials}
             onMessageDispatched={async () => {
-              const res = await markInquiryRemindedInDb(inq.id);
+              const res = await markInquiryRemindedInDb(inq.id, { recordBatch: false });
               setWaitingReturnFromZalo(res.updated ?? inq);
               onNotify(
-                `Đã ghi nhận nhắc lần ${res.updated?.remindCount ?? inq.remindCount + 1}/2 (hôm nay ${res.batchSentToday}/${res.batchLimit} tin).`
+                `Đã ghi nhận nhắc lần ${res.updated?.remindCount ?? inq.remindCount}/2 (hôm nay ${res.batchSentToday}/${res.batchLimit} tin).`
               );
             }}
             onClose={() => setMessageTarget(null)}
