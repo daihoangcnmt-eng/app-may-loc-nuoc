@@ -108,6 +108,7 @@ export interface QuickJobPrefill {
   apartmentId?: string;
   machineId?: string;
   contactId?: string;
+  candidateDuplicateApartmentId?: string;
   coreGroup?: 'loi_tho' | 'cum_chuc_nang' | 'loi_ro';
   coreGroups?: Array<'loi_tho' | 'cum_chuc_nang' | 'loi_ro'>;
   status?: Job['status'];

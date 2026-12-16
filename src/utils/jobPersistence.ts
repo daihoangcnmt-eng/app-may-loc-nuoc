@@ -35,10 +35,26 @@ export interface NewApartmentPayload {
   model: string;
 }
 
+export interface AttachNewContactToExistingAptPayload {
+  name: string;
+  phone?: string;
+  zaloName?: string;
+  role: ContactRole;
+  source: CustomerSource;
+  sourceGroupId?: string;
+  sourceGroupName?: string;
+  referrerId?: string;
+}
+
 export interface SaveQuickJobAtomicallyParams {
   aptMode: 'existing' | 'new';
   /** Thông tin tạo căn mới (chỉ dùng khi aptMode === 'new') */
   newApartment?: NewApartmentPayload;
+  /**
+   * Khi chốt khách hỏi giá vào 1 căn có sẵn nhưng người hỏi giá khác chủ/khách hiện tại (Chặng 7B.3 – B2):
+   * tạo Contact mới đúng vai (Chủ nhà / Khách thuê) và cập nhật ownerContactId/currentTenantContactId + occupancyHistory của căn.
+   */
+  attachNewContactToExistingApt?: AttachNewContactToExistingAptPayload;
   /** Thông tin đầu vào chuẩn cho buildQuickJobRecord */
   recordParams: Omit<BuildQuickJobRecordParams, 'existingJob' | 'soldMachineCreatedId'> & {
     existingJob?: Job;
@@ -82,6 +98,7 @@ export async function saveQuickJobAtomically(
   const {
     aptMode,
     newApartment,
+    attachNewContactToExistingApt,
     recordParams,
     soldProduct,
     convertInquiryId,
@@ -118,18 +135,11 @@ export async function saveQuickJobAtomically(
       let finalRole: ContactRole = 'chu_nha';
 
       if (aptMode === 'new' && newApartment) {
+        // Chặng 7B.3 (B2): Khi aptMode === 'new' (khác dự án hoặc người dùng chọn [Tạo căn mới]),
+        // LUÔN tạo căn mới + giữ nguyên tên/SĐT người hỏi giá, KHÔNG âm thầm nuốt vào căn cũ!
         const cleanPhone = normalizePhoneVN(newApartment.phone) || undefined;
         const cleanUnit = newApartment.unitCode.trim();
         const normUnit = normalizeUnitCode(cleanUnit);
-        let existingDupApt: Apartment | undefined;
-        if (normUnit) {
-          const allApts = await db.apartments.filter((a) => !a.deleted).toArray();
-          existingDupApt = allApts.find(
-            (a) =>
-              (a.normalizedUnitCode && normalizeUnitCode(a.normalizedUnitCode) === normUnit) ||
-              (a.unitCode && normalizeUnitCode(a.unitCode) === normUnit)
-          );
-        }
 
         contactId = newUUID();
         finalContactName =
@@ -137,106 +147,68 @@ export async function saveQuickJobAtomically(
         finalContactPhone = cleanPhone;
         finalRole = newApartment.role;
 
-        if (existingDupApt && convertInquiryId) {
-          aptId = existingDupApt.id;
-          const existingCtId =
-            existingDupApt.currentTenantContactId || existingDupApt.ownerContactId;
-          if (existingCtId) {
-            contactId = existingCtId;
-            const existingCt = await db.contacts.get(existingCtId);
-            if (existingCt) {
-              finalContactName = existingCt.name;
-              finalContactPhone = existingCt.phone;
-              finalRole = existingCt.role;
-            }
-          } else {
-            const newCt: Contact = {
-              id: contactId,
-              name: finalContactName,
-              phone: cleanPhone,
-              zaloName:
-                newApartment.zaloName.trim() ||
-                (newApartment.source.includes('zalo') ? finalContactName : undefined),
-              source: newApartment.source,
-              sourceGroupId: newApartment.sourceGroupId || undefined,
-              sourceGroupName: newApartment.sourceGroupName || undefined,
+        const newCt: Contact = {
+          id: contactId,
+          name: finalContactName,
+          phone: cleanPhone,
+          zaloName:
+            newApartment.zaloName.trim() ||
+            (newApartment.source.includes('zalo') ? finalContactName : undefined),
+          source: newApartment.source,
+          sourceGroupId: newApartment.sourceGroupId || undefined,
+          sourceGroupName: newApartment.sourceGroupName || undefined,
+          role: newApartment.role,
+          referrerId: newApartment.referrerId || undefined,
+          createdAt: nowISO,
+          updatedAt: nowISO,
+        };
+
+        aptId = newUUID();
+        const newApt: Apartment = {
+          id: aptId,
+          project: newApartment.project.trim() || 'Nhà riêng',
+          unitCode: cleanUnit,
+          normalizedUnitCode: normUnit,
+          detailAddress: newApartment.detailAddress.trim() || cleanUnit,
+          ownerContactId: newApartment.role === 'chu_nha' ? contactId : undefined,
+          currentTenantContactId: newApartment.role === 'khach_thue' ? contactId : undefined,
+          occupancyHistory: [
+            {
+              contactId,
               role: newApartment.role,
-              referrerId: newApartment.referrerId || undefined,
-              createdAt: nowISO,
-              updatedAt: nowISO,
-            };
-            await db.contacts.put(newCt);
-          }
-          const aptMacs = await db.machines
-            .where('apartmentId')
-            .equals(aptId)
-            .filter((m) => !m.deleted)
-            .toArray();
-          machineId = aptMacs[0]?.id ?? '';
-        } else {
-          const newCt: Contact = {
-            id: contactId,
-            name: finalContactName,
-            phone: cleanPhone,
-            zaloName:
-              newApartment.zaloName.trim() ||
-              (newApartment.source.includes('zalo') ? finalContactName : undefined),
-            source: newApartment.source,
-            sourceGroupId: newApartment.sourceGroupId || undefined,
-            sourceGroupName: newApartment.sourceGroupName || undefined,
-            role: newApartment.role,
-            referrerId: newApartment.referrerId || undefined,
-            createdAt: nowISO,
-            updatedAt: nowISO,
-          };
+              fromDate: recordParams.contactDate,
+              isCurrent: true,
+            },
+          ],
+          defaultReferrerId: newApartment.referrerId || undefined,
+          createdAt: nowISO,
+          updatedAt: nowISO,
+        };
 
-          aptId = newUUID();
-          const newApt: Apartment = {
-            id: aptId,
-            project: newApartment.project.trim() || 'Nhà riêng',
-            unitCode: cleanUnit,
-            normalizedUnitCode: normUnit,
-            detailAddress: newApartment.detailAddress.trim() || cleanUnit,
-            ownerContactId: newApartment.role === 'chu_nha' ? contactId : undefined,
-            currentTenantContactId: newApartment.role === 'khach_thue' ? contactId : undefined,
-            occupancyHistory: [
-              {
-                contactId,
-                role: newApartment.role,
-                fromDate: recordParams.contactDate,
-                isCurrent: true,
-              },
-            ],
-            defaultReferrerId: newApartment.referrerId || undefined,
-            createdAt: nowISO,
-            updatedAt: nowISO,
-          };
+        machineId = newUUID();
+        const newMac: Machine = {
+          id: machineId,
+          apartmentId: aptId,
+          brand: newApartment.brand.trim() || 'Chưa rõ hãng',
+          model: newApartment.model.trim(),
+          purchaseDate: recordParams.serviceTypes.includes('lap_dat')
+            ? {
+                isoDate:
+                  recordParams.status === 'da_xong'
+                    ? recordParams.executionDate
+                    : recordParams.contactDate,
+                precision: 'exact',
+              }
+            : undefined,
+          createdAt: nowISO,
+          updatedAt: nowISO,
+        };
 
-          machineId = newUUID();
-          const newMac: Machine = {
-            id: machineId,
-            apartmentId: aptId,
-            brand: newApartment.brand.trim() || 'Chưa rõ hãng',
-            model: newApartment.model.trim(),
-            purchaseDate: recordParams.serviceTypes.includes('lap_dat')
-              ? {
-                  isoDate:
-                    recordParams.status === 'da_xong'
-                      ? recordParams.executionDate
-                      : recordParams.contactDate,
-                  precision: 'exact',
-                }
-              : undefined,
-            createdAt: nowISO,
-            updatedAt: nowISO,
-          };
-
-          await db.contacts.put(newCt);
-          await db.apartments.put(newApt);
-          await db.machines.put(newMac);
-        }
+        await db.contacts.put(newCt);
+        await db.apartments.put(newApt);
+        await db.machines.put(newMac);
       } else {
-        // Căn có sẵn: đảm bảo có máy mặc định & lưu người giới thiệu mặc định nếu lần đầu chọn
+        // Căn có sẵn: đảm bảo có máy mặc định, gắn người hỏi giá mới nếu chọn [Dùng căn này] với khách khác, & lưu NGT mặc định
         const [selectedApt, activeContact] = await Promise.all([
           aptId ? db.apartments.get(aptId) : Promise.resolve(undefined),
           contactId ? db.contacts.get(contactId) : Promise.resolve(undefined),
@@ -244,6 +216,60 @@ export async function saveQuickJobAtomically(
         finalContactName = activeContact?.name || '';
         finalContactPhone = activeContact?.phone;
         finalRole = activeContact?.role || 'chu_nha';
+
+        if (attachNewContactToExistingApt && aptId && selectedApt) {
+          const cleanPhone = normalizePhoneVN(attachNewContactToExistingApt.phone) || undefined;
+          const newCtId = newUUID();
+          const newCtName =
+            attachNewContactToExistingApt.name.trim() ||
+            attachNewContactToExistingApt.zaloName?.trim() ||
+            'Khách mới';
+          const chosenRole: ContactRole = attachNewContactToExistingApt.role;
+          const newCt: Contact = {
+            id: newCtId,
+            name: newCtName,
+            phone: cleanPhone,
+            zaloName:
+              attachNewContactToExistingApt.zaloName?.trim() ||
+              (attachNewContactToExistingApt.source.includes('zalo') ? newCtName : undefined),
+            source: attachNewContactToExistingApt.source,
+            sourceGroupId: attachNewContactToExistingApt.sourceGroupId || undefined,
+            sourceGroupName: attachNewContactToExistingApt.sourceGroupName || undefined,
+            role: chosenRole,
+            referrerId: attachNewContactToExistingApt.referrerId || recordParams.referrerId || undefined,
+            createdAt: nowISO,
+            updatedAt: nowISO,
+          };
+          await db.contacts.put(newCt);
+
+          const history = (selectedApt.occupancyHistory ?? []).map((h) =>
+            h.isCurrent && h.role === chosenRole
+              ? { ...h, isCurrent: false, toDate: recordParams.contactDate || today }
+              : { ...h }
+          );
+          history.push({
+            contactId: newCtId,
+            role: chosenRole,
+            fromDate: recordParams.contactDate || today,
+            isCurrent: true,
+          });
+
+          const aptPatch: Partial<Apartment> = {
+            occupancyHistory: history,
+            updatedAt: nowISO,
+          };
+          if (chosenRole === 'chu_nha') {
+            aptPatch.ownerContactId = newCtId;
+          } else if (chosenRole === 'khach_thue') {
+            aptPatch.currentTenantContactId = newCtId;
+          }
+          await db.apartments.update(aptId, aptPatch);
+
+          contactId = newCtId;
+          finalContactName = newCtName;
+          finalContactPhone = cleanPhone;
+          finalRole = chosenRole;
+        }
 
         if (!machineId && aptId) {
           machineId = newUUID();
@@ -257,7 +283,7 @@ export async function saveQuickJobAtomically(
           });
         }
         if (recordParams.referrerId) {
-          if (contactId && activeContact && !activeContact.referrerId) {
+          if (contactId && (!activeContact || !activeContact.referrerId)) {
             await db.contacts.update(contactId, {
               referrerId: recordParams.referrerId,
               updatedAt: nowISO,

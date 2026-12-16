@@ -56,6 +56,7 @@ import { normalizeUnitCode } from '../utils/unitCode';
 import { buildZaloAutoKeyword, normalizePhoneVN } from '../utils/zalo';
 import { getLocalDeviceId, newUUID } from '../utils/uuid';
 import { getSessionShowCostProfit, toggleSessionShowCostProfit } from '../utils/jobCostVisibility';
+import { findMatchingApartmentByUnitAndProject } from '../utils/inquiryEngine';
 import { saveQuickJobAtomically } from '../utils/jobPersistence';
 import {
   CORE_GROUP_LABELS,
@@ -248,6 +249,16 @@ export function QuickJobForm({
   const [newRole, setNewRole] = useState<ContactRole>('chua_ro');
   const [newBrand, setNewBrand] = useState('');
   const [newModel, setNewModel] = useState('');
+  // Chặng 7B.3 (B2): Xác nhận khi trùng mã căn cùng dự án & chọn vai trò người hỏi giá khi dùng căn có sẵn
+  const [dismissedDupUnitAptIds, setDismissedDupUnitAptIds] = useState<string[]>([]);
+  const [pendingInquirerForExistingApt, setPendingInquirerForExistingApt] = useState<{
+    name: string;
+    phone?: string;
+    zaloName?: string;
+  } | null>(null);
+  const [existingAptInquirerRole, setExistingAptInquirerRole] = useState<
+    'chu_nha' | 'khach_thue' | 'keep_existing'
+  >('khach_thue');
 
   // Thông tin việc
   const [serviceTypes, setServiceTypes] = useState<ServiceType[]>(
@@ -1055,6 +1066,12 @@ export function QuickJobForm({
       onNotify('Hãy nhập ít nhất tên khách hoặc mã căn / địa chỉ.');
       return;
     }
+    if (aptMode === 'new' && duplicateUnitCandidate) {
+      onNotify(
+        `Căn ${duplicateUnitCandidate.normalizedUnitCode || duplicateUnitCandidate.unitCode} đã có trong sổ — hãy chọn [Dùng căn này] hoặc [Tạo căn mới].`
+      );
+      return;
+    }
 
     setSaving(true);
     try {
@@ -1083,9 +1100,26 @@ export function QuickJobForm({
           ? selectedApt?.normalizedUnitCode || selectedApt?.unitCode || selectedApt?.project
           : newUnitCode.trim() || newProject.trim()) || '';
 
+      const attachNewContactToExistingApt =
+        aptMode === 'existing' &&
+        pendingInquirerForExistingApt &&
+        existingAptInquirerRole !== 'keep_existing'
+          ? {
+              name: pendingInquirerForExistingApt.name,
+              phone: pendingInquirerForExistingApt.phone,
+              zaloName: pendingInquirerForExistingApt.zaloName,
+              role: existingAptInquirerRole,
+              source,
+              sourceGroupId: sourceGroupId || undefined,
+              sourceGroupName: sourceGroupName || undefined,
+              referrerId: referrerId || undefined,
+            }
+          : undefined;
+
       // Chặng 7B.2 (A5): Toàn bộ ghi việc/căn/máy/khách hỏi giá/nhãn/Sổ sự cố/kho/đợt nhắc chạy trong 1 db.transaction duy nhất
       const saved = await saveQuickJobAtomically({
         aptMode,
+        attachNewContactToExistingApt,
         newApartment:
           aptMode === 'new'
             ? {
@@ -1289,6 +1323,18 @@ export function QuickJobForm({
   }
 
   const normalizedPreview = newUnitCode.trim() ? normalizeUnitCode(newUnitCode) : '';
+
+  // Chặng 7B.3 (B2): Phát hiện căn trùng mã + tương thích dự án khi tạo căn mới / chốt khách hỏi giá
+  const duplicateUnitCandidate = useMemo(() => {
+    if (aptMode !== 'new' || isEditing) return undefined;
+    const matched = findMatchingApartmentByUnitAndProject({
+      unitCode: newUnitCode,
+      project: newProject,
+      apartments,
+    });
+    if (!matched || dismissedDupUnitAptIds.includes(matched.id)) return undefined;
+    return matched;
+  }, [aptMode, isEditing, newUnitCode, newProject, apartments, dismissedDupUnitAptIds]);
   const isScheduleMode = status === 'hen';
   const isSecondaryStatus = SECONDARY_JOB_STATUSES.includes(status);
   const visiblePackages = showAllPackages ? sortedPackages : sortedPackages.slice(0, 6);
@@ -2061,6 +2107,57 @@ export function QuickJobForm({
               </>
             )}
 
+            {/* Chọn vai trò cho người hỏi giá khi dùng căn có sẵn mà khách khác chủ/khách cũ (Chặng 7B.3 – B2) */}
+            {selectedApt && pendingInquirerForExistingApt && (
+              <div className="rounded-2xl border-2 border-amber-300 bg-amber-50 p-3 space-y-2.5">
+                <div className="text-xs font-extrabold text-amber-950">
+                  Khách hỏi giá:{' '}
+                  <span className="text-sky-900">
+                    {pendingInquirerForExistingApt.name}
+                    {pendingInquirerForExistingApt.phone
+                      ? ` (${pendingInquirerForExistingApt.phone})`
+                      : ''}
+                  </span>{' '}
+                  khác với khách hiện tại ({activeContact?.name || 'chưa rõ'}). Chọn vai trò trong căn này:
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setExistingAptInquirerRole('chu_nha')}
+                    className={`min-h-11 rounded-xl border text-xs font-extrabold ${
+                      existingAptInquirerRole === 'chu_nha'
+                        ? 'border-sky-600 bg-sky-600 text-white'
+                        : 'border-amber-200 bg-white text-slate-700'
+                    }`}
+                  >
+                    Chủ nhà
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExistingAptInquirerRole('khach_thue')}
+                    className={`min-h-11 rounded-xl border text-xs font-extrabold ${
+                      existingAptInquirerRole === 'khach_thue'
+                        ? 'border-sky-600 bg-sky-600 text-white'
+                        : 'border-amber-200 bg-white text-slate-700'
+                    }`}
+                  >
+                    Khách thuê
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setExistingAptInquirerRole('keep_existing')}
+                  className={`min-h-11 w-full rounded-xl border px-3 text-xs font-bold ${
+                    existingAptInquirerRole === 'keep_existing'
+                      ? 'border-slate-700 bg-slate-800 text-white'
+                      : 'border-slate-200 bg-white text-slate-600'
+                  }`}
+                >
+                  Cùng 1 người — giữ nguyên khách cũ ({activeContact?.name || 'Khách cũ'})
+                </button>
+              </div>
+            )}
+
             {/* Chọn máy trong căn + bổ sung/sửa máy hoặc thêm máy mới */}
             {selectedApt && (() => {
               const selectedMachine = aptMachines.find((m) => m.id === selectedMachineId);
@@ -2179,6 +2276,85 @@ export function QuickJobForm({
                 />
               </div>
             </div>
+
+            {/* Xác nhận trùng mã căn cùng dự án (Chặng 7B.3 – B2) */}
+            {duplicateUnitCandidate && (() => {
+              const dupCtId =
+                duplicateUnitCandidate.ownerContactId ||
+                duplicateUnitCandidate.currentTenantContactId;
+              const dupCt = dupCtId ? contactById.get(dupCtId) : undefined;
+              const dupUnit =
+                duplicateUnitCandidate.normalizedUnitCode || duplicateUnitCandidate.unitCode;
+              const dupProj = duplicateUnitCandidate.project
+                ? ` (${duplicateUnitCandidate.project})`
+                : '';
+
+              return (
+                <div className="rounded-2xl border-2 border-amber-400 bg-amber-50 p-3 space-y-2.5">
+                  <div className="text-xs font-extrabold text-amber-950">
+                    Căn {dupUnit}
+                    {dupProj} đã có{dupCt?.name ? `, chủ/khách: ${dupCt.name}` : ''}.
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const inqPhone = normalizePhoneVN(newPhone);
+                        const dupPhone = normalizePhoneVN(dupCt?.phone);
+                        const inqName = newCustomerName.trim().toLowerCase();
+                        const dupName = (dupCt?.name || '').trim().toLowerCase();
+                        const hasInquirerInfo = Boolean(newCustomerName.trim() || inqPhone);
+                        const isDifferentPerson =
+                          hasInquirerInfo &&
+                          ((inqPhone && dupPhone && inqPhone !== dupPhone) ||
+                            (inqPhone && !dupPhone) ||
+                            (inqName && dupName && inqName !== dupName));
+
+                        setAptMode('existing');
+                        setSelectedAptId(duplicateUnitCandidate.id);
+                        const candMacs = machines.filter(
+                          (m) => m.apartmentId === duplicateUnitCandidate.id
+                        );
+                        setSelectedMachineId(candMacs[0]?.id ?? '');
+                        setSelectedContactId(
+                          duplicateUnitCandidate.currentTenantContactId ||
+                            duplicateUnitCandidate.ownerContactId ||
+                            ''
+                        );
+                        if (isDifferentPerson) {
+                          setPendingInquirerForExistingApt({
+                            name: newCustomerName.trim() || newZaloName.trim() || 'Khách mới',
+                            phone: newPhone.trim() || undefined,
+                            zaloName: newZaloName.trim() || undefined,
+                          });
+                          setExistingAptInquirerRole(
+                            duplicateUnitCandidate.ownerContactId ? 'khach_thue' : 'chu_nha'
+                          );
+                        } else {
+                          setPendingInquirerForExistingApt(null);
+                        }
+                      }}
+                      className="min-h-11 rounded-xl bg-sky-600 px-3 text-xs font-extrabold text-white active:bg-sky-700"
+                    >
+                      Dùng căn này
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDismissedDupUnitAptIds((prev) =>
+                          prev.includes(duplicateUnitCandidate.id)
+                            ? prev
+                            : [...prev, duplicateUnitCandidate.id]
+                        )
+                      }
+                      className="min-h-11 rounded-xl border border-amber-300 bg-white px-3 text-xs font-extrabold text-amber-950 active:bg-amber-100"
+                    >
+                      Tạo căn mới
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">

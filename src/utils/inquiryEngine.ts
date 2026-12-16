@@ -669,11 +669,17 @@ export function composeInquiryReminderMessage(params: {
 export interface ConvertInquiryPrefillResult {
   existingApartment?: Apartment;
   existingContact?: Contact;
+  /** Ứng viên căn hộ trùng mã + cùng dự án (hoặc 1 bên thiếu dự án) để hỏi người dùng xác nhận [Dùng căn này] / [Tạo căn mới] (Chặng 7B.3 – B2) */
+  unitConflictCandidate?: {
+    apartment: Apartment;
+    existingContact?: Contact;
+  };
   duplicateUnitWarning?: string;
   prefill: {
     convertInquiryId: string;
     apartmentId?: string;
     contactId?: string;
+    candidateDuplicateApartmentId?: string;
     status: 'hen';
     serviceTypes: ServiceType[];
     soldMachineProductId?: string;
@@ -690,6 +696,46 @@ export interface ConvertInquiryPrefillResult {
     newSourceGroupName?: string;
     newReferrerId?: string;
   };
+}
+
+/** Chuẩn hóa tên dự án để so khớp trùng căn; trống hoặc "Nhà riêng" coi như chưa rõ dự án */
+export function normalizeProjectForMatch(raw?: string): string {
+  const cleaned = (raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/gi, 'd')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned || cleaned === 'nha rieng') return '';
+  return cleaned;
+}
+
+/**
+ * Tìm căn hộ trùng mã căn + tương thích dự án (Chặng 7B.3 – B2):
+ * - Cả 2 bên đều có dự án và KHÁC nhau -> KHÔNG khớp (trả về undefined để tạo căn mới).
+ * - Trùng mã căn và CÙNG dự án (hoặc 1 bên thiếu dự án) -> trả về căn ứng viên để hỏi xác nhận.
+ */
+export function findMatchingApartmentByUnitAndProject(params: {
+  unitCode?: string;
+  project?: string;
+  apartments: Apartment[];
+}): Apartment | undefined {
+  const normUnit = params.unitCode?.trim() ? normalizeUnitCode(params.unitCode.trim()) : '';
+  if (!normUnit) return undefined;
+  const inProj = normalizeProjectForMatch(params.project);
+  const activeApts = (params.apartments ?? []).filter((a) => !a.deleted);
+
+  return activeApts.find((a) => {
+    const unitMatch =
+      (a.normalizedUnitCode && normalizeUnitCode(a.normalizedUnitCode) === normUnit) ||
+      (a.unitCode && normalizeUnitCode(a.unitCode) === normUnit);
+    if (!unitMatch) return false;
+    const aptProj = normalizeProjectForMatch(a.project);
+    if (inProj && aptProj && inProj !== aptProj) return false;
+    return true;
+  });
 }
 
 /**
@@ -723,32 +769,45 @@ export function buildConvertInquiryToJobPrefill(params: {
     existingContact = activeContacts.find((c) => normalizePhoneVN(c.phone) === phoneNorm);
   }
 
-  // 2. Kiểm tra trùng mã căn chuẩn hóa
+  // 2. Kiểm tra trùng mã căn + dự án (Chặng 7B.3 – B2):
+  //    - Khác dự án (cả 2 đều có dự án và khác nhau) -> KHÔNG khớp, tạo căn mới bình thường.
+  //    - Trùng mã căn + cùng dự án (hoặc 1 bên thiếu dự án) -> trả về ứng viên để hỏi xác nhận, KHÔNG tự gắn & KHÔNG bỏ tên/SĐT người hỏi giá!
   let existingApartment =
     inquiry.sourceApartmentId
       ? activeApts.find((a) => a.id === inquiry.sourceApartmentId)
       : undefined;
-  let duplicateUnitWarning: string | undefined;
-
-  const rawUnit = inquiry.unitCodeHint?.trim() || '';
-  const normUnit = rawUnit ? normalizeUnitCode(rawUnit) : '';
-  if (!existingApartment && normUnit) {
-    const matchedByUnit = activeApts.find(
-      (a) =>
-        (a.normalizedUnitCode && normalizeUnitCode(a.normalizedUnitCode) === normUnit) ||
-        (a.unitCode && normalizeUnitCode(a.unitCode) === normUnit)
-    );
-    if (matchedByUnit) {
-      existingApartment = matchedByUnit;
-      duplicateUnitWarning = `Đã tìm thấy căn ${matchedByUnit.normalizedUnitCode || matchedByUnit.unitCode} (${matchedByUnit.project}) trong sổ — gắn thẳng vào căn sẵn có để không tạo trùng.`;
-    }
-  }
   if (!existingApartment && existingContact) {
     existingApartment = activeApts.find(
       (a) =>
         a.ownerContactId === existingContact!.id ||
         a.currentTenantContactId === existingContact!.id
     );
+  }
+
+  let unitConflictCandidate: ConvertInquiryPrefillResult['unitConflictCandidate'];
+  let duplicateUnitWarning: string | undefined;
+
+  if (!existingApartment && inquiry.unitCodeHint?.trim()) {
+    const matchedByUnit = findMatchingApartmentByUnitAndProject({
+      unitCode: inquiry.unitCodeHint,
+      project: inquiry.areaOrBuilding,
+      apartments: activeApts,
+    });
+    if (matchedByUnit) {
+      const existingCtId =
+        matchedByUnit.ownerContactId || matchedByUnit.currentTenantContactId;
+      const candidateCt = existingCtId
+        ? activeContacts.find((c) => c.id === existingCtId)
+        : undefined;
+      unitConflictCandidate = {
+        apartment: matchedByUnit,
+        existingContact: candidateCt,
+      };
+      const unitLabel = matchedByUnit.normalizedUnitCode || matchedByUnit.unitCode;
+      const projLabel = matchedByUnit.project ? ` (${matchedByUnit.project})` : '';
+      const ctLabel = candidateCt?.name ? `, chủ/khách: ${candidateCt.name}` : '';
+      duplicateUnitWarning = `Căn ${unitLabel}${projLabel} đã có${ctLabel} — hãy chọn [Dùng căn này] hoặc [Tạo căn mới].`;
+    }
   }
 
   const finalSource = mapInquirySourceToCustomerSource(inquiry.sourceKind, inquiry.customerSource);
@@ -760,11 +819,13 @@ export function buildConvertInquiryToJobPrefill(params: {
   return {
     existingApartment,
     existingContact,
+    unitConflictCandidate,
     duplicateUnitWarning,
     prefill: {
       convertInquiryId: inquiry.id,
       apartmentId: existingApartment?.id,
       contactId: existingContact?.id,
+      candidateDuplicateApartmentId: unitConflictCandidate?.apartment.id,
       status: 'hen',
       serviceTypes: mapInquiryInterestToServiceTypes(inquiry.interestType),
       soldMachineProductId: inquiry.machineProductId,
