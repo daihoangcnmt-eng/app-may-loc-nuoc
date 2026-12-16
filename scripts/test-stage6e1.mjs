@@ -763,6 +763,7 @@ console.log('\n=== 7. TÍCH HỢP GIAO DIỆN: NHẬP NHANH ≤15s, QUAY LẠI T
   const inqViewSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/InquiriesView.tsx'), 'utf8');
   const inqFormSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/InquiryQuickFormModal.tsx'), 'utf8');
   const qjfSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/QuickJobForm.tsx'), 'utf8');
+  const jobPersistSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/utils/jobPersistence.ts'), 'utf8');
   const settingsSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/SettingsView.tsx'), 'utf8');
 
   check(
@@ -781,7 +782,8 @@ console.log('\n=== 7. TÍCH HỢP GIAO DIỆN: NHẬP NHANH ≤15s, QUAY LẠI T
       todaySrc.includes('visibilitychange') &&
       todaySrc.includes('markInquiryRemindedInDb') &&
       inqFormSrc.includes('checkInquiryPhoneDuplicate') &&
-      qjfSrc.includes('markInquiryConvertedInDb') &&
+      qjfSrc.includes('saveQuickJobAtomically') &&
+      jobPersistSrc.includes('applyInquiryConverted') &&
       settingsSrc.includes('inquiryFollowUp1Days') &&
       settingsSrc.includes('inquiryAutoCloseDays')
   );

@@ -612,14 +612,19 @@ console.log('\n=== CHẶNG 7A.2 – MỤC 2: Chi tiết căn tách nhãn tự đ
     'tiem_nang_mua_may',
     'khach_so_gia',
   ]);
+  const jobPersistSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/utils/jobPersistence.ts'),
+    'utf8'
+  );
   check(
-    'QuickJobForm tự gỡ nhãn "tiem_nang_mua_may" trên căn khi lưu việc Lắp đặt Đã xong (giữ nguyên dữ liệu thô khác)',
+    'QuickJobForm (qua saveQuickJobAtomically) tự gỡ nhãn "tiem_nang_mua_may" trên căn khi lưu việc Lắp đặt Đã xong (giữ nguyên dữ liệu thô khác)',
     Array.isArray(cleanedManual) &&
       !cleanedManual.includes('tiem_nang_mua_may') &&
       cleanedManual.includes('khach_so_gia') &&
       cleanedManual.includes('khach_quen') &&
-      jobFormSrc.includes('clearPotentialBuyTagOnCompletedInstall'),
-    'QuickJobForm chưa gọi clearPotentialBuyTagOnCompletedInstall khi hoàn thành việc Lắp đặt'
+      jobFormSrc.includes('saveQuickJobAtomically') &&
+      jobPersistSrc.includes('clearPotentialBuyTagOnCompletedInstall'),
+    'QuickJobForm / jobPersistence chưa gọi clearPotentialBuyTagOnCompletedInstall khi hoàn thành việc Lắp đặt'
   );
 }
 
