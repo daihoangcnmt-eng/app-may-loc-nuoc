@@ -33,6 +33,7 @@ import {
   buildVietQRPayload,
   isBankAccountConfigured,
 } from './vietqr.ts';
+import { normalizeInspectionFindings } from './inspectionFindingsHelper.ts';
 
 export const RECEIPT_STORAGE_MAX_LONG_EDGE = 1600;
 export const RECEIPT_STORAGE_MAX_BYTES = 300 * 1024; // 300KB
@@ -253,6 +254,8 @@ export interface ServiceReceiptModel {
   recipientMode: ReceiptRecipientMode;
   machineLabel: string;
   serviceLabel: string;
+  /** Kết quả kiểm tra đã xác nhận tại máy (Chặng 6F — chỉ có khi >= 1 dòng) */
+  inspectionFindings?: string[];
   replacedItems: Array<{ name: string; quantity: number; priceText?: string }>;
   replacedCoreLabels: string[];
   nextDueLines: NextDueLine[];
@@ -330,6 +333,8 @@ export function buildServiceReceiptModel(params: {
 
   const serviceLabel =
     (job.serviceTypes ?? []).map((s) => SERVICE_LABELS[s] || s).join(', ') || 'Bảo trì máy lọc nước';
+
+  const inspectionFindings = normalizeInspectionFindings(job.inspectionFindings);
 
   const replacedCoreLabels = (job.coreGroupsReplaced ?? []).map((cg) => CORE_GROUP_LABELS[cg] || cg);
 
@@ -412,6 +417,7 @@ export function buildServiceReceiptModel(params: {
     recipientMode,
     machineLabel,
     serviceLabel,
+    ...(inspectionFindings.length > 0 ? { inspectionFindings } : {}),
     replacedItems,
     replacedCoreLabels,
     nextDueLines,
@@ -453,6 +459,12 @@ export function buildServiceReceiptSummaryText(model: ServiceReceiptModel): stri
   lines.push(`- Căn hộ: ${model.apartmentLabel}${model.projectLabel ? ` (${model.projectLabel})` : ''}`);
   lines.push(`- Ngày làm: ${model.jobDateVN}`);
   lines.push(`- Máy: ${model.machineLabel}`);
+  if (model.inspectionFindings && model.inspectionFindings.length > 0) {
+    lines.push('- Kết quả kiểm tra:');
+    for (const finding of model.inspectionFindings) {
+      lines.push(`  • ${finding}`);
+    }
+  }
   if (model.replacedItems.length > 0) {
     lines.push(
       `- Đã thay: ${model.replacedItems.map((i) => `${i.name} x${i.quantity}`).join(', ')}`
@@ -652,12 +664,12 @@ export async function renderServiceReceiptImageBlob(params: {
   // Ước lượng chiều cao động đủ rộng rồi cắt đúng chiều cao thực tế
   const tempCanvas = document.createElement('canvas');
   tempCanvas.width = W;
-  tempCanvas.height = 2400;
+  tempCanvas.height = 2800;
   const ctx = tempCanvas.getContext('2d');
   if (!ctx) throw new Error('Trình duyệt không hỗ trợ tạo ảnh phiếu dịch vụ.');
 
   ctx.fillStyle = '#f8fafc';
-  ctx.fillRect(0, 0, W, 2400);
+  ctx.fillRect(0, 0, W, 2800);
 
   // Header xanh dương sang trọng
   ctx.fillStyle = '#0284c7';
@@ -733,6 +745,27 @@ export async function renderServiceReceiptImageBlob(params: {
     }
     return cy;
   });
+
+  // 1b. Kết quả kiểm tra tại máy (Chặng 6F — CHỈ hiện khi có ít nhất 1 dòng; 0 dòng thì phiếu giống hệt cũ)
+  if (model.inspectionFindings && model.inspectionFindings.length > 0) {
+    drawCard(
+      'KẾT QUẢ KIỂM TRA',
+      (sy) => {
+        let cy = sy + 8;
+        ctx.fillStyle = '#0f172a';
+        ctx.font = '600 19px system-ui, -apple-system, sans-serif';
+        for (const finding of model.inspectionFindings!) {
+          const wrapped = wrapCanvasLines(ctx, `• ${finding}`, CONTENT_W - 40);
+          for (const line of wrapped) {
+            ctx.fillText(line, PAD + 20, cy);
+            cy += 28;
+          }
+        }
+        return cy;
+      },
+      '#d97706'
+    );
+  }
 
   // 2. Hạng mục / Lõi đã thay
   drawCard('HẠNG MỤC & VẬT TƯ ĐÃ THAY', (sy) => {

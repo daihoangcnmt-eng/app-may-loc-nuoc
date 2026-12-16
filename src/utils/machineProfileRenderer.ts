@@ -345,6 +345,22 @@ export async function renderMachineProfileImageBlob(params: {
           ctx.fillText(`${item.dateLabel}  •  ${item.serviceLabels.join(', ')}`, PAD + 20, cy);
           cy += 25;
 
+          if (item.inspectionFindings && item.inspectionFindings.length > 0) {
+            ctx.fillStyle = '#92400e';
+            ctx.font = 'bold 16px system-ui, -apple-system, sans-serif';
+            ctx.fillText('Kết quả kiểm tra:', PAD + 26, cy);
+            cy += 22;
+            ctx.fillStyle = '#334155';
+            ctx.font = '500 16px system-ui, -apple-system, sans-serif';
+            for (const finding of item.inspectionFindings) {
+              const fLines = wrapCanvasLines(ctx, `• ${finding}`, CONTENT_W - 56);
+              for (const fl of fLines) {
+                ctx.fillText(fl, PAD + 34, cy);
+                cy += 22;
+              }
+            }
+          }
+
           if (item.itemsSummary) {
             ctx.fillStyle = '#334155';
             ctx.font = '500 17px system-ui, -apple-system, sans-serif';

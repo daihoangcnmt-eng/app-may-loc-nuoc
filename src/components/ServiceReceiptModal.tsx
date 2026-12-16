@@ -264,26 +264,30 @@ export function ServiceReceiptModal({ job, onClose, onNotify }: ServiceReceiptMo
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-slate-100">
-      <div className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3 shadow-xs">
-        <div className="flex items-center gap-2">
-          <FileImage className="h-5 w-5 text-sky-600" />
-          <div>
-            <h2 className="text-base font-extrabold text-slate-900">Phiếu dịch vụ gửi khách</h2>
-            <p className="text-[11px] text-slate-500">
-              {model.apartmentLabel} • {model.jobDateVN}
-            </p>
+      <div className="border-b border-slate-200 bg-white px-4 py-3 shadow-xs">
+        <div className="mx-auto flex w-full max-w-2xl items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <FileImage className="h-5 w-5 shrink-0 text-sky-600" />
+            <div className="min-w-0">
+              <h2 className="truncate text-base font-extrabold text-slate-900">Phiếu dịch vụ gửi khách</h2>
+              <p className="truncate text-xs text-slate-500">
+                {model.apartmentLabel} • {model.jobDateVN}
+              </p>
+            </div>
           </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Đóng"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600 active:bg-slate-200"
+          >
+            <X className="h-5 w-5" />
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded-xl bg-slate-100 p-2 text-slate-600 active:bg-slate-200"
-        >
-          <X className="h-5 w-5" />
-        </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
+      <div className="flex-1 overflow-y-auto px-4 py-3">
+        <div className="mx-auto w-full max-w-2xl space-y-3">
         {/* Tùy chọn người nhận & Ẩn giá */}
         <div className="rounded-2xl border border-slate-200 bg-white p-3 space-y-3">
           <div>
@@ -387,27 +391,29 @@ export function ServiceReceiptModal({ job, onClose, onNotify }: ServiceReceiptMo
             />
           ) : null}
         </div>
+        </div>
       </div>
 
       {/* Thanh nút gửi cố định dưới cùng */}
-      <div className="border-t border-slate-200 bg-white p-3 space-y-2">
+      <div className="border-t border-slate-200 bg-white p-3">
+        <div className="mx-auto w-full max-w-2xl space-y-2">
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
             disabled={!rendered}
             onClick={handleShareReceiptFile}
-            className="flex items-center justify-center gap-1.5 rounded-2xl bg-sky-600 px-3 py-3 text-sm font-extrabold text-white active:bg-sky-700 disabled:opacity-50"
+            className="flex min-h-12 items-center justify-center gap-1.5 whitespace-nowrap rounded-2xl bg-sky-600 px-3 text-sm font-extrabold text-white active:bg-sky-700 disabled:opacity-50"
           >
-            <Send className="h-4 w-4" />
+            <Send className="h-4 w-4 shrink-0" />
             Gửi ảnh phiếu (Zalo)
           </button>
           <button
             type="button"
             onClick={handleCopyAndOpenZalo}
-            className="flex items-center justify-center gap-1.5 rounded-2xl bg-blue-50 px-3 py-3 text-sm font-bold text-blue-700 active:bg-blue-100"
+            className="flex min-h-12 items-center justify-center gap-1.5 whitespace-nowrap rounded-2xl bg-blue-50 px-3 text-sm font-bold text-blue-700 active:bg-blue-100"
           >
-            <Copy className="h-4 w-4" />
-            Chép chữ & mở Zalo
+            <Copy className="h-4 w-4 shrink-0" />
+            Chép chữ &amp; mở Zalo
           </button>
         </div>
 
@@ -415,7 +421,7 @@ export function ServiceReceiptModal({ job, onClose, onNotify }: ServiceReceiptMo
           type="button"
           disabled={!rendered || savingPhoto || savedToHistory}
           onClick={() => void saveReceiptToJobHistory(false)}
-          className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 py-2 text-xs font-bold text-slate-700 disabled:opacity-60"
+          className="flex min-h-11 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-700 disabled:opacity-60"
         >
           {savedToHistory ? (
             <>
@@ -429,6 +435,7 @@ export function ServiceReceiptModal({ job, onClose, onNotify }: ServiceReceiptMo
             </>
           )}
         </button>
+        </div>
       </div>
     </div>
   );

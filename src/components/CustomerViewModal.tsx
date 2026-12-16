@@ -469,6 +469,19 @@ export function CustomerViewModal({
                         </span>
                       </div>
 
+                      {item.inspectionFindings && item.inspectionFindings.length > 0 && (
+                        <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 space-y-1">
+                          <div className="text-xs font-extrabold uppercase tracking-wide text-amber-900">
+                            Kết quả kiểm tra
+                          </div>
+                          <ul className="space-y-0.5 text-sm font-semibold text-slate-800">
+                            {item.inspectionFindings.map((finding, fIdx) => (
+                              <li key={fIdx}>• {finding}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
                       {item.itemsSummary && (
                         <div className="text-base font-semibold text-slate-800 leading-snug">
                           {item.itemsSummary}

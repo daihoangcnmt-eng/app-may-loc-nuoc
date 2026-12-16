@@ -43,6 +43,7 @@ import {
 } from './tdsEngine.ts';
 import { formatApproxDateVN } from './apartmentLogic.ts';
 import { formatMachineDisplayName } from '../data/machinePresets.ts';
+import { normalizeInspectionFindings } from './inspectionFindingsHelper.ts';
 
 // =========================================================================
 // 1. BẢNG MÀU & BIỂU TƯỢNG LOẠI VIỆC (dùng thống nhất Dòng thời gian & Lịch)
@@ -643,6 +644,8 @@ export interface CustomerViewTimelineItem {
   serviceLabels: string[];
   machineLabel?: string;
   itemsSummary: string;
+  /** Kết quả kiểm tra đã xác nhận tại máy gửi khách (Chặng 6F — chỉ có khi >= 1 dòng) */
+  inspectionFindings?: string[];
   tdsLines: ReceiptTdsLine[];
   beforeAfterPhotos: JobPhoto[];
 }
@@ -759,6 +762,7 @@ export function buildCustomerViewModel(params: {
         ? job.serviceTypes
         : (['thay_loi'] as ServiceType[]);
     const m = job.machineId ? machineMap.get(job.machineId) : undefined;
+    const findings = normalizeInspectionFindings(job.inspectionFindings);
     return {
       jobId: job.id,
       dateISO,
@@ -767,6 +771,7 @@ export function buildCustomerViewModel(params: {
       serviceLabels: types.map((t) => SERVICE_VISUAL_META[t]?.label || SERVICE_LABELS[t] || t),
       machineLabel: m ? formatMachineDisplayName(m) : undefined,
       itemsSummary: formatJobMaterialsSummary(job),
+      ...(findings.length > 0 ? { inspectionFindings: findings } : {}),
       tdsLines: buildJobTdsLines(job),
       beforeAfterPhotos: photosByJobId.get(job.id) ?? [],
     };
@@ -849,6 +854,12 @@ export function buildCustomerViewPlainText(model: CustomerViewModel): string {
       lines.push(
         `• ${item.dateLabel} — ${item.serviceLabels.join(', ')}${item.itemsSummary ? `: ${item.itemsSummary}` : ''}${tdsText}`
       );
+      if (item.inspectionFindings && item.inspectionFindings.length > 0) {
+        lines.push('  Kết quả kiểm tra:');
+        for (const finding of item.inspectionFindings) {
+          lines.push(`    • ${finding}`);
+        }
+      }
     }
   }
 
