@@ -72,6 +72,14 @@ export function getActivePaymentEntries(
 }
 
 /**
+ * Tạo mã cố định cho lần thu sinh từ dữ liệu cũ (Chặng 7B.1 - A2)
+ * để 2 máy cùng chuyển đổi cùng 1 việc cho ra CÙNG 1 ID, không bị nhân đôi khi gộp đồng bộ.
+ */
+export function makeLegacyPaymentEntryId(jobId: string, index = 0): string {
+  return index <= 0 ? `legacy-pay-${jobId}` : `legacy-pay-${jobId}-${index}`;
+}
+
+/**
  * Chuyển đổi dữ liệu cũ "Thu một phần" (chỉ có `paidAmount > 0` mà chưa có mảng `payments`)
  * thành 1 mục PaymentEntry chuẩn để dùng thống nhất & đồng bộ 2 máy.
  */
@@ -89,7 +97,7 @@ export function migrateLegacyPartialPaymentJob(
 
   const nowISO = options?.nowISO ?? job.updatedAt ?? new Date().toISOString();
   const deviceId = options?.deviceId ?? job.deviceId ?? 'local';
-  const genId = options?.idGenerator ?? newUUID;
+  const entryId = options?.idGenerator ? options.idGenerator() : makeLegacyPaymentEntryId(job.id);
   const noteLower = stripVietnameseAccents(job.paymentNote || '').toLowerCase();
   const inferredMethod: PaymentMethod =
     noteLower.includes('ck') || noteLower.includes('chuyen khoan') || noteLower.includes('bank')
@@ -97,7 +105,7 @@ export function migrateLegacyPartialPaymentJob(
       : 'tien_mat';
 
   const legacyEntry: PaymentEntry = {
-    id: genId(),
+    id: entryId,
     amount: partialAmt,
     date: job.paidDate || job.executionDate || job.scheduledDate || job.contactDate || nowISO.slice(0, 10),
     method: inferredMethod,
@@ -138,7 +146,7 @@ export function materializeJobPayments(
 
   const nowISO = options?.nowISO ?? job.updatedAt ?? new Date().toISOString();
   const deviceId = options?.deviceId ?? job.deviceId ?? 'local';
-  const genId = options?.idGenerator ?? newUUID;
+  const entryId = options?.idGenerator ? options.idGenerator() : makeLegacyPaymentEntryId(job.id);
   const total = Math.max(0, Math.round(Number(job.collectedAmount) || 0));
   const effStatus = getEffectivePaymentStatus(job);
   const baseDate =
@@ -152,7 +160,7 @@ export function materializeJobPayments(
         noteLower.includes('ck') || noteLower.includes('chuyen khoan') ? 'chuyen_khoan' : 'tien_mat';
       return [
         {
-          id: genId(),
+          id: entryId,
           amount: partial,
           date: baseDate,
           method,
@@ -171,7 +179,7 @@ export function materializeJobPayments(
   if ((effStatus === 'da_thu_tien_mat' || effStatus === 'da_chuyen_khoan') && total > 0) {
     return [
       {
-        id: genId(),
+        id: entryId,
         amount: total,
         date: baseDate,
         method: effStatus === 'da_chuyen_khoan' ? 'chuyen_khoan' : 'tien_mat',
@@ -505,6 +513,73 @@ export function mergeJobPaymentsById(
     if (cmpDate !== 0) return cmpDate;
     return a.id.localeCompare(b.id);
   });
+}
+
+export interface DuplicatePaymentGroup {
+  date: string;
+  amount: number;
+  count: number;
+}
+
+export interface DuplicatePaymentJobItem {
+  job: Job;
+  apartment?: Apartment;
+  contact?: Contact;
+  duplicateGroups: DuplicatePaymentGroup[];
+  activePaymentCount: number;
+  rawPaidTotal: number;
+}
+
+/**
+ * Quét CHỈ ĐỌC các công việc có >= 2 lần thu tiền cùng số tiền và cùng ngày (Chặng 7B.1 - A2).
+ * Không tự xóa/gộp dữ liệu; chỉ liệt kê để chủ app mở việc và tự kiểm tra.
+ */
+export function findJobsWithDuplicatePayments(params: {
+  jobs: Job[];
+  apartments: Apartment[];
+  contacts: Contact[];
+}): DuplicatePaymentJobItem[] {
+  const aptMap = new Map(params.apartments.filter((a) => !a.deleted).map((a) => [a.id, a]));
+  const ctMap = new Map(params.contacts.filter((c) => !c.deleted).map((c) => [c.id, c]));
+  const results: DuplicatePaymentJobItem[] = [];
+
+  for (const job of params.jobs) {
+    if (job.deleted || job.status === 'huy') continue;
+    const active = getActivePaymentEntries(job);
+    if (active.length < 2) continue;
+
+    const buckets = new Map<string, DuplicatePaymentGroup>();
+    for (const entry of active) {
+      const amt = Math.max(0, Math.round(Number(entry.amount) || 0));
+      const dt = (entry.date || '').slice(0, 10);
+      const key = `${dt}__${amt}`;
+      const existing = buckets.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        buckets.set(key, { date: dt, amount: amt, count: 1 });
+      }
+    }
+
+    const duplicateGroups = Array.from(buckets.values()).filter((g) => g.count >= 2);
+    if (duplicateGroups.length === 0) continue;
+
+    results.push({
+      job,
+      apartment: aptMap.get(job.apartmentId),
+      contact: ctMap.get(job.contactId),
+      duplicateGroups,
+      activePaymentCount: active.length,
+      rawPaidTotal: getJobRawPaidTotal(job),
+    });
+  }
+
+  results.sort((a, b) =>
+    (b.job.executionDate || b.job.scheduledDate || b.job.contactDate || '').localeCompare(
+      a.job.executionDate || a.job.scheduledDate || a.job.contactDate || ''
+    )
+  );
+  return results;
 }
 
 export interface ReceivableItem {
