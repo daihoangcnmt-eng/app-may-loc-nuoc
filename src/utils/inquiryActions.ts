@@ -12,6 +12,8 @@ import {
   applyInquiryReopen,
   buildLegacyJobInquiryMigration,
   computeInquirySummary,
+  getLegacyMigratedInquiryId,
+  resolveInquiryCadence,
   type LegacyInquiryMigrationResult,
 } from './inquiryEngine';
 import { getLocalDeviceId } from './uuid';
@@ -144,17 +146,46 @@ export async function autoCloseExpiredInquiriesInDb(): Promise<number> {
 }
 
 /**
- * Chuyển đổi 1 lần (an toàn & idempotent) các việc hỏi giá cũ (moi_lien_he / da_bao_gia / doi_phan_hoi / khong_phan_hoi)
- * sang bảng `inquiries`. KHÔNG xóa hay sửa bất kỳ bản ghi nào trong bảng `jobs`!
+ * Chuyển đổi ĐÚNG 1 LẦN MỖI THIẾT BỊ (an toàn & idempotent) các việc hỏi giá cũ
+ * (`moi_lien_he` / `da_bao_gia` / `doi_phan_hoi` / `khong_phan_hoi`) sang bảng `inquiries`.
+ * Chặng 7B.4 (M0):
+ * - Kiểm tra cờ riêng thiết bị `settings.stage6e1InquiriesMigratedAt`: đã có cờ thì bỏ qua ngay,
+ *   KHÔNG tự sinh khách hỏi giá cho các việc mới đặt 4 trạng thái này về sau.
+ * - Chỉ ghi cờ SAU KHI chuyển xong thành công.
+ * - KHÔNG xóa hay sửa bất kỳ bản ghi nào trong bảng `jobs` và KHÔNG hồi sinh bản ghi đã xóa mềm.
  */
-export async function migrateLegacyInquiryJobsInDb(): Promise<LegacyInquiryMigrationResult> {
-  const [jobs, apartments, contacts, referrers, existingInquiries, settings] = await Promise.all([
+export async function migrateLegacyInquiryJobsInDb(options?: {
+  force?: boolean;
+}): Promise<LegacyInquiryMigrationResult & { skippedByFlag?: boolean }> {
+  const settings = await db.settings.get('main');
+  if (!options?.force && settings?.stage6e1InquiriesMigratedAt) {
+    return {
+      created: [],
+      skippedAlreadyMigrated: 0,
+      skippedByFlag: true,
+      countsBySourceStatus: {
+        moi_lien_he: 0,
+        da_bao_gia: 0,
+        doi_phan_hoi: 0,
+        khong_phan_hoi: 0,
+      },
+      countsByTargetStatus: {
+        moi_hoi: 0,
+        da_nhac_1: 0,
+        da_nhac_2: 0,
+        khong_tiem_nang: 0,
+        da_chot: 0,
+        tu_choi: 0,
+      },
+    };
+  }
+
+  const [jobs, apartments, contacts, referrers, existingInquiries] = await Promise.all([
     db.jobs.toArray(),
     db.apartments.toArray(),
     db.contacts.toArray(),
     db.referrers.toArray(),
     db.inquiries.toArray(),
-    db.settings.get('main'),
   ]);
 
   const nowISO = new Date().toISOString();
@@ -177,9 +208,79 @@ export async function migrateLegacyInquiryJobsInDb(): Promise<LegacyInquiryMigra
     });
   }
 
+  // CHỈ ghi cờ sau khi bước chuyển đã hoàn tất thành công
   if (settings && !settings.stage6e1InquiriesMigratedAt) {
     await db.settings.update('main', { stage6e1InquiriesMigratedAt: nowISO });
   }
 
   return result;
+}
+
+/**
+ * Thêm thủ công 1 công việc (ở 1 trong 4 trạng thái hỏi giá) vào Sổ khách hỏi giá
+ * bằng mã cố định `inq_legacy_<jobId>` — bấm 2 lần KHÔNG bao giờ nhân đôi (Chặng 7B.4 – M0).
+ */
+export async function addJobToInquiryBookInDb(jobId: string): Promise<{
+  inquiry?: Inquiry;
+  created: boolean;
+}> {
+  const job = await db.jobs.get(jobId);
+  if (!job || job.deleted) return { created: false };
+
+  const stableId = getLegacyMigratedInquiryId(job.id);
+  const existingById = await db.inquiries.get(stableId);
+  if (existingById && !existingById.deleted) {
+    return { inquiry: existingById, created: false };
+  }
+  const existingBySource = await db.inquiries
+    .filter((i) => !i.deleted && i.sourceJobId === job.id)
+    .first();
+  if (existingBySource) {
+    return { inquiry: existingBySource, created: false };
+  }
+
+  const [apartments, contacts, referrers, settings] = await Promise.all([
+    db.apartments.toArray(),
+    db.contacts.toArray(),
+    db.referrers.toArray(),
+    db.settings.get('main'),
+  ]);
+  const today = todayISO();
+  const nowISO = new Date().toISOString();
+  const effSettings = settings ?? DEFAULT_SETTINGS;
+  const built = buildLegacyJobInquiryMigration({
+    jobs: [job],
+    apartments,
+    contacts,
+    referrers,
+    existingInquiries: [],
+    todayISO: today,
+    settings: effSettings,
+    deviceId: settings?.deviceId || getLocalDeviceId(),
+    nowISO,
+  });
+  const base = built.created[0];
+  if (!base) return { created: false };
+
+  // Vì chủ app chủ động bấm "Thêm vào Sổ khách hỏi giá" để được nhắc lại -> đặt trạng thái đang theo dõi từ hôm nay
+  const cadence = resolveInquiryCadence(effSettings);
+  const nextDate = (() => {
+    const [y, m, d] = today.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, (m || 1) - 1, d || 1));
+    dt.setUTCDate(dt.getUTCDate() + cadence.followUp1Days);
+    return dt.toISOString().slice(0, 10);
+  })();
+  const inquiry: Inquiry = {
+    ...base,
+    id: stableId,
+    status: 'moi_hoi',
+    remindCount: 0,
+    lastContactDate: today,
+    nextFollowUpDate: nextDate,
+    closedAt: undefined,
+    deleted: false,
+    updatedAt: nowISO,
+  };
+  await db.inquiries.put(inquiry);
+  return { inquiry, created: true };
 }

@@ -56,7 +56,12 @@ import { normalizeUnitCode } from '../utils/unitCode';
 import { buildZaloAutoKeyword, normalizePhoneVN } from '../utils/zalo';
 import { getLocalDeviceId, newUUID } from '../utils/uuid';
 import { getSessionShowCostProfit, toggleSessionShowCostProfit } from '../utils/jobCostVisibility';
-import { findMatchingApartmentByUnitAndProject } from '../utils/inquiryEngine';
+import { addJobToInquiryBookInDb } from '../utils/inquiryActions';
+import {
+  findMatchingApartmentByUnitAndProject,
+  getLegacyMigratedInquiryId,
+  LEGACY_INQUIRY_JOB_STATUSES,
+} from '../utils/inquiryEngine';
 import { saveQuickJobAtomically } from '../utils/jobPersistence';
 import {
   CORE_GROUP_LABELS,
@@ -223,8 +228,20 @@ export function QuickJobForm({
 
   const isEditing = Boolean(prefill?.jobId);
   const [loadedJobId, setLoadedJobId] = useState<string | null>(null);
+  const [addingToInquiryBook, setAddingToInquiryBook] = useState(false);
   const lastSavedDoneJobRef = useRef<Job | null>(null);
   const editBaselineRef = useRef<string | null>(null);
+
+  const currentJobIdForInquiry = prefill?.jobId ?? loadedJobId ?? undefined;
+  const linkedInquiry = useLiveQuery(async () => {
+    if (!currentJobIdForInquiry) return undefined;
+    const stableId = getLegacyMigratedInquiryId(currentJobIdForInquiry);
+    const byId = await db.inquiries.get(stableId);
+    if (byId && !byId.deleted) return byId;
+    return db.inquiries
+      .filter((i) => !i.deleted && i.sourceJobId === currentJobIdForInquiry)
+      .first();
+  }, [currentJobIdForInquiry]);
 
   // Mode chọn căn có sẵn hay tạo căn mới
   const [aptMode, setAptMode] = useState<'existing' | 'new'>(
@@ -1980,6 +1997,39 @@ export function QuickJobForm({
               className="whitespace-nowrap font-extrabold text-sky-700 underline"
             >
               Đổi
+            </button>
+          </div>
+        )}
+
+        {/* Chặng 7B.4 (M0): Gợi ý nhỏ thêm vào Sổ khách hỏi giá khi chọn 1 trong 4 trạng thái hỏi giá */}
+        {LEGACY_INQUIRY_JOB_STATUSES.has(status) && !linkedInquiry && !prefill?.convertInquiryId && (
+          <div className="flex items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs">
+            <span className="font-bold text-amber-950">Muốn được nhắc lại?</span>
+            <button
+              type="button"
+              disabled={addingToInquiryBook}
+              onClick={async () => {
+                if (!currentJobIdForInquiry) {
+                  onNotify('Hãy bấm Lưu việc trước rồi bấm Thêm vào Sổ khách hỏi giá.');
+                  return;
+                }
+                setAddingToInquiryBook(true);
+                try {
+                  const res = await addJobToInquiryBookInDb(currentJobIdForInquiry);
+                  if (res.inquiry) {
+                    onNotify(
+                      res.created
+                        ? 'Đã thêm vào Sổ khách hỏi giá để nhắc theo lịch 7/7/7!'
+                        : 'Việc này đã có trong Sổ khách hỏi giá.'
+                    );
+                  }
+                } finally {
+                  setAddingToInquiryBook(false);
+                }
+              }}
+              className="min-h-11 shrink-0 whitespace-nowrap rounded-xl bg-amber-600 px-3 text-xs font-extrabold text-white active:bg-amber-700 disabled:opacity-60"
+            >
+              {addingToInquiryBook ? 'Đang thêm...' : 'Thêm vào Sổ khách hỏi giá'}
             </button>
           </div>
         )}
