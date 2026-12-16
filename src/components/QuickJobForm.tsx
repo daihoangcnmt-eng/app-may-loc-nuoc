@@ -56,9 +56,7 @@ import { normalizeUnitCode } from '../utils/unitCode';
 import { buildZaloAutoKeyword, normalizePhoneVN } from '../utils/zalo';
 import { getLocalDeviceId, newUUID } from '../utils/uuid';
 import { getSessionShowCostProfit, toggleSessionShowCostProfit } from '../utils/jobCostVisibility';
-import { clearPotentialBuyTagOnCompletedInstall } from '../utils/customerTagEngine';
-import { markInquiryConvertedInDb } from '../utils/inquiryActions';
-import { buildInstalledMachineFromSale } from '../utils/machineCatalogEngine';
+import { saveQuickJobAtomically } from '../utils/jobPersistence';
 import {
   CORE_GROUP_LABELS,
   formatDateVN,
@@ -70,11 +68,7 @@ import {
   STATUS_LABELS,
   todayISO,
 } from '../utils/format';
-import { finishReminderCyclesForJob } from '../utils/reminderActions';
-import {
-  reconcileJobStock,
-  softDeleteJobWithStockRefund,
-} from '../utils/inventoryActions';
+import { softDeleteJobWithStockRefund } from '../utils/inventoryActions';
 import {
   computeInventorySnapshot,
   getLatestStockAudit,
@@ -124,7 +118,6 @@ import {
 } from '../utils/defaultCoreMaterials';
 import { buildDefaultTransferNote } from '../utils/vietqr';
 import {
-  buildQuickJobRecord,
   filterPackagesForServices,
   SECONDARY_JOB_STATUSES,
   selectRecentApartmentsForPicker,
@@ -962,176 +955,11 @@ export function QuickJobForm({
     setSaving(true);
     try {
       const nowISO = new Date().toISOString();
-      let aptId = selectedAptId;
-      let machineId = selectedMachineId;
-      let contactId = selectedContactId;
-      let finalContactName = activeContact?.name || '';
-      let finalContactPhone = activeContact?.phone;
-      let finalRole: ContactRole = effectiveRole;
-
-      if (aptMode === 'new') {
-        const cleanPhone = normalizePhoneVN(newPhone) || undefined;
-        const cleanUnit = newUnitCode.trim();
-        const normUnit = normalizeUnitCode(cleanUnit);
-        // Chống tạo trùng mã căn khi chốt từ Sổ khách hỏi giá hoặc nhập căn đã có sẵn
-        const existingDupApt = normUnit
-          ? apartments.find(
-              (a) =>
-                (a.normalizedUnitCode && normalizeUnitCode(a.normalizedUnitCode) === normUnit) ||
-                (a.unitCode && normalizeUnitCode(a.unitCode) === normUnit)
-            )
-          : undefined;
-
-        contactId = newUUID();
-        finalContactName = newCustomerName.trim() || newZaloName.trim() || 'Khách mới';
-        finalContactPhone = cleanPhone;
-        finalRole = newRole;
-
-        if (existingDupApt && prefill?.convertInquiryId) {
-          aptId = existingDupApt.id;
-          const existingCtId =
-            existingDupApt.currentTenantContactId || existingDupApt.ownerContactId;
-          if (existingCtId) {
-            contactId = existingCtId;
-          } else {
-            const newCt: Contact = {
-              id: contactId,
-              name: finalContactName,
-              phone: cleanPhone,
-              zaloName: newZaloName.trim() || (source.includes('zalo') ? finalContactName : undefined),
-              source,
-              sourceGroupId: sourceGroupId || undefined,
-              sourceGroupName: sourceGroupName || undefined,
-              role: newRole,
-              referrerId: referrerId || undefined,
-              createdAt: nowISO,
-              updatedAt: nowISO,
-            };
-            await db.contacts.put(newCt);
-          }
-          const aptMacs = machines.filter((m) => m.apartmentId === aptId);
-          machineId = aptMacs[0]?.id ?? '';
-        } else {
-        const newCt: Contact = {
-          id: contactId,
-          name: finalContactName,
-          phone: cleanPhone,
-          zaloName: newZaloName.trim() || (source.includes('zalo') ? finalContactName : undefined),
-          source,
-          sourceGroupId: sourceGroupId || undefined,
-          sourceGroupName: sourceGroupName || undefined,
-          role: newRole,
-          referrerId: referrerId || undefined,
-          createdAt: nowISO,
-          updatedAt: nowISO,
-        };
-
-        aptId = newUUID();
-        const newApt: Apartment = {
-          id: aptId,
-          project: newProject.trim() || 'Nhà riêng',
-          unitCode: cleanUnit,
-          normalizedUnitCode: normUnit,
-          detailAddress: newDetailAddr.trim() || cleanUnit,
-          ownerContactId: newRole === 'chu_nha' ? contactId : undefined,
-          currentTenantContactId: newRole === 'khach_thue' ? contactId : undefined,
-          occupancyHistory: [
-            {
-              contactId,
-              role: newRole,
-              fromDate: contactDate,
-              isCurrent: true,
-            },
-          ],
-          defaultReferrerId: referrerId || undefined,
-          createdAt: nowISO,
-          updatedAt: nowISO,
-        };
-
-        machineId = newUUID();
-        const newMac: Machine = {
-          id: machineId,
-          apartmentId: aptId,
-          brand: newBrand.trim() || 'Chưa rõ hãng',
-          model: newModel.trim(),
-          purchaseDate: serviceTypes.includes('lap_dat')
-            ? { isoDate: status === 'da_xong' ? executionDate : contactDate, precision: 'exact' }
-            : undefined,
-          createdAt: nowISO,
-          updatedAt: nowISO,
-        };
-
-        await db.transaction('rw', [db.contacts, db.apartments, db.machines], async () => {
-          await db.contacts.put(newCt);
-          await db.apartments.put(newApt);
-          await db.machines.put(newMac);
-        });
-        }
-      } else {
-        // Nếu căn chưa có máy nào -> tạo 1 máy mặc định
-        if (!machineId) {
-          machineId = newUUID();
-          await db.machines.put({
-            id: machineId,
-            apartmentId: aptId,
-            brand: 'Chưa rõ hãng',
-            model: '',
-            createdAt: nowISO,
-            updatedAt: nowISO,
-          });
-        }
-        // Lưu vĩnh viễn người giới thiệu lên hồ sơ khách/căn nếu mới chọn lần đầu
-        if (referrerId) {
-          if (contactId && !activeContact?.referrerId) {
-            await db.contacts.update(contactId, { referrerId, updatedAt: nowISO });
-          }
-          if (aptId && !selectedApt?.defaultReferrerId) {
-            await db.apartments.update(aptId, { defaultReferrerId: referrerId, updatedAt: nowISO });
-          }
-        }
-      }
-
       const jobId = prefill?.jobId ?? newUUID();
       const existingJob = prefill?.jobId ? await db.jobs.get(prefill.jobId) : undefined;
-
-      // Chặng 5b: Khi hoàn thành việc Bán / Lắp máy mới -> tự thêm máy vào căn hộ với ngày lắp = ngày thi công & bắt đầu chu kỳ lõi!
-      let soldMachineCreatedId = existingJob?.soldMachineCreatedId;
       const soldProduct = soldMachineProductId
         ? machineProducts.find((p) => p.id === soldMachineProductId)
         : undefined;
-
-      if (soldProduct && status === 'da_xong') {
-        const installDate = executionDate || todayISO();
-        if (!soldMachineCreatedId) {
-          // Nếu vừa tạo căn mới ở trên và máy mặc định trùng tên thì cập nhật luôn máy đó, còn căn cũ thì tạo máy mới (1 căn có thể nhiều máy)
-          const reuseNewAptMachine = aptMode === 'new' && Boolean(machineId);
-          const installedMachine = buildInstalledMachineFromSale({
-            product: soldProduct,
-            apartmentId: aptId,
-            installDate,
-            deviceId: getLocalDeviceId(),
-            nowISO,
-            existingMachineId: reuseNewAptMachine ? machineId : undefined,
-          });
-          await db.machines.put(installedMachine);
-          machineId = installedMachine.id;
-          soldMachineCreatedId = installedMachine.id;
-        } else {
-          // Đã từng tạo máy cho việc bán này -> chỉ cập nhật lại ngày lắp nếu người dùng đổi ngày thi công (không tạo trùng!)
-          const prevMac = await db.machines.get(soldMachineCreatedId);
-          if (prevMac && !prevMac.deleted) {
-            await db.machines.update(soldMachineCreatedId, {
-              purchaseDate: {
-                isoDate: installDate,
-                precision: 'exact',
-                label: `Lắp máy mới (${installDate})`,
-              },
-              updatedAt: nowISO,
-            });
-            machineId = soldMachineCreatedId;
-          }
-        }
-      }
 
       const parsedTdsFeed =
         tdsFeedInput.trim() !== '' && Number.isFinite(Number(tdsFeedInput))
@@ -1146,119 +974,88 @@ export function QuickJobForm({
           ? Math.max(0, Math.round(Number(tdsAfterFunctionalInput)))
           : undefined;
 
-      // Chặng 6B.1 + 7C-2: Dựng bản ghi Job bằng hàm thuần buildQuickJobRecord (giữ nguyên 100% trường)
-      const jobRecord = buildQuickJobRecord({
-        existingJob,
-        jobId,
-        contactDate,
-        scheduledDate,
-        scheduledTime,
-        effectiveDurationMinutes,
-        executionDate,
-        apartmentId: aptId,
-        machineId,
-        contactId,
-        serviceTypes,
-        items,
-        selectedPackageId,
-        soldMachineProductId,
-        sourceGroupId,
-        sourceGroupName,
-        soldMachineCreatedId,
-        costTouched,
-        totalCost: effectiveCost,
-        itemsRefSum,
-        collectedNum,
-        paymentEntries,
-        tdsFeed: parsedTdsFeed,
-        tdsAfterRo: parsedTdsAfterRo,
-        tdsAfterFunctional: parsedTdsAfterFunctional,
-        tdsLegacyUncertainPoint,
-        symptoms,
-        actualCause,
-        inspectionFindings,
-        suggestedMaterialIds,
-        warrantyText,
-        referrerId,
-        effectiveCommission,
-        profit,
-        status,
-        coreGroups,
-        notes,
-        nowISO,
-      });
-
-      await db.jobs.put(jobRecord);
-      setLoadedExistingJob(jobRecord);
-
-      // Chặng 6E-1: Nếu việc được tạo từ nút [Chốt] trong Sổ khách hỏi giá -> cập nhật bản ghi Inquiry sang Đã chốt
-      if (prefill?.convertInquiryId) {
-        await markInquiryConvertedInDb({
-          inquiryId: prefill.convertInquiryId,
-          apartmentId: aptId,
-          contactId,
-          jobId,
-        });
-      }
-
-      // Chặng 7A.2: Khi hoàn thành việc Lắp đặt máy mới -> tự gỡ nhãn thủ công "Tiềm năng mua máy"
-      if (status === 'da_xong' && (serviceTypes.includes('lap_dat') || Boolean(soldProduct))) {
-        const currentApt = await db.apartments.get(aptId);
-        if (currentApt?.manualTags?.includes('tiem_nang_mua_may')) {
-          await db.apartments.update(aptId, {
-            manualTags: clearPotentialBuyTagOnCompletedInstall(currentApt.manualTags),
-            updatedAt: nowISO,
-          });
-        }
-      }
-
-      // Chặng 6B: Nếu đóng việc Sửa chữa có "Nguyên nhân thực tế" -> tự lưu vào Sổ tay sự cố (troubleshootingLogs)
-      if (actualCause.trim() && (status === 'da_xong' || serviceTypes.includes('sua_chua'))) {
-        const targetMachine = machineId ? await db.machines.get(machineId) : undefined;
-        const existingLog = await db.troubleshootingLogs
-          .where('jobId')
-          .equals(jobId)
-          .first();
-        await db.troubleshootingLogs.put({
-          id: existingLog?.id ?? newUUID(),
-          jobId,
-          machineId,
-          apartmentId: aptId,
-          brand: targetMachine?.brand,
-          model: targetMachine?.model,
-          symptoms: symptoms.length > 0 ? symptoms : ['Sửa chữa máy lọc nước'],
-          actualCause: actualCause.trim(),
-          resolution: notes.trim() || undefined,
-          materialsUsed: items.map((it) => it.name),
-          tdsFeed: parsedTdsFeed,
-          tdsAfterRo: parsedTdsAfterRo,
-          tdsAfterFunctional: parsedTdsAfterFunctional,
-          date: executionDate || todayISO(),
-          createdAt: existingLog?.createdAt ?? nowISO,
-          deleted: false,
-        });
-      }
-
-      // Tự động trừ kho khi "Đã xong" / hoàn kho khi hủy hoặc chuyển ngược hoặc sửa số lượng (không trừ 2 lần!)
       const aptLabelForStock =
         (aptMode === 'existing'
           ? selectedApt?.normalizedUnitCode || selectedApt?.unitCode || selectedApt?.project
           : newUnitCode.trim() || newProject.trim()) || '';
-      await reconcileJobStock({
-        job: jobRecord,
-        prevJob: existingJob,
-        jobLabel: aptLabelForStock,
+
+      // Chặng 7B.2 (A5): Toàn bộ ghi việc/căn/máy/khách hỏi giá/nhãn/Sổ sự cố/kho/đợt nhắc chạy trong 1 db.transaction duy nhất
+      const saved = await saveQuickJobAtomically({
+        aptMode,
+        newApartment:
+          aptMode === 'new'
+            ? {
+                project: newProject,
+                unitCode: newUnitCode,
+                detailAddress: newDetailAddr,
+                customerName: newCustomerName,
+                zaloName: newZaloName,
+                phone: newPhone,
+                role: newRole,
+                source,
+                sourceGroupId: sourceGroupId || undefined,
+                sourceGroupName: sourceGroupName || undefined,
+                referrerId: referrerId || undefined,
+                brand: newBrand,
+                model: newModel,
+              }
+            : undefined,
+        recordParams: {
+          existingJob,
+          jobId,
+          contactDate,
+          scheduledDate,
+          scheduledTime,
+          effectiveDurationMinutes,
+          executionDate,
+          apartmentId: selectedAptId,
+          machineId: selectedMachineId,
+          contactId: selectedContactId,
+          serviceTypes,
+          items,
+          selectedPackageId,
+          soldMachineProductId,
+          sourceGroupId,
+          sourceGroupName,
+          costTouched,
+          totalCost: effectiveCost,
+          itemsRefSum,
+          collectedNum,
+          paymentEntries,
+          tdsFeed: parsedTdsFeed,
+          tdsAfterRo: parsedTdsAfterRo,
+          tdsAfterFunctional: parsedTdsAfterFunctional,
+          tdsLegacyUncertainPoint,
+          symptoms,
+          actualCause,
+          inspectionFindings,
+          suggestedMaterialIds,
+          warrantyText,
+          referrerId,
+          effectiveCommission,
+          profit,
+          status,
+          coreGroups,
+          notes,
+          nowISO,
+        },
+        soldProduct,
+        convertInquiryId: prefill?.convertInquiryId,
+        jobLabelForStock: aptLabelForStock,
       });
 
-      // Cập nhật đợt nhắc nếu Hẹn hoặc Đã xong
-      await finishReminderCyclesForJob({
-        machineId,
+      const {
+        jobRecord,
         apartmentId: aptId,
-        coreGroups,
-        status,
-      });
+        machineId,
+        contactId,
+        finalContactName,
+        finalContactPhone,
+        finalRole,
+      } = saved;
+      setLoadedExistingJob(jobRecord);
 
-      // Luồng sau khi lưu:
+      // Luồng sau khi lưu (nằm ngoài transaction):
       // 1) Trạng thái "Hẹn" -> hiện hộp thoại "Thêm vào lịch điện thoại"
       if (status === 'hen') {
         const [savedApt, savedCt] = await Promise.all([
@@ -1324,19 +1121,21 @@ export function QuickJobForm({
     if (cleanPhone.length >= 9) updates.phone = cleanPhone;
     if (postDonePrompt.roleValue !== 'chua_ro') updates.role = postDonePrompt.roleValue;
 
-    await db.contacts.update(postDonePrompt.contactId, updates);
+    await db.transaction('rw', [db.contacts, db.apartments], async () => {
+      await db.contacts.update(postDonePrompt.contactId, updates);
 
-    if (postDonePrompt.roleValue === 'chu_nha') {
-      await db.apartments.update(postDonePrompt.apartmentId, {
-        ownerContactId: postDonePrompt.contactId,
-        updatedAt: nowISO,
-      });
-    } else if (postDonePrompt.roleValue === 'khach_thue') {
-      await db.apartments.update(postDonePrompt.apartmentId, {
-        currentTenantContactId: postDonePrompt.contactId,
-        updatedAt: nowISO,
-      });
-    }
+      if (postDonePrompt.roleValue === 'chu_nha') {
+        await db.apartments.update(postDonePrompt.apartmentId, {
+          ownerContactId: postDonePrompt.contactId,
+          updatedAt: nowISO,
+        });
+      } else if (postDonePrompt.roleValue === 'khach_thue') {
+        await db.apartments.update(postDonePrompt.apartmentId, {
+          currentTenantContactId: postDonePrompt.contactId,
+          updatedAt: nowISO,
+        });
+      }
+    });
 
     const nextPhotoPrompt = {
       jobId: postDonePrompt.jobId,

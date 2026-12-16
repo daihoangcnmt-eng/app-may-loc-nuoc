@@ -180,15 +180,17 @@ export async function softDeletePurchaseReceipt(
 }
 
 /**
- * Tự động trừ / hoàn kho cho 1 công việc khi lưu, sửa, chuyển trạng thái, hủy hoặc xóa.
- * - Dùng cơ chế append-only (chỉ thêm dòng chênh lệch `xuat` hoặc `hoan`), KHÔNG BAO GIỜ trừ 2 lần.
- * - Việc cũ nhập từ Excel đã "Đã xong" trước Chặng 5 không bị trừ ngược.
- * - Chặng 6C.3: Việc có ngày TRƯỚC mốc kiểm kho gần nhất không làm thay đổi tồn hiện tại.
+ * Chạy logic trừ/hoàn kho ngay trong transaction đang mở (hoặc độc lập nếu được bọc bởi caller).
+ * Chặng 7B.2 (A5): tách phần đọc+tính+ghi để dùng chung trong 1 db.transaction duy nhất khi Lưu/Xóa việc.
  */
-export async function reconcileJobStock(params: {
+export async function reconcileJobStockInTx(params: {
   job: Job;
   prevJob?: Job;
   jobLabel?: string;
+  nowISO?: string;
+  deviceId?: string;
+  today?: string;
+  _injectFaultAtStepForTest?: 'before_stock_write';
 }): Promise<{ addedMovements: StockMovement[]; blockedByAuditBaseline?: boolean }> {
   const [packages, materials, allMovements, allAudits, settings] = await Promise.all([
     db.packages.filter((p) => !p.deleted).toArray(),
@@ -198,7 +200,7 @@ export async function reconcileJobStock(params: {
     db.settings.get('main'),
   ]);
 
-  const today = todayISO();
+  const today = params.today ?? todayISO();
   const snapshot = computeInventorySnapshot({
     materials,
     stockMovements: allMovements,
@@ -208,8 +210,8 @@ export async function reconcileJobStock(params: {
   });
 
   const existingJobMovements = allMovements.filter((m) => m.jobId === params.job.id);
-  const nowISO = new Date().toISOString();
-  const deviceId = getLocalDeviceId();
+  const nowISO = params.nowISO ?? new Date().toISOString();
+  const deviceId = params.deviceId ?? getLocalDeviceId();
 
   const { movementsToAdd, markInventoryTracked, blockedByAuditBaseline } =
     computeJobStockDeltaMovements({
@@ -225,40 +227,75 @@ export async function reconcileJobStock(params: {
       stockAudits: allAudits,
     });
 
-  if (movementsToAdd.length > 0 || (markInventoryTracked && !params.job.inventoryTracked)) {
-    await db.transaction('rw', [db.stockMovements, db.jobs], async () => {
-      if (movementsToAdd.length > 0) {
-        await db.stockMovements.bulkPut(movementsToAdd);
-      }
-      if (markInventoryTracked && !params.job.inventoryTracked && !params.job.deleted) {
-        await db.jobs.update(params.job.id, {
-          inventoryTracked: true,
-          updatedAt: nowISO,
-          deviceId,
-        });
-      }
+  if (params._injectFaultAtStepForTest === 'before_stock_write') {
+    throw new Error('Injected test fault before_stock_write');
+  }
+
+  if (movementsToAdd.length > 0) {
+    await db.stockMovements.bulkPut(movementsToAdd);
+  }
+  if (markInventoryTracked && !params.job.inventoryTracked && !params.job.deleted) {
+    await db.jobs.update(params.job.id, {
+      inventoryTracked: true,
+      updatedAt: nowISO,
+      deviceId,
     });
   }
 
   return { addedMovements: movementsToAdd, blockedByAuditBaseline };
 }
 
-/** Xóa mềm 1 công việc và tự động hoàn kho nếu việc đó từng trừ kho */
-export async function softDeleteJobWithStockRefund(jobId: string): Promise<void> {
-  const existing = await db.jobs.get(jobId);
-  if (!existing || existing.deleted) return;
+/**
+ * Tự động trừ / hoàn kho cho 1 công việc khi lưu, sửa, chuyển trạng thái, hủy hoặc xóa.
+ * - Dùng cơ chế append-only (chỉ thêm dòng chênh lệch `xuat` hoặc `hoan`), KHÔNG BAO GIỜ trừ 2 lần.
+ * - Việc cũ nhập từ Excel đã "Đã xong" trước Chặng 5 không bị trừ ngược.
+ * - Chặng 6C.3: Việc có ngày TRƯỚC mốc kiểm kho gần nhất không làm thay đổi tồn hiện tại.
+ */
+export async function reconcileJobStock(params: {
+  job: Job;
+  prevJob?: Job;
+  jobLabel?: string;
+}): Promise<{ addedMovements: StockMovement[]; blockedByAuditBaseline?: boolean }> {
+  return db.transaction(
+    'rw',
+    [db.packages, db.materials, db.stockMovements, db.stockAudits, db.settings, db.jobs],
+    async () => reconcileJobStockInTx(params)
+  );
+}
 
+/**
+ * Xóa mềm 1 công việc và tự động hoàn kho trong CÙNG 1 transaction (Chặng 7B.2 – A5).
+ * Nếu bước hoàn kho lỗi, việc xóa mềm cũng được rollback toàn bộ.
+ */
+export async function softDeleteJobWithStockRefund(jobId: string): Promise<void> {
   const nowISO = new Date().toISOString();
   const deviceId = getLocalDeviceId();
-  const deletedJob: Job = {
-    ...existing,
-    deleted: true,
-    updatedAt: nowISO,
-    deviceId,
-  };
+  const today = todayISO();
 
-  await db.jobs.put(deletedJob);
-  await reconcileJobStock({ job: deletedJob, prevJob: existing });
+  await db.transaction(
+    'rw',
+    [db.jobs, db.stockMovements, db.packages, db.materials, db.stockAudits, db.settings],
+    async () => {
+      const existing = await db.jobs.get(jobId);
+      if (!existing || existing.deleted) return;
+
+      const deletedJob: Job = {
+        ...existing,
+        deleted: true,
+        updatedAt: nowISO,
+        deviceId,
+      };
+
+      await db.jobs.put(deletedJob);
+      await reconcileJobStockInTx({
+        job: deletedJob,
+        prevJob: existing,
+        nowISO,
+        deviceId,
+        today,
+      });
+    }
+  );
 }
 
 /**
