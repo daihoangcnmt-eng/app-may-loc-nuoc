@@ -129,6 +129,11 @@ import {
   SECONDARY_JOB_STATUSES,
   selectRecentApartmentsForPicker,
 } from '../utils/quickJobFormHelper';
+import {
+  mergeInspectionFindings,
+  normalizeInspectionFindings,
+  sanitizeInspectionFindingLine,
+} from '../utils/inspectionFindingsHelper';
 import type { QuickJobPrefill } from './TodayView';
 
 interface QuickJobFormProps {
@@ -330,6 +335,10 @@ export function QuickJobForm({
   const tdsFileRef = useRef<HTMLInputElement>(null);
   const [symptoms, setSymptoms] = useState<string[]>(prefill?.symptoms ?? []);
   const [actualCause, setActualCause] = useState('');
+  const [inspectionFindings, setInspectionFindings] = useState<string[]>(() =>
+    normalizeInspectionFindings(prefill?.inspectionFindings)
+  );
+  const [newFindingInput, setNewFindingInput] = useState('');
   const [suggestedMaterialIds, setSuggestedMaterialIds] = useState<string[]>(
     prefill?.suggestedMaterialIds ?? []
   );
@@ -401,7 +410,13 @@ export function QuickJobForm({
       setSelectedAptId(existing.apartmentId);
       setSelectedMachineId(existing.machineId ?? '');
       setSelectedContactId(existing.contactId);
-      setServiceTypes(existing.serviceTypes.length ? existing.serviceTypes : ['thay_loi']);
+      const baseServices: ServiceType[] = existing.serviceTypes.length
+        ? existing.serviceTypes
+        : ['thay_loi'];
+      const mergedServices: ServiceType[] = prefill.serviceTypes?.length
+        ? Array.from(new Set<ServiceType>([...baseServices, ...prefill.serviceTypes]))
+        : baseServices;
+      setServiceTypes(mergedServices);
       setSelectedPackageId(existing.packageId ?? '');
       setSoldMachineProductId(existing.soldMachineProductId ?? '');
       setItems(existing.items ?? []);
@@ -444,9 +459,24 @@ export function QuickJobForm({
           : ''
       );
       setTdsLegacyUncertainPoint(Boolean(resolvedTds.tdsLegacyUncertainPoint));
-      setSymptoms(existing.symptoms ?? []);
+      setSymptoms(
+        Array.from(
+          new Set([...(existing.symptoms ?? []), ...(prefill.symptoms ?? [])].filter(Boolean))
+        )
+      );
       setActualCause(existing.actualCause ?? '');
-      setSuggestedMaterialIds(existing.suggestedMaterialIds ?? []);
+      setInspectionFindings(
+        mergeInspectionFindings(existing.inspectionFindings, prefill.inspectionFindings)
+      );
+      setSuggestedMaterialIds(
+        Array.from(
+          new Set(
+            [...(existing.suggestedMaterialIds ?? []), ...(prefill.suggestedMaterialIds ?? [])].filter(
+              Boolean
+            )
+          )
+        )
+      );
       setWarrantyText(existing.warrantyText ?? '');
 
       const ct = await db.contacts.get(existing.contactId);
@@ -1146,6 +1176,7 @@ export function QuickJobForm({
         tdsLegacyUncertainPoint,
         symptoms,
         actualCause,
+        inspectionFindings,
         suggestedMaterialIds,
         warrantyText,
         referrerId,
@@ -1586,6 +1617,87 @@ export function QuickJobForm({
               />
             </div>
           )}
+        </div>
+      )}
+
+      {/* Khối Kết quả kiểm tra gửi khách (Chặng 6F — giữ nguyên khi đổi Hẹn lịch <-> Làm xong) */}
+      {(inspectionFindings.length > 0 ||
+        serviceTypes.includes('sua_chua') ||
+        serviceTypes.includes('bao_hanh')) && (
+        <div className="rounded-2xl border border-sky-200 bg-sky-50/60 p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <span className="text-xs font-extrabold text-sky-950">
+                Kết quả kiểm tra ({inspectionFindings.length})
+              </span>
+              <p className="text-[11px] text-sky-800/80">
+                In gọn trên Phiếu dịch vụ gửi khách — không kèm gợi ý AI hay giá vốn.
+              </p>
+            </div>
+          </div>
+
+          {inspectionFindings.length > 0 && (
+            <div className="space-y-1.5">
+              {inspectionFindings.map((line, idx) => (
+                <div key={idx} className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={line}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setInspectionFindings((prev) =>
+                        prev.map((item, i) => (i === idx ? val : item))
+                      );
+                    }}
+                    aria-label={`Kết quả kiểm tra dòng ${idx + 1}`}
+                    className="h-11 min-w-0 flex-1 rounded-xl border border-sky-200 bg-white px-3 text-sm font-semibold text-slate-900 focus:border-sky-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setInspectionFindings((prev) => prev.filter((_, i) => i !== idx))
+                    }
+                    aria-label="Xóa dòng kết quả kiểm tra"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-rose-200 bg-white text-rose-600 active:bg-rose-50"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              value={newFindingInput}
+              onChange={(e) => setNewFindingInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  const clean = sanitizeInspectionFindingLine(newFindingInput);
+                  if (!clean) return;
+                  setInspectionFindings((prev) => mergeInspectionFindings(prev, [clean]));
+                  setNewFindingInput('');
+                }
+              }}
+              placeholder="Thêm 1 dòng kết quả kiểm tra..."
+              className="h-11 min-w-0 flex-1 rounded-xl border border-sky-200 bg-white px-3 text-sm text-slate-900"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const clean = sanitizeInspectionFindingLine(newFindingInput);
+                if (!clean) return;
+                setInspectionFindings((prev) => mergeInspectionFindings(prev, [clean]));
+                setNewFindingInput('');
+              }}
+              className="flex h-11 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl bg-sky-600 px-3 text-xs font-extrabold text-white active:bg-sky-700"
+            >
+              <Plus className="h-4 w-4 shrink-0" />
+              Thêm dòng
+            </button>
+          </div>
         </div>
       )}
     </section>
@@ -3402,6 +3514,7 @@ export function QuickJobForm({
                   ? tdsLegacyUncertainPoint || undefined
                   : receiptJob.tdsLegacyUncertainPoint,
               warrantyText: warrantyText.trim() || receiptJob.warrantyText,
+              inspectionFindings: normalizeInspectionFindings(inspectionFindings),
               notes: notes.trim() || receiptJob.notes,
             }}
             onClose={() => setReceiptJob(null)}
@@ -3410,16 +3523,25 @@ export function QuickJobForm({
         );
       })()}
 
-      {/* Modal Chẩn đoán sự cố AI (Chặng 6B) */}
+      {/* Modal Chẩn đoán sự cố AI (Chặng 6B + 6F) */}
       {showTroubleshooter && (
         <TroubleshooterModal
           initialApartmentId={selectedAptId || undefined}
           initialMachineId={selectedMachineId || undefined}
           initialDescription={notes}
-          onApplyMaterialsToCurrentJob={({ symptoms: sym, suggestedMaterialIds: matIds }) => {
+          onApplyMaterialsToCurrentJob={({
+            symptoms: sym,
+            suggestedMaterialIds: matIds,
+            inspectionFindings: nextFindings,
+          }) => {
             setSymptoms(sym);
             setSuggestedMaterialIds(matIds);
-            onNotify(`Đã gắn ${matIds.length} vật tư gợi ý vào việc sửa chữa!`);
+            if (nextFindings && nextFindings.length > 0) {
+              setInspectionFindings((prev) => mergeInspectionFindings(prev, nextFindings));
+              onNotify(`Đã đưa ${nextFindings.length} kết quả kiểm tra vào việc đang mở!`);
+            } else {
+              onNotify(`Đã gắn ${matIds.length} vật tư gợi ý vào việc sửa chữa!`);
+            }
           }}
           onClose={() => setShowTroubleshooter(false)}
           onNotify={onNotify}

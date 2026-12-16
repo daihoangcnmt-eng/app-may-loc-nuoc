@@ -353,6 +353,7 @@ export function buildFullExportWorkbook(dataset: FullExcelExportDataset): XLSX.W
     'TDS Nước sau lõi RO (ppm)',
     'TDS Nước sau cụm lõi chức năng (ppm)',
     'Nguyên nhân sự cố',
+    'Kết quả kiểm tra',
   ];
   const jobRows = sortedJobs.map((j) => {
     const apt = aptById.get(j.apartmentId);
@@ -397,6 +398,7 @@ export function buildFullExportWorkbook(dataset: FullExcelExportDataset): XLSX.W
       tds.tdsAfterRo !== undefined ? tds.tdsAfterRo : '',
       tds.tdsAfterFunctional !== undefined ? tds.tdsAfterFunctional : '',
       j.actualCause || '',
+      (j.inspectionFindings ?? []).filter(Boolean).join('; '),
     ];
   });
   XLSX.utils.book_append_sheet(

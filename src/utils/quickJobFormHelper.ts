@@ -14,6 +14,7 @@ import {
   derivePaymentFieldsFromHistory,
 } from './paymentEngine.ts';
 import { cleanResolvedReviewFlags } from './reviewEngine.ts';
+import { normalizeInspectionFindings } from './inspectionFindingsHelper.ts';
 
 export const PRIMARY_JOB_STATUSES: JobStatus[] = ['hen', 'da_xong'];
 
@@ -143,6 +144,7 @@ export interface BuildQuickJobRecordParams {
   tdsLegacyUncertainPoint: boolean;
   symptoms: string[];
   actualCause: string;
+  inspectionFindings?: string[];
   suggestedMaterialIds: string[];
   warrantyText: string;
   referrerId: string;
@@ -163,6 +165,10 @@ export function buildQuickJobRecord(p: BuildQuickJobRecordParams): Job {
     p.paymentEntries,
     createDefaultNewJobPaymentStatus(p.collectedNum)
   );
+  const normalizedFindings = normalizeInspectionFindings(p.inspectionFindings);
+  const hadExistingFindings =
+    Array.isArray(p.existingJob?.inspectionFindings) &&
+    p.existingJob.inspectionFindings.length > 0;
 
   const raw: Job = {
     ...(p.existingJob ?? {}),
@@ -203,6 +209,12 @@ export function buildQuickJobRecord(p: BuildQuickJobRecordParams): Job {
     tdsPoint: undefined,
     symptoms: p.symptoms.length > 0 ? p.symptoms : undefined,
     actualCause: p.actualCause.trim() || undefined,
+    inspectionFindings:
+      normalizedFindings.length > 0
+        ? normalizedFindings
+        : hadExistingFindings
+          ? []
+          : undefined,
     suggestedMaterialIds: p.suggestedMaterialIds.length > 0 ? p.suggestedMaterialIds : undefined,
     warrantyText: p.warrantyText.trim() || undefined,
     referrerId: p.referrerId || undefined,
