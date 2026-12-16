@@ -386,6 +386,29 @@ export function buildNewInquiry(params: {
   };
 }
 
+/**
+ * Kiểm tra xem khách hỏi giá có được phép nhắn nhắc hay không (Chặng 7B.4 – B5).
+ * Khách đang ở `khong_tiem_nang` KHÔNG được nhắn trước khi bấm "Đưa lại vào danh sách".
+ */
+export function canSendInquiryReminder(
+  inquiry: Pick<Inquiry, 'status'>
+): { allowed: boolean; reason?: string } {
+  if (inquiry.status === 'khong_tiem_nang') {
+    return {
+      allowed: false,
+      reason:
+        'Khách đang ở trạng thái Không tiềm năng — hãy bấm "Đưa lại vào danh sách" trước khi nhắn.',
+    };
+  }
+  if (inquiry.status === 'da_chot' || inquiry.status === 'tu_choi') {
+    return {
+      allowed: false,
+      reason: 'Khách hỏi giá đã đóng (Đã chốt hoặc Từ chối).',
+    };
+  }
+  return { allowed: true };
+}
+
 /** Ghi nhận đã nhắn nhắc 1 lần: Mới hỏi -> Đã nhắc 1 (+7 ngày); Đã nhắc 1 -> Đã nhắc 2 (+7 ngày tự đóng) */
 export function applyInquiryReminded(
   inquiry: Inquiry,
@@ -397,7 +420,15 @@ export function applyInquiryReminded(
   nowISO = new Date().toISOString()
 ): Inquiry {
   const cadence = resolveInquiryCadence(settings);
-  if (inquiry.status === 'da_chot' || inquiry.status === 'tu_choi') {
+  // Chặng 7B.4 (B5): không thay đổi trạng thái khách đã đóng hoặc Không tiềm năng
+  if (!canSendInquiryReminder(inquiry).allowed) {
+    return inquiry;
+  }
+
+  // Chặng 7B.4 (B5): bấm Nhắn lại trong CÙNG 1 NGÀY thì KHÔNG tăng bậc nhắc (giữ nguyên Đã nhắc 1/2)
+  const lastRemindedDay = (inquiry.lastRemindedDate || '').slice(0, 10);
+  const todayDay = (todayISO || '').slice(0, 10);
+  if (lastRemindedDay && todayDay && lastRemindedDay === todayDay) {
     return inquiry;
   }
 

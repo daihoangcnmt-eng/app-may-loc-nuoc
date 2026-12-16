@@ -28,6 +28,7 @@ import {
 } from '../utils/inquiryActions';
 import {
   buildConvertInquiryToJobPrefill,
+  canSendInquiryReminder,
   composeInquiryReminderMessage,
   computeInquirySummary,
   INQUIRY_INTEREST_LABELS,
@@ -154,6 +155,14 @@ export function InquiriesView({
   }, [summary, filterTab, search]);
 
   function handleOpenRemindMessage(ev: EvaluatedInquiry) {
+    const canSend = canSendInquiryReminder({ status: ev.effectiveStatus });
+    if (!canSend.allowed) {
+      onNotify(
+        canSend.reason ||
+          'Khách đang ở Không tiềm năng — hãy bấm "Đưa lại vào danh sách" trước khi nhắn.'
+      );
+      return;
+    }
     const step = ev.nextRemindStep ?? (ev.inquiry.remindCount >= 1 ? 2 : 1);
     const msg = composeInquiryReminderMessage({
       inquiry: ev.inquiry,
@@ -487,26 +496,33 @@ export function InquiriesView({
                     </button>
                   </div>
                 ) : ev.effectiveStatus === 'khong_tiem_nang' || ev.effectiveStatus === 'tu_choi' ? (
-                  <div className="grid grid-cols-2 gap-2 pt-0.5">
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await reopenInquiryInDb(i.id);
-                        onNotify(`Đã đưa ${i.customerName} trở lại danh sách theo dõi!`);
-                      }}
-                      className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-2 text-xs font-extrabold text-sky-800 active:bg-sky-100"
-                    >
-                      <RotateCcw className="h-4 w-4" />
-                      Đưa lại vào danh sách
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleConvertInquiry(i)}
-                      className="flex min-h-11 items-center justify-center gap-1 rounded-xl bg-emerald-600 px-2 text-xs font-extrabold text-white active:bg-emerald-700"
-                    >
-                      <CheckCircle2 className="h-4 w-4" />
-                      Chốt → Tạo việc
-                    </button>
+                  <div className="space-y-1.5 pt-0.5">
+                    {ev.effectiveStatus === 'khong_tiem_nang' && (
+                      <p className="rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-600">
+                        Đang ở Không tiềm năng (đã khóa nút Nhắn) — bấm "Đưa lại vào danh sách" để nhắn lại.
+                      </p>
+                    )}
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await reopenInquiryInDb(i.id);
+                          onNotify(`Đã đưa ${i.customerName} trở lại danh sách theo dõi!`);
+                        }}
+                        className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-2 text-xs font-extrabold text-sky-800 active:bg-sky-100"
+                      >
+                        <RotateCcw className="h-4 w-4" />
+                        Đưa lại vào danh sách
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleConvertInquiry(i)}
+                        className="flex min-h-11 items-center justify-center gap-1 rounded-xl bg-emerald-600 px-2 text-xs font-extrabold text-white active:bg-emerald-700"
+                      >
+                        <CheckCircle2 className="h-4 w-4" />
+                        Chốt → Tạo việc
+                      </button>
+                    </div>
                   </div>
                 ) : i.convertedApartmentId ? (
                   <button

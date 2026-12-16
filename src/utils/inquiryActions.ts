@@ -14,6 +14,7 @@ import {
   applyInquiryReminded,
   applyInquiryReopen,
   buildLegacyJobInquiryMigration,
+  canSendInquiryReminder,
   computeInquirySummary,
   getLegacyMigratedInquiryId,
   resolveInquiryCadence,
@@ -46,6 +47,21 @@ export async function markInquiryRemindedInDb(
   ]);
   const effSettings = settings ?? DEFAULT_SETTINGS;
 
+  // Chặng 7B.4 (B5): chặn ghi nhắc cho khách Không tiềm năng / Đã chốt / Từ chối
+  if (existing && !existing.deleted) {
+    const canSend = canSendInquiryReminder(existing);
+    if (!canSend.allowed) {
+      const curBatch = await getTodayBatchSendStatusFromDb(effSettings.dailyBatchMessageLimit);
+      return {
+        updated: existing,
+        batchSentToday: curBatch.usedToday,
+        batchLimit: curBatch.limit,
+        blockedByLimit: false,
+        message: canSend.reason,
+      };
+    }
+  }
+
   // Chặng 7B.4 (B4): kiểm tra giới hạn tin/ngày TRƯỚC khi ghi nhận nếu gọi độc lập (recordBatch !== false)
   let batchStatus = await getTodayBatchSendStatusFromDb(effSettings.dailyBatchMessageLimit);
   if (options?.recordBatch !== false) {
@@ -66,7 +82,9 @@ export async function markInquiryRemindedInDb(
   let updated: Inquiry | undefined;
   if (existing && !existing.deleted) {
     updated = applyInquiryReminded(existing, today, effSettings);
-    await db.inquiries.put(updated);
+    if (updated !== existing) {
+      await db.inquiries.put(updated);
+    }
   }
   return {
     updated,
