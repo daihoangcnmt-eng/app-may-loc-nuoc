@@ -72,11 +72,49 @@ import {
   type SyncStatusKind,
 } from './syncStore';
 
-export { useSyncEngineState, type PendingInitialMergePrompt, type SyncEngineState, type SyncStatusKind };
+export {
+  getSyncEngineState,
+  useSyncEngineState,
+  type PendingInitialMergePrompt,
+  type SyncEngineState,
+  type SyncStatusKind,
+};
+
+export interface SyncRuntimeOverrides {
+  ensureValidAccessToken?: (settings: AppSettings) => Promise<string | null>;
+  fetchDriveUserInfo?: (accessToken: string) => Promise<{ emailAddress?: string }>;
+  listAppDataFiles?: (accessToken: string) => Promise<DriveAppDataFile[]>;
+  downloadDeviceSnapshotFromDrive?: (
+    accessToken: string,
+    fileId: string
+  ) => Promise<DeviceSyncSnapshot | null>;
+  uploadDeviceSnapshotToDrive?: (params: {
+    accessToken: string;
+    deviceId: string;
+    snapshot: DeviceSyncSnapshot;
+    existingFileId?: string;
+  }) => Promise<DriveAppDataFile>;
+  uploadPhotoBlobToDrive?: (params: {
+    accessToken: string;
+    photoId: string;
+    blob: Blob;
+  }) => Promise<DriveAppDataFile>;
+  deleteDriveFile?: (accessToken: string, fileId: string) => Promise<void>;
+  skipAutoDailyBackup?: boolean;
+}
+
+let runtimeOverrides: SyncRuntimeOverrides | null = null;
+
+/** Chỉ dùng cho kiểm thử tự động (tiêm lớp Drive giả chạy cùng fake-indexeddb) */
+export function setSyncRuntimeOverridesForTest(overrides: SyncRuntimeOverrides | null): void {
+  runtimeOverrides = overrides;
+}
 
 let engineState: SyncEngineState = getSyncEngineState();
 let initialized = false;
 let syncInProgress = false;
+let localMutationSeq = 0;
+let rerunRequestedWhileSyncing = false;
 let debounceTimer: number | null = null;
 let cachedDriveFiles: DriveAppDataFile[] = [];
 
@@ -154,8 +192,12 @@ export async function initSyncEngine(): Promise<{
   });
 
   setLocalMutationListener(() => {
+    localMutationSeq += 1;
     if (!engineState.enabled) return;
     setPendingPushFlag(true);
+    if (syncInProgress) {
+      rerunRequestedWhileSyncing = true;
+    }
     scheduleDebouncedSync();
   });
 
@@ -441,8 +483,11 @@ async function applyRemoteWritesToDexie(
 export async function runSyncNow(options?: {
   reason?: 'startup' | 'visibility' | 'auto_debounce' | 'manual' | 'online' | 'signin' | 'initial_confirm';
   forcePush?: boolean;
+  /** Giới hạn nội bộ chống lặp vô hạn khi tự chạy lại sau ghi cục bộ giữa chu kỳ */
+  _followUpDepth?: number;
 }): Promise<{ ok: boolean; pushed: number; pulled: number; message?: string }> {
   if (syncInProgress) {
+    rerunRequestedWhileSyncing = true;
     return { ok: true, pushed: 0, pulled: 0, message: 'Đang đồng bộ...' };
   }
 
@@ -462,14 +507,20 @@ export async function runSyncNow(options?: {
     return { ok: false, pushed: 0, pulled: 0, message: 'Đang chờ xác nhận gộp dữ liệu lần đầu.' };
   }
 
+  const seqAtCycleStart = localMutationSeq;
+  let seqAtSnapshotRead = seqAtCycleStart;
+  let cycleSucceeded = false;
+  rerunRequestedWhileSyncing = false;
   syncInProgress = true;
   emit({ status: 'syncing', lastError: null });
 
   try {
     // Bước 0: đảm bảo chuyển ID sang UUID hoàn tất trước khi đẩy lên Drive
-    await ensureUuidMigrationOnDevice({ autoDownloadBackup: true });
+    await ensureUuidMigrationOnDevice({ autoDownloadBackup: !runtimeOverrides });
 
-    const accessToken = await ensureValidAccessToken(settings);
+    const accessToken = runtimeOverrides?.ensureValidAccessToken
+      ? await runtimeOverrides.ensureValidAccessToken(settings)
+      : await ensureValidAccessToken(settings);
     if (!accessToken) {
       return { ok: false, pushed: 0, pulled: 0, message: 'Phiên Google đã hết hạn — bấm Đăng nhập lại.' };
     }
@@ -477,7 +528,9 @@ export async function runSyncNow(options?: {
     // Cập nhật email nếu chưa có
     let email = engineState.email || settings.syncEmail;
     if (!email) {
-      const user = await fetchDriveUserInfo(accessToken);
+      const user = runtimeOverrides?.fetchDriveUserInfo
+        ? await runtimeOverrides.fetchDriveUserInfo(accessToken)
+        : await fetchDriveUserInfo(accessToken);
       if (user.emailAddress) {
         email = user.emailAddress;
         const stored = loadStoredGoogleSession();
@@ -491,7 +544,9 @@ export async function runSyncNow(options?: {
     const myDeviceName = settings.deviceName || getLocalDeviceName();
 
     // Bước 1: Liệt kê các file trên appDataFolder
-    const driveFiles = await listAppDataFiles(accessToken);
+    const driveFiles = runtimeOverrides?.listAppDataFiles
+      ? await runtimeOverrides.listAppDataFiles(accessToken)
+      : await listAppDataFiles(accessToken);
     cachedDriveFiles = driveFiles;
 
     const myFileName = `device-${myDeviceId}.json`;
@@ -511,7 +566,9 @@ export async function runSyncNow(options?: {
 
     for (const file of otherDeviceFiles) {
       try {
-        const snap = await downloadDeviceSnapshotFromDrive(accessToken, file.id);
+        const snap = runtimeOverrides?.downloadDeviceSnapshotFromDrive
+          ? await runtimeOverrides.downloadDeviceSnapshotFromDrive(accessToken, file.id)
+          : await downloadDeviceSnapshotFromDrive(accessToken, file.id);
         if (snap && snap.tables) {
           remoteSnapshots.push(snap);
           const count =
@@ -557,6 +614,7 @@ export async function runSyncNow(options?: {
       return { ok: false, pushed: 0, pulled: 0, message: msg };
     }
 
+    seqAtSnapshotRead = localMutationSeq;
     const localDataset = await readAllSyncTables();
 
     // Bước 3: Kiểm tra tình huống MÁY MỚI / LẦN ĐẦU GHÉP ĐÔI
@@ -600,7 +658,11 @@ export async function runSyncNow(options?: {
 
     // Bước 5: Xử lý ảnh hiện trạng (đẩy ảnh chưa upload, xóa file ảnh đã bị xóa mềm)
     let photosUploaded = 0;
-    const latestDataset = mergeRes.totalPulled > 0 ? await readAllSyncTables() : localDataset;
+    let latestDataset = localDataset;
+    if (mergeRes.totalPulled > 0) {
+      seqAtSnapshotRead = localMutationSeq;
+      latestDataset = await readAllSyncTables();
+    }
 
     for (const photo of latestDataset.jobPhotos) {
       const fname = `photo-${photo.id}.jpg`;
@@ -609,7 +671,11 @@ export async function runSyncNow(options?: {
       if (photo.deleted) {
         if (existingDrivePhoto) {
           try {
-            await deleteDriveFile(accessToken, existingDrivePhoto.id);
+            if (runtimeOverrides?.deleteDriveFile) {
+              await runtimeOverrides.deleteDriveFile(accessToken, existingDrivePhoto.id);
+            } else {
+              await deleteDriveFile(accessToken, existingDrivePhoto.id);
+            }
           } catch {
             // Bỏ qua nếu đã xóa trước đó
           }
@@ -618,11 +684,17 @@ export async function runSyncNow(options?: {
       }
 
       if (photo.blob && !photo.driveUploaded && !existingDrivePhoto) {
-        const uploaded = await uploadPhotoBlobToDrive({
-          accessToken,
-          photoId: photo.id,
-          blob: photo.blob,
-        });
+        const uploaded = runtimeOverrides?.uploadPhotoBlobToDrive
+          ? await runtimeOverrides.uploadPhotoBlobToDrive({
+              accessToken,
+              photoId: photo.id,
+              blob: photo.blob,
+            })
+          : await uploadPhotoBlobToDrive({
+              accessToken,
+              photoId: photo.id,
+              blob: photo.blob,
+            });
         photoFilesByName.set(fname, uploaded);
         photosUploaded++;
         // Đánh dấu driveUploaded trong ngữ cảnh remote để KHÔNG đổi updatedAt & KHÔNG gây vòng lặp!
@@ -690,12 +762,19 @@ export async function runSyncNow(options?: {
         exportedAt: syncedAtISO,
       });
 
-      const uploadedFile = await uploadDeviceSnapshotToDrive({
-        accessToken,
-        deviceId: myDeviceId,
-        snapshot,
-        existingFileId: myDriveFile?.id,
-      });
+      const uploadedFile = runtimeOverrides?.uploadDeviceSnapshotToDrive
+        ? await runtimeOverrides.uploadDeviceSnapshotToDrive({
+            accessToken,
+            deviceId: myDeviceId,
+            snapshot,
+            existingFileId: myDriveFile?.id,
+          })
+        : await uploadDeviceSnapshotToDrive({
+            accessToken,
+            deviceId: myDeviceId,
+            snapshot,
+            existingFileId: myDriveFile?.id,
+          });
 
       pushedRecords = SYNCED_TABLE_NAMES.reduce(
         (sum, k) => sum + (latestDataset[k]?.length ?? 0),
@@ -728,7 +807,13 @@ export async function runSyncNow(options?: {
       lastSyncedAt: syncedAtISO,
     });
 
-    setPendingPushFlag(false);
+    // Chặng 7B.1 (A3): CHỈ xóa cờ pendingPush nếu KHÔNG có thay đổi cục bộ mới trong lúc chu kỳ đang chạy
+    const hadNewMutationDuringCycle =
+      localMutationSeq !== seqAtSnapshotRead || localMutationSeq !== seqAtCycleStart;
+    if (!hadNewMutationDuringCycle) {
+      setPendingPushFlag(false);
+    }
+    cycleSucceeded = true;
     updateKnownDevices(devicesFound);
 
     const logEntry: SyncLogEntry = {
@@ -755,9 +840,11 @@ export async function runSyncNow(options?: {
     });
 
     // Tự động sao lưu 1 lần/ngày lên thư mục Google Drive (im lặng, chỉ chạy nếu đã cấp quyền drive.file & hôm nay chưa máy nào sao lưu)
-    void import('./driveBackup').then(({ maybeRunAutoDailyDriveBackup }) =>
-      maybeRunAutoDailyDriveBackup()
-    );
+    if (!runtimeOverrides?.skipAutoDailyBackup) {
+      void import('./driveBackup').then(({ maybeRunAutoDailyDriveBackup }) =>
+        maybeRunAutoDailyDriveBackup()
+      );
+    }
 
     return {
       ok: true,
@@ -793,6 +880,18 @@ export async function runSyncNow(options?: {
     return { ok: false, pushed: 0, pulled: 0, message: authErr.friendlyMessage };
   } finally {
     syncInProgress = false;
+    const needsFollowUp =
+      cycleSucceeded &&
+      engineState.enabled &&
+      (localMutationSeq !== seqAtSnapshotRead || rerunRequestedWhileSyncing) &&
+      (options?._followUpDepth ?? 0) < 2;
+    if (needsFollowUp) {
+      rerunRequestedWhileSyncing = false;
+      const nextDepth = (options?._followUpDepth ?? 0) + 1;
+      setTimeout(() => {
+        void runSyncNow({ reason: 'auto_debounce', _followUpDepth: nextDepth });
+      }, 0);
+    }
   }
 }
 
