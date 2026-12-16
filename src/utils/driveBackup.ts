@@ -831,20 +831,30 @@ export async function fetchDriveBackupsList(): Promise<{
 }
 
 /**
- * Tải 1 file sao lưu từ Google Drive và khôi phục vào Dexie (áp dụng đầy đủ quy tắc tombstone + updatedAt khi đang đồng bộ).
+ * Tải nội dung JSON của 1 file sao lưu trên Google Drive để xem trước các bảng trước khi khôi phục (Chặng 7B.2 – A9).
  */
-export async function restoreFromDriveBackupFile(fileId: string): Promise<{
-  jobsCount: number;
-  apartmentsCount: number;
-  photosCount: number;
-  includedPhotos: boolean;
-}> {
+export async function downloadDriveBackupText(fileId: string): Promise<string> {
   const settings = await getSettingsSafe();
   const tokenRes = await ensureDriveFileToken(settings, { interactive: true });
   if (!tokenRes.accessToken) {
     throw new Error(tokenRes.error?.friendlyMessage || 'Chưa có quyền truy cập Google Drive.');
   }
-  const text = await downloadFileTextFromDrive(tokenRes.accessToken, fileId);
+  return downloadFileTextFromDrive(tokenRes.accessToken, fileId);
+}
+
+/**
+ * Tải 1 file sao lưu từ Google Drive và khôi phục vào Dexie (áp dụng đầy đủ quy tắc giữ bảng thiếu + tombstone khi đang đồng bộ).
+ */
+export async function restoreFromDriveBackupFile(
+  fileId: string,
+  preloadedText?: string
+): Promise<{
+  jobsCount: number;
+  apartmentsCount: number;
+  photosCount: number;
+  includedPhotos: boolean;
+}> {
+  const text = preloadedText ?? (await downloadDriveBackupText(fileId));
   const res = await restoreFromBackupJSON(text);
   notifyLocalDataMutated('settings');
   return res;

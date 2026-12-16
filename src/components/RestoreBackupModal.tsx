@@ -11,8 +11,14 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { restoreFromBackupJSON } from '../utils/backup';
+import { notifyLocalDataMutated } from '../db/database';
 import {
+  inspectBackupJSON,
+  restoreFromBackupJSON,
+  type BackupInspectionResult,
+} from '../utils/backup';
+import {
+  downloadDriveBackupText,
   fetchDriveBackupsList,
   restoreFromDriveBackupFile,
   type DriveBackupItem,
@@ -28,6 +34,14 @@ interface RestoreBackupModalProps {
   onNotify: (msg: string) => void;
 }
 
+interface PendingRestorePreview {
+  source: 'drive' | 'local';
+  fileName: string;
+  rawText: string;
+  inspection: BackupInspectionResult;
+  driveItem?: DriveBackupItem;
+}
+
 export function RestoreBackupModal({
   syncEnabled,
   folderId,
@@ -37,6 +51,7 @@ export function RestoreBackupModal({
 }: RestoreBackupModalProps) {
   const [tab, setTab] = useState<'drive' | 'local'>(syncEnabled ? 'drive' : 'local');
   const [loadingList, setLoadingList] = useState(false);
+  const [loadingPreview, setLoadingPreview] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [driveItems, setDriveItems] = useState<DriveBackupItem[]>([]);
   const [driveError, setDriveError] = useState<string | null>(null);
@@ -44,7 +59,7 @@ export function RestoreBackupModal({
   const [resolvedFolderName, setResolvedFolderName] = useState<string>(
     folderName || DRIVE_BACKUP_FOLDER_NAME
   );
-  const [selectedItem, setSelectedItem] = useState<DriveBackupItem | null>(null);
+  const [pendingPreview, setPendingPreview] = useState<PendingRestorePreview | null>(null);
   const [confirmStep, setConfirmStep] = useState<0 | 1 | 2>(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -80,24 +95,23 @@ export function RestoreBackupModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
 
-  function startSelectDriveItem(item: DriveBackupItem) {
-    setSelectedItem(item);
-    setConfirmStep(1);
-  }
-
-  async function executeDriveRestore() {
-    if (!selectedItem || restoring) return;
-    setRestoring(true);
+  async function startSelectDriveItem(item: DriveBackupItem) {
+    setLoadingPreview(true);
     try {
-      const res = await restoreFromDriveBackupFile(selectedItem.id);
-      onNotify(
-        `Đã khôi phục từ Google Drive (${res.apartmentsCount} căn hộ, ${res.jobsCount} việc${res.includedPhotos ? `, ${res.photosCount} ảnh` : ''}).`
-      );
-      onClose();
+      const rawText = await downloadDriveBackupText(item.id);
+      const inspection = inspectBackupJSON(rawText);
+      setPendingPreview({
+        source: 'drive',
+        fileName: item.name,
+        rawText,
+        inspection,
+        driveItem: item,
+      });
+      setConfirmStep(1);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Không thể khôi phục bản sao lưu này.');
+      onNotify(err instanceof Error ? err.message : 'Không đọc được nội dung bản sao lưu này.');
     } finally {
-      setRestoring(false);
+      setLoadingPreview(false);
     }
   }
 
@@ -106,39 +120,159 @@ export function RestoreBackupModal({
     e.target.value = '';
     if (!file) return;
 
-    if (syncEnabled) {
-      const step1 = window.confirm(
-        'BƯỚC 1/2 — CẢNH BÁO ĐỒNG BỘ 2 MÁY:\nApp đang bật Đồng bộ Google Drive! Khôi phục từ file sao lưu sẽ THAY THẾ dữ liệu máy này và đặt mốc thời gian mới để LAN SANG CẢ ĐIỆN THOẠI KIA. Bạn muốn tiếp tục?'
-      );
-      if (!step1) return;
-      const step2 = window.confirm(
-        `BƯỚC 2/2 — XÁC NHẬN LẦN CUỐI:\nChắc chắn khôi phục file "${file.name}" và ghi đè sang cả 2 máy?`
-      );
-      if (!step2) return;
-    } else {
-      const step1 = window.confirm(
-        'BƯỚC 1/2: Khôi phục từ file sao lưu sẽ THAY THẾ toàn bộ dữ liệu hiện đang có trên máy. Tiếp tục?'
-      );
-      if (!step1) return;
-      const step2 = window.confirm(
-        `BƯỚC 2/2: Xác nhận khôi phục dữ liệu từ file "${file.name}"?`
-      );
-      if (!step2) return;
-    }
-
-    setRestoring(true);
+    setLoadingPreview(true);
     try {
-      const text = await file.text();
-      const result = await restoreFromBackupJSON(text);
-      onNotify(
-        `Khôi phục thành công (${result.apartmentsCount} căn hộ, ${result.jobsCount} việc${result.includedPhotos ? `, ${result.photosCount} ảnh` : ''}).`
-      );
-      onClose();
+      const rawText = await file.text();
+      const inspection = inspectBackupJSON(rawText);
+      setPendingPreview({
+        source: 'local',
+        fileName: file.name,
+        rawText,
+        inspection,
+      });
+      setConfirmStep(1);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'File sao lưu không hợp lệ.');
     } finally {
+      setLoadingPreview(false);
+    }
+  }
+
+  async function executePendingRestore() {
+    if (!pendingPreview || restoring) return;
+    setRestoring(true);
+    try {
+      if (pendingPreview.source === 'drive' && pendingPreview.driveItem) {
+        const res = await restoreFromDriveBackupFile(
+          pendingPreview.driveItem.id,
+          pendingPreview.rawText
+        );
+        onNotify(
+          `Đã khôi phục từ Google Drive (${res.apartmentsCount} căn hộ, ${res.jobsCount} việc${res.includedPhotos ? `, ${res.photosCount} ảnh` : ''}).`
+        );
+      } else {
+        const res = await restoreFromBackupJSON(pendingPreview.rawText);
+        notifyLocalDataMutated('settings');
+        onNotify(
+          `Khôi phục thành công (${res.apartmentsCount} căn hộ, ${res.jobsCount} việc${res.includedPhotos ? `, ${res.photosCount} ảnh` : ''}).`
+        );
+      }
+      onClose();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Không thể khôi phục bản sao lưu này.');
+    } finally {
       setRestoring(false);
     }
+  }
+
+  function renderConfirmationPanel() {
+    if (!pendingPreview || confirmStep === 0) return null;
+    const { inspection, driveItem } = pendingPreview;
+    const nonEmptyTables = inspection.presentTables.filter((t) => t.count > 0);
+    const emptyTables = inspection.presentTables.filter((t) => t.count === 0);
+
+    return (
+      <div className="rounded-2xl border-2 border-rose-300 bg-rose-50 p-3.5 space-y-3 text-xs text-rose-950">
+        <div className="flex items-start gap-2">
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="font-extrabold text-rose-800">
+              {confirmStep === 1
+                ? 'Bước 1/2: Kiểm tra nội dung file sao lưu'
+                : 'Bước 2/2: Xác nhận lần cuối trước khi ghi đè'}
+            </div>
+            <div className="font-bold text-slate-900 break-all">{pendingPreview.fileName}</div>
+            <div className="text-slate-700">
+              Ngày file:{' '}
+              <strong>
+                {inspection.exportedAt
+                  ? formatDateTimeVN(inspection.exportedAt)
+                  : driveItem?.createdTime
+                    ? formatDateTimeVN(driveItem.createdTime)
+                    : 'Không rõ'}
+              </strong>
+              {inspection.version > 0 ? ` • DB v${inspection.version}` : ''}
+              {driveItem ? ` • ${driveItem.deviceName} • ${formatBytesVN(driveItem.sizeBytes)}` : ''}
+            </div>
+          </div>
+        </div>
+
+        {/* Số bản ghi từng bảng có trong file */}
+        <div className="rounded-xl border border-slate-200 bg-white p-2.5 space-y-1.5 text-slate-700">
+          <div className="font-extrabold text-slate-900">
+            Dữ liệu CÓ trong file ({inspection.presentTables.length} bảng — sẽ thay thế dữ liệu hiện tại):
+          </div>
+          {nonEmptyTables.length > 0 ? (
+            <div className="max-h-36 overflow-y-auto grid grid-cols-2 gap-x-3 gap-y-1">
+              {nonEmptyTables.map((t) => (
+                <div key={t.key} className="flex items-center justify-between gap-1">
+                  <span className="truncate">{t.label}</span>
+                  <strong className="shrink-0 text-slate-900">{t.count}</strong>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="text-[11px] text-slate-500">Không có bảng nào chứa dữ liệu (&gt; 0).</div>
+          )}
+          {emptyTables.length > 0 && (
+            <div className="border-t border-slate-100 pt-1 text-[11px] text-slate-500">
+              Bảng có trong file nhưng rỗng (0 bản ghi): {emptyTables.map((t) => t.label).join(', ')}.
+            </div>
+          )}
+        </div>
+
+        {/* Danh sách bảng KHÔNG CÓ trong file -> sẽ giữ nguyên */}
+        {inspection.missingTables.length > 0 && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 p-2.5 text-amber-950 space-y-1">
+            <div className="font-extrabold text-amber-900">
+              Bảng KHÔNG CÓ trong file ({inspection.missingTables.length} bảng — sẽ GIỮ NGUYÊN, không bị xóa):
+            </div>
+            <div className="text-[11px] leading-relaxed">
+              {inspection.missingTables.map((m) => m.label).join(', ')}
+            </div>
+          </div>
+        )}
+
+        {/* Cảnh báo đồng bộ 2 máy */}
+        <p className="rounded-xl border border-rose-200 bg-white/90 px-3 py-2 font-semibold leading-relaxed text-rose-900">
+          {syncEnabled
+            ? 'Khôi phục sẽ đè lên cả máy còn lại khi đồng bộ; nên đồng bộ xong và sao lưu hiện tại trước.'
+            : 'Các bảng có trong file sẽ thay thế dữ liệu hiện tại trên điện thoại này.'}
+        </p>
+
+        <div className="flex gap-2">
+          <button
+            type="button"
+            disabled={restoring}
+            onClick={() => {
+              setPendingPreview(null);
+              setConfirmStep(0);
+            }}
+            className="min-h-11 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700"
+          >
+            Hủy chọn
+          </button>
+          {confirmStep === 1 ? (
+            <button
+              type="button"
+              onClick={() => setConfirmStep(2)}
+              className="min-h-11 flex-1 rounded-xl bg-amber-600 px-3 text-xs font-extrabold text-white active:bg-amber-700"
+            >
+              Tiếp tục (Bước 2/2)
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={restoring}
+              onClick={() => void executePendingRestore()}
+              className="min-h-11 flex-1 rounded-xl bg-rose-600 px-3 text-xs font-extrabold text-white active:bg-rose-700 disabled:opacity-60"
+            >
+              {restoring ? 'Đang khôi phục...' : 'Xác nhận khôi phục'}
+            </button>
+          )}
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -152,14 +286,14 @@ export function RestoreBackupModal({
             </span>
             <div>
               <h3 className="text-base font-extrabold text-slate-900">Khôi phục dữ liệu</h3>
-              <p className="text-xs text-slate-500">Chọn nguồn bản sao lưu JSON để khôi phục</p>
+              <p className="text-xs text-slate-500">Chọn bản sao lưu JSON để xem trước & khôi phục</p>
             </div>
           </div>
           <button
             type="button"
             disabled={restoring}
             onClick={onClose}
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-slate-600"
+            className="flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-600"
             aria-label="Đóng"
           >
             <X className="h-4 w-4" />
@@ -172,10 +306,10 @@ export function RestoreBackupModal({
             type="button"
             onClick={() => {
               setTab('drive');
-              setSelectedItem(null);
+              setPendingPreview(null);
               setConfirmStep(0);
             }}
-            className={`flex h-10 items-center justify-center gap-1.5 rounded-xl text-xs font-extrabold transition ${
+            className={`flex min-h-11 items-center justify-center gap-1.5 rounded-xl text-xs font-extrabold transition ${
               tab === 'drive'
                 ? 'bg-white text-sky-700 shadow-xs'
                 : 'text-slate-600'
@@ -188,10 +322,10 @@ export function RestoreBackupModal({
             type="button"
             onClick={() => {
               setTab('local');
-              setSelectedItem(null);
+              setPendingPreview(null);
               setConfirmStep(0);
             }}
-            className={`flex h-10 items-center justify-center gap-1.5 rounded-xl text-xs font-extrabold transition ${
+            className={`flex min-h-11 items-center justify-center gap-1.5 rounded-xl text-xs font-extrabold transition ${
               tab === 'local'
                 ? 'bg-white text-sky-700 shadow-xs'
                 : 'text-slate-600'
@@ -202,8 +336,13 @@ export function RestoreBackupModal({
           </button>
         </div>
 
-        {/* TAB 1: TỪ GOOGLE DRIVE */}
-        {tab === 'drive' ? (
+        {loadingPreview ? (
+          <div className="py-8 text-center text-xs font-semibold text-slate-500">
+            Đang đọc và kiểm tra các bảng trong file sao lưu...
+          </div>
+        ) : pendingPreview && confirmStep > 0 ? (
+          renderConfirmationPanel()
+        ) : tab === 'drive' ? (
           <div className="space-y-3">
             {/* Thanh thông tin thư mục + Làm mới */}
             <div className="flex items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
@@ -237,65 +376,7 @@ export function RestoreBackupModal({
               </div>
             </div>
 
-            {/* Xác nhận 2 bước khi đã chọn 1 bản trên Drive */}
-            {selectedItem && confirmStep > 0 ? (
-              <div className="rounded-2xl border-2 border-rose-300 bg-rose-50 p-3.5 space-y-3 text-xs text-rose-950">
-                <div className="flex items-start gap-2">
-                  <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
-                  <div className="space-y-1">
-                    <div className="font-extrabold text-rose-800">
-                      {confirmStep === 1
-                        ? 'Bước 1/2: Xác nhận khôi phục bản sao lưu'
-                        : 'Bước 2/2: Xác nhận lần cuối trước khi ghi đè'}
-                    </div>
-                    <div className="font-bold text-slate-900 break-all">{selectedItem.name}</div>
-                    <div className="text-slate-700">
-                      Tạo lúc: <strong>{formatDateTimeVN(selectedItem.createdTime)}</strong> • Máy:{' '}
-                      <strong>{selectedItem.deviceName}</strong> •{' '}
-                      <strong>{formatBytesVN(selectedItem.sizeBytes)}</strong>
-                    </div>
-                  </div>
-                </div>
-
-                <p className="leading-relaxed text-rose-900">
-                  {syncEnabled
-                    ? 'Đang bật Đồng bộ Google Drive: dữ liệu khôi phục sẽ được đặt mốc thời gian mới và TỰ ĐỘNG GHI ĐÈ SANG CẢ ĐIỆN THOẠI KIA (các bản ghi mới hơn không có trong bản sao lưu này sẽ bị ẩn/xóa).'
-                    : 'Toàn bộ dữ liệu hiện tại trên điện thoại này sẽ bị thay thế bằng bản sao lưu đã chọn.'}
-                </p>
-
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    disabled={restoring}
-                    onClick={() => {
-                      setSelectedItem(null);
-                      setConfirmStep(0);
-                    }}
-                    className="h-11 flex-1 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-700"
-                  >
-                    Hủy chọn
-                  </button>
-                  {confirmStep === 1 ? (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmStep(2)}
-                      className="h-11 flex-1 rounded-xl bg-amber-600 text-xs font-extrabold text-white active:bg-amber-700"
-                    >
-                      Tiếp tục (Bước 2/2)
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={restoring}
-                      onClick={() => void executeDriveRestore()}
-                      className="h-11 flex-1 rounded-xl bg-rose-600 text-xs font-extrabold text-white active:bg-rose-700 disabled:opacity-60"
-                    >
-                      {restoring ? 'Đang khôi phục...' : 'Xác nhận khôi phục ngay'}
-                    </button>
-                  )}
-                </div>
-              </div>
-            ) : loadingList ? (
+            {loadingList ? (
               <div className="py-8 text-center text-xs font-semibold text-slate-500">
                 Đang tải danh sách bản sao lưu từ Google Drive...
               </div>
@@ -305,7 +386,7 @@ export function RestoreBackupModal({
                 <button
                   type="button"
                   onClick={() => void loadDriveBackups()}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 text-xs font-extrabold text-white"
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 text-xs font-extrabold text-white"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                   Thử tải lại / Cấp quyền Drive
@@ -317,7 +398,7 @@ export function RestoreBackupModal({
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => startSelectDriveItem(item)}
+                    onClick={() => void startSelectDriveItem(item)}
                     className="w-full rounded-2xl border border-slate-200 bg-white p-3 text-left transition active:bg-sky-50 hover:border-sky-300 space-y-1"
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -355,7 +436,7 @@ export function RestoreBackupModal({
           <div className="space-y-3">
             {syncEnabled && (
               <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 leading-relaxed">
-                <strong>Lưu ý khi đang đồng bộ 2 máy:</strong> Khôi phục từ file JSON trên máy sẽ đặt mốc thời gian mới để lan sang cả điện thoại kia (hỏi xác nhận 2 bước).
+                <strong>Lưu ý khi đang đồng bộ 2 máy:</strong> Khôi phục sẽ đè lên cả máy còn lại khi đồng bộ; nên đồng bộ xong và sao lưu hiện tại trước.
               </div>
             )}
 
@@ -368,14 +449,14 @@ export function RestoreBackupModal({
                   Chọn file sao lưu JSON từ bộ nhớ máy
                 </div>
                 <p className="text-xs text-slate-500">
-                  Đọc được cả file sao lưu thường lẫn file sao lưu kèm ảnh (`.json`).
+                  Xem trước ngày file, số bản ghi từng bảng và bảng không có trong file trước khi xác nhận.
                 </p>
               </div>
               <button
                 type="button"
                 disabled={restoring}
                 onClick={() => fileInputRef.current?.click()}
-                className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-sky-600 text-sm font-extrabold text-white active:bg-sky-700 disabled:opacity-60"
+                className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-sky-600 px-4 text-sm font-extrabold text-white active:bg-sky-700 disabled:opacity-60"
               >
                 <Upload className="h-4 w-4" />
                 {restoring ? 'Đang khôi phục...' : 'Chọn file .json trên điện thoại'}

@@ -1,4 +1,4 @@
-import { db, SYNCED_TABLE_NAMES } from '../db/database';
+import { db, SYNCED_TABLE_NAMES, type SyncedTableName } from '../db/database';
 import type { AppSettings, JobPhoto } from '../types/models';
 import { base64ToBlob, blobToBase64 } from './photoUtils';
 import { migrateJobLegacyTdsFields } from './tdsEngine';
@@ -168,15 +168,116 @@ export async function downloadFullBackupWithPhotos(): Promise<{
   return { exportedAt, photoCount };
 }
 
+export const BACKUP_TABLE_LABELS: Record<SyncedTableName, string> = {
+  apartments: 'Căn hộ',
+  machines: 'Máy lọc nước',
+  contacts: 'Khách hàng',
+  jobs: 'Công việc',
+  jobPhotos: 'Ảnh chụp công việc',
+  materials: 'Bảng giá vật tư',
+  packages: 'Gói giá mẫu',
+  referrers: 'Người giới thiệu',
+  templates: 'Tin nhắn mẫu',
+  notebook: 'Sổ tay',
+  inventory: 'Tồn kho đầu kỳ',
+  stockMovements: 'Nhập / Xuất kho',
+  stockAudits: 'Phiếu kiểm kho',
+  purchaseReceipts: 'Phiếu nhập hàng',
+  materialAliases: 'Tên gọi khác vật tư',
+  machineProducts: 'Danh mục máy bán',
+  aiLearningExamples: 'Dữ liệu học AI',
+  aiPeriodicRuns: 'Lịch chạy AI định kỳ',
+  troubleshootingLogs: 'Sổ tay sự cố',
+  bankReceiptFingerprints: 'Dấu vết biên lai ngân hàng',
+  dailyBatchSendCounts: 'Giới hạn tin nhắn/ngày',
+  reminderCycles: 'Đợt nhắc thay lõi',
+  mergeCandidates: 'Nhóm nghi trùng căn',
+  socialGroups: 'Nhóm đăng bài',
+  socialPromotions: 'Chương trình khuyến mãi',
+  socialAssets: 'Thư viện ảnh đăng bài',
+  socialHolidays: 'Ngày lễ đăng bài',
+  socialPostHistory: 'Lịch sử đăng bài',
+  inquiries: 'Sổ khách hỏi giá',
+};
+
+export interface BackupInspectionTableEntry {
+  key: SyncedTableName;
+  label: string;
+  count: number;
+}
+
+export interface BackupInspectionResult {
+  exportedAt: string;
+  version: number;
+  includesPhotos: boolean;
+  presentTables: BackupInspectionTableEntry[];
+  missingTables: Array<{ key: SyncedTableName; label: string }>;
+}
+
+/**
+ * Đọc xem trước nội dung file sao lưu JSON trước khi khôi phục (Chặng 7B.2 – A9):
+ * trả về ngày file, phiên bản, số bản ghi từng bảng có trong file và danh sách bảng KHÔNG CÓ trong file.
+ */
+export function inspectBackupJSON(text: string): BackupInspectionResult {
+  const parsed = JSON.parse(text) as FullBackupPayload;
+  if (!parsed || parsed.app !== 'app-may-loc-nuoc' || !parsed.tables || typeof parsed.tables !== 'object') {
+    throw new Error('File này không phải file sao lưu hợp lệ của app Quản Lý Máy Lọc Nước.');
+  }
+
+  const tablesObj = parsed.tables as Record<string, unknown>;
+  const hasPhotoTable =
+    Array.isArray(parsed.tables.jobPhotos) &&
+    (parsed.includesPhotos === true || parsed.tables.jobPhotos.length > 0);
+
+  const presentTables: BackupInspectionTableEntry[] = [];
+  const missingTables: Array<{ key: SyncedTableName; label: string }> = [];
+
+  for (const tableName of SYNCED_TABLE_NAMES) {
+    const rawVal = tablesObj[tableName];
+    const hasOwnArray =
+      Object.prototype.hasOwnProperty.call(tablesObj, tableName) && Array.isArray(rawVal);
+    if (tableName === 'jobPhotos' && !hasPhotoTable) {
+      missingTables.push({ key: tableName, label: BACKUP_TABLE_LABELS[tableName] });
+      continue;
+    }
+    if (hasOwnArray) {
+      presentTables.push({
+        key: tableName,
+        label: BACKUP_TABLE_LABELS[tableName],
+        count: rawVal.length,
+      });
+    } else {
+      missingTables.push({ key: tableName, label: BACKUP_TABLE_LABELS[tableName] });
+    }
+  }
+
+  return {
+    exportedAt: parsed.exportedAt || '',
+    version: parsed.version ?? 0,
+    includesPhotos: hasPhotoTable,
+    presentTables,
+    missingTables,
+  };
+}
+
 /**
  * Khôi phục từ file sao lưu JSON (đọc được cả bản không ảnh lẫn bản kèm ảnh).
+ * Chặng 7B.2 (A9):
+ * - Bảng KHÔNG CÓ key trong file (file sao lưu phiên bản cũ) -> BỎ QUA hoàn toàn, KHÔNG xóa và KHÔNG tạo dấu xóa tombstone.
+ * - Bảng CÓ mặt trong file với mảng rỗng `[]` -> vẫn hiểu là rỗng thật và xóa/tombstone như bình thường.
  * Khi đang bật đồng bộ Google Drive:
  * - Bản ghi khôi phục được đặt updatedAt = thời điểm khôi phục & deviceId máy này để lan sang máy kia.
- * - Các bản ghi cũ không có trong file sao lưu được chuyển sang tombstone (deleted: true) thay vì xóa cứng.
+ * - Các bản ghi cũ trong các bảng CÓ trong file nhưng không có ID trong file sao lưu được chuyển sang tombstone (deleted: true).
  */
 export async function restoreFromBackupJSON(
   text: string
-): Promise<{ jobsCount: number; apartmentsCount: number; photosCount: number; includedPhotos: boolean }> {
+): Promise<{
+  jobsCount: number;
+  apartmentsCount: number;
+  photosCount: number;
+  includedPhotos: boolean;
+  skippedMissingTables: SyncedTableName[];
+}> {
   const parsed = JSON.parse(text) as FullBackupPayload;
   if (!parsed || parsed.app !== 'app-may-loc-nuoc' || !parsed.tables) {
     throw new Error('File này không phải file sao lưu hợp lệ của app Quản Lý Máy Lọc Nước.');
@@ -218,6 +319,8 @@ export async function restoreFromBackupJSON(
       deviceId: localDeviceId,
     }));
 
+  const skippedMissingTables: SyncedTableName[] = [];
+
   await db.transaction(
     'rw',
     [
@@ -254,6 +357,7 @@ export async function restoreFromBackupJSON(
     ],
     async () => {
       const t = parsed.tables;
+      const tablesObj = t as Record<string, unknown>;
       const incomingByTable: Record<string, Array<Record<string, unknown>>> = {
         apartments: stampRestored(t.apartments),
         machines: stampRestored(t.machines),
@@ -287,7 +391,19 @@ export async function restoreFromBackupJSON(
       };
 
       for (const tableName of SYNCED_TABLE_NAMES) {
-        if (tableName === 'jobPhotos' && !hasPhotoTable) continue;
+        if (tableName === 'jobPhotos' && !hasPhotoTable) {
+          skippedMissingTables.push(tableName);
+          continue;
+        }
+        // Chặng 7B.2 (A9): Bảng KHÔNG CÓ trong file sao lưu cũ -> bỏ qua hoàn toàn (KHÔNG xóa, KHÔNG tạo dấu xóa tombstone!)
+        const hasOwnArray =
+          Object.prototype.hasOwnProperty.call(tablesObj, tableName) &&
+          Array.isArray(tablesObj[tableName]);
+        if (!hasOwnArray) {
+          skippedMissingTables.push(tableName);
+          continue;
+        }
+
         const incoming = incomingByTable[tableName] ?? [];
         const tbl = db.table(tableName);
 
@@ -342,5 +458,6 @@ export async function restoreFromBackupJSON(
     apartmentsCount: parsed.tables.apartments?.length ?? 0,
     photosCount: restoredPhotos.length,
     includedPhotos: hasPhotoTable,
+    skippedMissingTables,
   };
 }
