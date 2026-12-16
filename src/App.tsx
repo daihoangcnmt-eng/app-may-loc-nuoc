@@ -206,6 +206,8 @@ export default function App() {
   const [quickReceiptJob, setQuickReceiptJob] = useState<Job | null>(null);
   const recentDoneBarTimerRef = useRef<number | null>(null);
   const [showCalendarHint, setShowCalendarHint] = useState(false);
+  const [needsUpgradeBackupBanner, setNeedsUpgradeBackupBanner] = useState(false);
+  const [upgradeBackupBusy, setUpgradeBackupBusy] = useState(false);
   const pwaUpdate = usePwaUpdateState();
   const syncState = useSyncEngineState();
 
@@ -259,13 +261,16 @@ export default function App() {
     let mounted = true;
     (async () => {
       await ensureInitialized();
-      // Chuyển ID tự tăng/cũ sang UUID (tự sao lưu JSON trước nếu cần)
-      const { ensureUuidMigrationOnDevice } = await import('./utils/uuidMigrationRunner');
-      await ensureUuidMigrationOnDevice({ autoDownloadBackup: true });
+      // Chuyển ID tự tăng/cũ sang UUID + sao lưu an toàn (Chặng 7B.2 – A4)
+      const { ensureUuidMigrationOnDevice, markUpgradeBackupCompleted } = await import(
+        './utils/uuidMigrationRunner'
+      );
+      const migRes = await ensureUuidMigrationOnDevice({ autoDownloadBackup: true });
       const status = await requestPersistentStorage();
       const { initSyncEngine } = await import('./utils/syncEngine');
       const syncInit = await initSyncEngine();
       if (mounted) {
+        setNeedsUpgradeBackupBanner(migRes.needsManualBackup);
         setStorageStatus(status);
         setReady(true);
         if (syncInit.redirectError) {
@@ -278,6 +283,10 @@ export default function App() {
           const includePhotos = syncInit.redirectPostAction === 'drive_backup_photos';
           const { performBackupNow } = await import('./utils/driveBackup');
           const bRes = await performBackupNow({ includePhotos });
+          if (bRes.ok && bRes.mode !== 'redirected') {
+            await markUpgradeBackupCompleted(bRes.uploadedAt);
+            setNeedsUpgradeBackupBanner(false);
+          }
           notify(bRes.message);
         } else if (syncInit.redirectSignedIn) {
           notify('Đã đăng nhập Google và đang đồng bộ dữ liệu!');
@@ -607,6 +616,46 @@ export default function App() {
               className="shrink-0 rounded-xl bg-white px-3 py-1.5 text-xs font-extrabold text-emerald-800 shadow-xs active:bg-emerald-50"
             >
               Cập nhật ngay
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Thanh nhắc sao lưu 1 dòng không chặn dùng app (Chặng 7B.2 – A4) */}
+      {needsUpgradeBackupBanner && (
+        <div className="border-b border-amber-300 bg-amber-50 text-amber-950">
+          <div className="mx-auto flex max-w-md items-center justify-between gap-2 px-4 py-1.5">
+            <div className="flex min-w-0 items-center gap-1.5 text-xs font-bold">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+              <span className="truncate">Chưa có bản sao lưu</span>
+            </div>
+            <button
+              type="button"
+              disabled={upgradeBackupBusy}
+              onClick={async () => {
+                setUpgradeBackupBusy(true);
+                try {
+                  const { performBackupNow } = await import('./utils/driveBackup');
+                  const { markUpgradeBackupCompleted } = await import(
+                    './utils/uuidMigrationRunner'
+                  );
+                  const res = await performBackupNow({ includePhotos: false });
+                  if (res.ok && res.mode !== 'redirected') {
+                    await markUpgradeBackupCompleted(res.uploadedAt);
+                    setNeedsUpgradeBackupBanner(false);
+                  }
+                  if (res.message) notify(res.message);
+                } catch (err) {
+                  notify(
+                    `Lỗi sao lưu: ${err instanceof Error ? err.message : String(err)}`
+                  );
+                } finally {
+                  setUpgradeBackupBusy(false);
+                }
+              }}
+              className="min-h-11 shrink-0 whitespace-nowrap rounded-xl bg-amber-600 px-3 text-xs font-extrabold text-white shadow-xs active:bg-amber-700 disabled:opacity-60"
+            >
+              {upgradeBackupBusy ? 'Đang lưu...' : 'Sao lưu ngay'}
             </button>
           </div>
         </div>

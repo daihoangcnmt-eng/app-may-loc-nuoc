@@ -534,6 +534,79 @@ export async function performBackupNow(options?: {
   }
 }
 
+/**
+ * Sao lưu im lặng lên Google Drive trước nâng cấp (Chặng 7B.2 – A4).
+ * Chỉ chạy khi đã bật đồng bộ và đã có token quyền `drive.file` (không mở popup, không tải file ngầm).
+ * CHỈ trả về `ok: true` khi tải lên Drive thành công thật sự.
+ */
+export async function trySilentDriveUpgradeBackup(): Promise<{
+  ok: boolean;
+  uploadedAt?: string;
+  reason?: string;
+}> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { ok: false, reason: 'offline' };
+  }
+  const settings = await getSettingsSafe();
+  if (!settings.syncEnabled) {
+    return { ok: false, reason: 'sync_disabled' };
+  }
+  const tokenRes = await ensureDriveFileToken(settings, { interactive: false });
+  if (!tokenRes.accessToken) {
+    return { ok: false, reason: 'no_drive_file_token' };
+  }
+  try {
+    const folderRes = await resolveOrCreateBackupFolder({
+      accessToken: tokenRes.accessToken,
+      settings,
+      interactive: false,
+    });
+    if (!folderRes.folderId) {
+      return { ok: false, reason: folderRes.trashedNotice || 'folder_missing' };
+    }
+    const now = new Date();
+    const deviceName = settings.deviceName || getLocalDeviceName();
+    const { json, exportedAt } = await createFullBackupJSON({ includePhotos: false });
+    const filename = buildDriveBackupFilename(now, { includePhotos: false });
+
+    await uploadJsonBackupToFolder({
+      accessToken: tokenRes.accessToken,
+      folderId: folderRes.folderId,
+      filename,
+      jsonText: json,
+      deviceName,
+      includePhotos: false,
+    });
+
+    const allFiles = await listAllFilesInFolder(tokenRes.accessToken, folderRes.folderId);
+    const retention = computeDriveBackupRetention(allFiles, DRIVE_BACKUP_KEEP_RECENT);
+    for (const oldFile of retention.toDelete) {
+      try {
+        await deleteFileFromDrive(tokenRes.accessToken, oldFile.id);
+      } catch {
+        // ignore single retention cleanup error
+      }
+    }
+
+    await saveDriveBackupSettings({
+      driveBackupFolderId: folderRes.folderId,
+      driveBackupFolderName: folderRes.folderName || DRIVE_BACKUP_FOLDER_NAME,
+      lastDriveBackupAt: exportedAt,
+      lastBackupAt: exportedAt,
+      lastDriveBackupDeviceName: deviceName,
+      driveBackupCount: retention.kept.length,
+      syncShared: true,
+    });
+
+    return { ok: true, uploadedAt: exportedAt };
+  } catch (err) {
+    return {
+      ok: false,
+      reason: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
 let lastAutoBackupCheckedDateKey = '';
 let autoBackupRunning = false;
 

@@ -1,5 +1,4 @@
 import { db, runWithRemoteSyncContext } from '../db/database';
-import { downloadFullBackup } from './backup';
 import { autoCloseExpiredInquiriesInDb, migrateLegacyInquiryJobsInDb } from './inquiryActions';
 import { migrateLegacyPartialPaymentJob } from './paymentEngine';
 import { migrateJobLegacyTdsFields } from './tdsEngine';
@@ -9,6 +8,35 @@ import {
   needsUuidMigration,
   type SyncTablesDataset,
 } from './uuidMigration';
+
+export interface UpgradeBackupResult {
+  ok: boolean;
+  uploadedAt?: string;
+  reason?: string;
+}
+
+/**
+ * Ghi nhận các mốc đã sao lưu nâng cấp — CHỈ gọi khi Drive trả về upload thành công
+ * hoặc người dùng đã bấm nút "Sao lưu ngay" và tải/upload xong (Chặng 7B.2 – A4).
+ */
+export async function markUpgradeBackupCompleted(timestampISO?: string): Promise<void> {
+  const existingSettings = await db.settings.get('main');
+  if (!existingSettings) return;
+  const nowISO = timestampISO || new Date().toISOString();
+  await db.settings.update('main', {
+    stage5BackedUpAt: existingSettings.stage5BackedUpAt || nowISO,
+    stage5bBackedUpAt: existingSettings.stage5bBackedUpAt || nowISO,
+    stage6aBackedUpAt: existingSettings.stage6aBackedUpAt || nowISO,
+    stage6bBackedUpAt: existingSettings.stage6bBackedUpAt || nowISO,
+    stage6b1BackedUpAt: existingSettings.stage6b1BackedUpAt || nowISO,
+    stage6b2BackedUpAt: existingSettings.stage6b2BackedUpAt || nowISO,
+    stage6c2BackedUpAt: existingSettings.stage6c2BackedUpAt || nowISO,
+    stage6c3BackedUpAt: existingSettings.stage6c3BackedUpAt || nowISO,
+    stage6dBackedUpAt: existingSettings.stage6dBackedUpAt || nowISO,
+    stage6e1BackedUpAt: nowISO,
+    ...(!existingSettings.uuidMigratedAt ? { uuidMigratedAt: nowISO } : {}),
+  });
+}
 
 /**
  * Đọc toàn bộ 14 bảng đồng bộ từ Dexie.
@@ -110,18 +138,54 @@ export async function readAllSyncTables(): Promise<SyncTablesDataset> {
 }
 
 /**
- * Tự động kiểm tra và chuyển toàn bộ ID cũ sang UUID v4 (1 lần duy nhất).
- * Nếu máy đang có dữ liệu khách, TỰ SAO LƯU JSON trước khi chuyển ID.
+ * Tự động kiểm tra và chuyển toàn bộ ID cũ sang UUID v4 (1 lần duy nhất) + chạy các bước chuyển đổi dữ liệu.
+ * Chặng 7B.2 (A4):
+ * - KHÔNG gọi tải file ngầm khi khởi động (trình duyệt Android có thể chặn).
+ * - Nếu đã bật đồng bộ Drive: thử sao lưu lên Drive; CHỈ ghi cờ khi upload trả về thành công.
+ * - Nếu chưa bật Drive hoặc Drive lỗi: KHÔNG ghi cờ, trả về `needsManualBackup = true` để hiện thanh nhắc 1 dòng.
+ * - Migration không bao giờ bị chặn chờ sao lưu.
  */
 export async function ensureUuidMigrationOnDevice(options?: {
   autoDownloadBackup?: boolean;
-}): Promise<{ migrated: boolean; remappedCount: number; backupTriggered: boolean }> {
+  driveBackupFn?: () => Promise<UpgradeBackupResult>;
+}): Promise<{
+  migrated: boolean;
+  remappedCount: number;
+  backupTriggered: boolean;
+  needsManualBackup: boolean;
+}> {
   const dataset = await readAllSyncTables();
+
+  const tryUpgradeBackupIfNeeded = async (
+    syncEnabled: boolean
+  ): Promise<{ backupTriggered: boolean; needsManualBackup: boolean }> => {
+    if (options?.autoDownloadBackup === false) {
+      return { backupTriggered: false, needsManualBackup: false };
+    }
+    if (syncEnabled) {
+      try {
+        const runDriveBackup =
+          options?.driveBackupFn ??
+          (await import('./driveBackup')).trySilentDriveUpgradeBackup;
+        const res = await runDriveBackup();
+        if (res.ok) {
+          await markUpgradeBackupCompleted(res.uploadedAt);
+          return { backupTriggered: true, needsManualBackup: false };
+        }
+      } catch {
+        // Drive lỗi -> không ghi cờ, giữ thanh nhắc
+      }
+      return { backupTriggered: false, needsManualBackup: true };
+    }
+    // Chưa bật Drive: KHÔNG tải file ngầm, KHÔNG ghi cờ -> hiện thanh nhắc người dùng bấm
+    return { backupTriggered: false, needsManualBackup: true };
+  };
+
   if (!needsUuidMigration(dataset)) {
     const existingSettings = await db.settings.get('main');
     const nowISO = new Date().toISOString();
     let backedUpV7 = false;
-    // Tự động sao lưu 1 lần khi nâng lên Dexie v7/v8/v9 (Chặng 5 / 5b / 6A) nếu máy đã có dữ liệu khách
+    let needsManualBackup = false;
     const hasData =
       dataset.jobs.length > 0 || dataset.apartments.length > 0 || dataset.contacts.length > 0;
     const needsUpgradeBackup =
@@ -136,56 +200,16 @@ export async function ensureUuidMigrationOnDevice(options?: {
         !existingSettings!.stage6c3BackedUpAt ||
         !existingSettings!.stage6dBackedUpAt ||
         !existingSettings!.stage6e1BackedUpAt);
-    if (
-      existingSettings &&
-      needsUpgradeBackup &&
-      hasData &&
-      options?.autoDownloadBackup !== false
-    ) {
-      try {
-        await downloadFullBackup();
-        backedUpV7 = true;
-      } catch {
-        // Không chặn khởi động nếu trình duyệt chặn auto-download
-      }
+    if (existingSettings && needsUpgradeBackup && hasData) {
+      const bRes = await tryUpgradeBackupIfNeeded(Boolean(existingSettings.syncEnabled));
+      backedUpV7 = bRes.backupTriggered;
+      needsManualBackup = bRes.needsManualBackup;
+    } else if (existingSettings && needsUpgradeBackup && !hasData) {
+      // Máy mới hoàn toàn chưa có dữ liệu khách -> không cần nhắc sao lưu rỗng
+      await markUpgradeBackupCompleted(nowISO);
+    } else if (existingSettings && !existingSettings.uuidMigratedAt) {
       await db.settings.update('main', {
-        stage5BackedUpAt: existingSettings.stage5BackedUpAt || nowISO,
-        stage5bBackedUpAt: existingSettings.stage5bBackedUpAt || nowISO,
-        stage6aBackedUpAt: existingSettings.stage6aBackedUpAt || nowISO,
-        stage6bBackedUpAt: existingSettings.stage6bBackedUpAt || nowISO,
-        stage6b1BackedUpAt: existingSettings.stage6b1BackedUpAt || nowISO,
-        stage6b2BackedUpAt: existingSettings.stage6b2BackedUpAt || nowISO,
-        stage6c2BackedUpAt: existingSettings.stage6c2BackedUpAt || nowISO,
-        stage6c3BackedUpAt: existingSettings.stage6c3BackedUpAt || nowISO,
-        stage6dBackedUpAt: existingSettings.stage6dBackedUpAt || nowISO,
-        stage6e1BackedUpAt: nowISO,
-        ...(!existingSettings.uuidMigratedAt ? { uuidMigratedAt: nowISO } : {}),
-      });
-    } else if (
-      existingSettings &&
-      (!existingSettings.uuidMigratedAt ||
-        !existingSettings.stage5bBackedUpAt ||
-        !existingSettings.stage6aBackedUpAt ||
-        !existingSettings.stage6bBackedUpAt ||
-        !existingSettings.stage6b1BackedUpAt ||
-        !existingSettings.stage6b2BackedUpAt ||
-        !existingSettings.stage6c2BackedUpAt ||
-        !existingSettings.stage6c3BackedUpAt ||
-        !existingSettings.stage6dBackedUpAt ||
-        !existingSettings.stage6e1BackedUpAt)
-    ) {
-      await db.settings.update('main', {
-        uuidMigratedAt: existingSettings.uuidMigratedAt || nowISO,
-        stage5BackedUpAt: existingSettings.stage5BackedUpAt || nowISO,
-        stage5bBackedUpAt: existingSettings.stage5bBackedUpAt || nowISO,
-        stage6aBackedUpAt: existingSettings.stage6aBackedUpAt || nowISO,
-        stage6bBackedUpAt: existingSettings.stage6bBackedUpAt || nowISO,
-        stage6b1BackedUpAt: existingSettings.stage6b1BackedUpAt || nowISO,
-        stage6b2BackedUpAt: existingSettings.stage6b2BackedUpAt || nowISO,
-        stage6c2BackedUpAt: existingSettings.stage6c2BackedUpAt || nowISO,
-        stage6c3BackedUpAt: existingSettings.stage6c3BackedUpAt || nowISO,
-        stage6dBackedUpAt: existingSettings.stage6dBackedUpAt || nowISO,
-        stage6e1BackedUpAt: nowISO,
+        uuidMigratedAt: nowISO,
       });
     }
 
@@ -209,20 +233,24 @@ export async function ensureUuidMigrationOnDevice(options?: {
     await migrateLegacyInquiryJobsInDb();
     await autoCloseExpiredInquiriesInDb();
 
-    return { migrated: false, remappedCount: 0, backupTriggered: backedUpV7 };
+    return {
+      migrated: false,
+      remappedCount: 0,
+      backupTriggered: backedUpV7,
+      needsManualBackup,
+    };
   }
 
+  const existingSettings = await db.settings.get('main');
   const hasCustomerData =
     dataset.jobs.length > 0 || dataset.apartments.length > 0 || dataset.contacts.length > 0;
 
   let backupTriggered = false;
-  if (hasCustomerData && options?.autoDownloadBackup !== false) {
-    try {
-      await downloadFullBackup();
-      backupTriggered = true;
-    } catch {
-      // Nếu trình duyệt chặn auto-download khi khởi động, vẫn tiếp tục chuyển trong transaction an toàn
-    }
+  let needsManualBackup = false;
+  if (hasCustomerData) {
+    const bRes = await tryUpgradeBackupIfNeeded(Boolean(existingSettings?.syncEnabled));
+    backupTriggered = bRes.backupTriggered;
+    needsManualBackup = bRes.needsManualBackup;
   }
 
   const nowISO = new Date().toISOString();
@@ -297,5 +325,6 @@ export async function ensureUuidMigrationOnDevice(options?: {
     migrated: true,
     remappedCount: result.remappedCount,
     backupTriggered,
+    needsManualBackup,
   };
 }
