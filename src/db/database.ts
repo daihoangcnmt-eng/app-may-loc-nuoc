@@ -567,6 +567,63 @@ export class WaterPurifierDB extends Dexie {
 
 export const db = new WaterPurifierDB();
 
+export interface DbVersionChangeInfo {
+  oldVersion: number;
+  newVersion: number | null;
+}
+
+/**
+ * Gắn bộ nghe sự kiện `versionchange` của IndexedDB lên 1 thực thể Dexie (Chặng 7B.2 – A7).
+ * Khi tab/PWA mới mở DB ở phiên bản cao hơn (hoặc xóa DB), Dexie đóng kết nối tab cũ và chỉ
+ * log console.warn rồi âm thầm mở lại với mã cũ. Helper này đóng kết nối lịch sự để không chặn
+ * tab mới đồng thời kích callback để hiện thanh "Cần tải lại app" cho người dùng.
+ */
+export function attachVersionChangeReloadGuard(
+  targetDb: Dexie,
+  onNeedsReload: (info: DbVersionChangeInfo) => void
+): () => void {
+  const handler = (ev: IDBVersionChangeEvent) => {
+    const oldV = typeof ev.oldVersion === 'number' ? ev.oldVersion : 0;
+    const newV = typeof ev.newVersion === 'number' ? ev.newVersion : null;
+    if (newV === null || newV > oldV) {
+      onNeedsReload({ oldVersion: oldV, newVersion: newV });
+    }
+    targetDb.close({ disableAutoOpen: false });
+    return false;
+  };
+  targetDb.on('versionchange', handler);
+  return () => {
+    targetDb.on('versionchange').unsubscribe(handler);
+  };
+}
+
+let dbNeedsReloadAfterVersionChange = false;
+const dbVersionChangeListeners = new Set<(info: DbVersionChangeInfo) => void>();
+
+attachVersionChangeReloadGuard(db, (info) => {
+  dbNeedsReloadAfterVersionChange = true;
+  for (const listener of dbVersionChangeListeners) {
+    try {
+      listener(info);
+    } catch {
+      // ignore listener error
+    }
+  }
+});
+
+export function getDbNeedsReloadAfterVersionChange(): boolean {
+  return dbNeedsReloadAfterVersionChange;
+}
+
+export function subscribeDbVersionChange(
+  listener: (info: DbVersionChangeInfo) => void
+): () => void {
+  dbVersionChangeListeners.add(listener);
+  return () => {
+    dbVersionChangeListeners.delete(listener);
+  };
+}
+
 let initPromise: Promise<void> | null = null;
 
 /** Khởi tạo dữ liệu mặc định (Bảng giá, Gói mẫu, Tin nhắn mẫu, Cài đặt) lần đầu mở app */

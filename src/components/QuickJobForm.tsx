@@ -119,6 +119,7 @@ import {
 import { buildDefaultTransferNote } from '../utils/vietqr';
 import {
   filterPackagesForServices,
+  hasUnsavedQuickJobDraft,
   SECONDARY_JOB_STATUSES,
   selectRecentApartmentsForPicker,
 } from '../utils/quickJobFormHelper';
@@ -135,6 +136,7 @@ interface QuickJobFormProps {
   onCancel?: () => void;
   onOpenSettingsSection?: (section: 'default_cores' | 'bank') => void;
   onOpenAiHub?: (tab: 'voice' | 'bill' | 'chat' | 'label') => void;
+  onDirtyChange?: (dirty: boolean) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -175,6 +177,7 @@ export function QuickJobForm({
   onCancel,
   onOpenSettingsSection,
   onOpenAiHub,
+  onDirtyChange,
   onNotify,
 }: QuickJobFormProps) {
   const apartments =
@@ -220,6 +223,7 @@ export function QuickJobForm({
   const isEditing = Boolean(prefill?.jobId);
   const [loadedJobId, setLoadedJobId] = useState<string | null>(null);
   const lastSavedDoneJobRef = useRef<Job | null>(null);
+  const editBaselineRef = useRef<string | null>(null);
 
   // Mode chọn căn có sẵn hay tạo căn mới
   const [aptMode, setAptMode] = useState<'existing' | 'new'>(
@@ -541,6 +545,106 @@ export function QuickJobForm({
   const contactById = useMemo(() => new Map(contacts.map((c) => [c.id, c])), [contacts]);
   const aptById = useMemo(() => new Map(apartments.map((a) => [a.id, a])), [apartments]);
   const referrerById = useMemo(() => new Map(referrers.map((r) => [r.id, r])), [referrers]);
+
+  // Chặng 7B.2 (A7): Theo dõi trạng thái nháp chưa lưu để hỏi xác nhận trước khi bấm "Cập nhật ngay"
+  const editSignature = useMemo(
+    () =>
+      JSON.stringify({
+        status,
+        scheduledDate,
+        scheduledTime,
+        executionDate,
+        selectedAptId,
+        selectedMachineId,
+        serviceTypes,
+        items,
+        collectedInput,
+        notes,
+        actualCause,
+        inspectionFindings,
+        tdsFeedInput,
+        tdsAfterRoInput,
+        tdsAfterFunctionalInput,
+        referrerId,
+      }),
+    [
+      status,
+      scheduledDate,
+      scheduledTime,
+      executionDate,
+      selectedAptId,
+      selectedMachineId,
+      serviceTypes,
+      items,
+      collectedInput,
+      notes,
+      actualCause,
+      inspectionFindings,
+      tdsFeedInput,
+      tdsAfterRoInput,
+      tdsAfterFunctionalInput,
+      referrerId,
+    ]
+  );
+
+  useEffect(() => {
+    if (isEditing && loadedJobId && editBaselineRef.current === null) {
+      editBaselineRef.current = editSignature;
+    }
+  }, [isEditing, loadedJobId, editSignature]);
+
+  useEffect(() => {
+    const hasModifiedExisting = Boolean(
+      isEditing &&
+        loadedJobId &&
+        editBaselineRef.current !== null &&
+        editBaselineRef.current !== editSignature
+    );
+    const dirty = hasUnsavedQuickJobDraft({
+      isEditing,
+      aptMode,
+      selectedAptId,
+      newUnitCode,
+      newCustomerName,
+      newPhone,
+      newDetailAddr,
+      itemsCount: items.length,
+      collectedInput,
+      notes,
+      actualCause,
+      inspectionFindingsCount: inspectionFindings.length,
+      tdsFeedInput,
+      tdsAfterRoInput,
+      tdsAfterFunctionalInput,
+      hasModifiedExisting,
+    });
+    onDirtyChange?.(dirty);
+  }, [
+    isEditing,
+    loadedJobId,
+    editSignature,
+    aptMode,
+    selectedAptId,
+    newUnitCode,
+    newCustomerName,
+    newPhone,
+    newDetailAddr,
+    items.length,
+    collectedInput,
+    notes,
+    actualCause,
+    inspectionFindings.length,
+    tdsFeedInput,
+    tdsAfterRoInput,
+    tdsAfterFunctionalInput,
+    onDirtyChange,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
 
   // Tự cập nhật thời lượng mặc định theo loại việc khi người dùng chưa sửa tay
   const effectiveDurationMinutes = useMemo(() => {
@@ -1054,6 +1158,8 @@ export function QuickJobForm({
         finalRole,
       } = saved;
       setLoadedExistingJob(jobRecord);
+      editBaselineRef.current = editSignature;
+      onDirtyChange?.(false);
 
       // Luồng sau khi lưu (nằm ngoài transaction):
       // 1) Trạng thái "Hẹn" -> hiện hộp thoại "Thêm vào lịch điện thoại"

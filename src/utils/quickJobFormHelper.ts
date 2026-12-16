@@ -234,3 +234,49 @@ export function buildQuickJobRecord(p: BuildQuickJobRecordParams): Job {
   raw.reviewFlags = cleanResolvedReviewFlags(raw);
   return raw;
 }
+
+export interface QuickJobDraftCheckInput {
+  isEditing: boolean;
+  aptMode: 'existing' | 'new';
+  selectedAptId: string;
+  newUnitCode: string;
+  newCustomerName: string;
+  newPhone: string;
+  newDetailAddr: string;
+  itemsCount: number;
+  collectedInput: string;
+  notes: string;
+  actualCause: string;
+  inspectionFindingsCount: number;
+  tdsFeedInput: string;
+  tdsAfterRoInput: string;
+  tdsAfterFunctionalInput: string;
+  hasModifiedExisting: boolean;
+}
+
+/**
+ * Kiểm tra Form việc có dữ liệu nhập dở chưa lưu hay không (Chặng 7B.2 – A7).
+ * Dùng để chặn bấm "Cập nhật ngay" làm tải lại trang gây mất nháp đang nhập.
+ */
+export function hasUnsavedQuickJobDraft(input: QuickJobDraftCheckInput): boolean {
+  if (input.isEditing) {
+    return Boolean(input.hasModifiedExisting);
+  }
+  if (input.itemsCount > 0 || input.inspectionFindingsCount > 0) {
+    return true;
+  }
+  const fields = [
+    input.selectedAptId,
+    input.newUnitCode,
+    input.newCustomerName,
+    input.newPhone,
+    input.newDetailAddr,
+    input.collectedInput,
+    input.notes,
+    input.actualCause,
+    input.tdsFeedInput,
+    input.tdsAfterRoInput,
+    input.tdsAfterFunctionalInput,
+  ];
+  return fields.some((v) => typeof v === 'string' && v.trim().length > 0);
+}

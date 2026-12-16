@@ -12,7 +12,12 @@ import {
   ShieldCheck,
   WifiOff,
 } from 'lucide-react';
-import { db, ensureInitialized } from './db/database';
+import {
+  db,
+  ensureInitialized,
+  getDbNeedsReloadAfterVersionChange,
+  subscribeDbVersionChange,
+} from './db/database';
 import { DEFAULT_SETTINGS } from './data/defaultCatalog';
 import { applyPwaUpdate, usePwaUpdateState } from './utils/pwaUpdate';
 import { useSyncEngineState } from './utils/syncStore';
@@ -191,6 +196,11 @@ export default function App() {
   const [jobPrefill, setJobPrefill] = useState<QuickJobPrefill | undefined>(undefined);
   const [jobFormKey, setJobFormKey] = useState(0);
   const [jobFormKeepAlive, setJobFormKeepAlive] = useState(false);
+  const [hasUnsavedJobDraft, setHasUnsavedJobDraft] = useState(false);
+  const [showUpdateConfirmModal, setShowUpdateConfirmModal] = useState(false);
+  const [dbNeedsReload, setDbNeedsReload] = useState(() =>
+    getDbNeedsReloadAfterVersionChange()
+  );
   const [returnToNewJobFromSettings, setReturnToNewJobFromSettings] = useState(false);
   const [returnAfterJob, setReturnAfterJob] = useState<ReturnDestination | null>(null);
 
@@ -305,11 +315,15 @@ export default function App() {
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
     window.addEventListener(CALENDAR_ADDED_EVENT, onCalendarAdded);
+    const unsubVersionChange = subscribeDbVersionChange(() => {
+      setDbNeedsReload(true);
+    });
     return () => {
       mounted = false;
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       window.removeEventListener(CALENDAR_ADDED_EVENT, onCalendarAdded);
+      unsubVersionChange();
     };
   }, []);
 
@@ -390,9 +404,18 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
+  function requestPwaUpdate() {
+    if (hasUnsavedJobDraft || Boolean(quickInquiryModal)) {
+      setShowUpdateConfirmModal(true);
+      return;
+    }
+    void applyPwaUpdate();
+  }
+
   function finishJobForm(info?: { savedDoneJob?: Job }) {
     setJobPrefill(undefined);
     setJobFormKeepAlive(false);
+    setHasUnsavedJobDraft(false);
     setReturnToNewJobFromSettings(false);
     if (returnAfterJob) {
       setActiveTab(returnAfterJob.tab);
@@ -583,8 +606,8 @@ export default function App() {
             </div>
             <button
               type="button"
-              onClick={() => void applyPwaUpdate()}
-              className="shrink-0 rounded-xl bg-white px-3 py-1.5 text-xs font-extrabold text-rose-700 shadow-xs active:bg-rose-50"
+              onClick={requestPwaUpdate}
+              className="min-h-11 shrink-0 whitespace-nowrap rounded-xl bg-white px-3 text-xs font-extrabold text-rose-700 shadow-xs active:bg-rose-50"
             >
               Cập nhật ngay
             </button>
@@ -612,10 +635,29 @@ export default function App() {
             </div>
             <button
               type="button"
-              onClick={() => void applyPwaUpdate()}
-              className="shrink-0 rounded-xl bg-white px-3 py-1.5 text-xs font-extrabold text-emerald-800 shadow-xs active:bg-emerald-50"
+              onClick={requestPwaUpdate}
+              className="min-h-11 shrink-0 whitespace-nowrap rounded-xl bg-white px-3 text-xs font-extrabold text-emerald-800 shadow-xs active:bg-emerald-50"
             >
               Cập nhật ngay
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Thanh cảnh báo khi tab khác nâng cấp IndexedDB (Chặng 7B.2 – A7) */}
+      {dbNeedsReload && (
+        <div className="border-b border-rose-300 bg-rose-700 text-white shadow-sm">
+          <div className="mx-auto flex max-w-md items-center justify-between gap-2 px-4 py-1.5">
+            <div className="flex min-w-0 items-center gap-2 text-xs font-extrabold">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span className="truncate">Cơ sở dữ liệu đã cập nhật ở tab khác — Cần tải lại app</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="min-h-11 shrink-0 whitespace-nowrap rounded-xl bg-white px-3 text-xs font-extrabold text-rose-700 shadow-xs active:bg-rose-50"
+            >
+              Tải lại ngay
             </button>
           </div>
         </div>
@@ -913,6 +955,7 @@ export default function App() {
               onCancel={returnAfterJob ? finishJobForm : undefined}
               onOpenSettingsSection={openSettingsSection}
               onOpenAiHub={(tab) => setAiHubTab(tab)}
+              onDirtyChange={setHasUnsavedJobDraft}
               onNotify={notify}
             />
           </div>
@@ -920,6 +963,60 @@ export default function App() {
         </Suspense>
         </ErrorBoundary>
       </main>
+
+      {/* Hộp xác nhận trước khi cập nhật nếu đang có việc nhập dở (Chặng 7B.2 – A7) */}
+      {showUpdateConfirmModal && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/60 p-3 sm:items-center">
+          <div className="w-full max-w-md rounded-3xl bg-white p-5 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-base font-extrabold text-slate-900">
+                  Đang có việc nhập dở
+                </h3>
+                <p className="mt-1 text-sm text-slate-600">
+                  Cập nhật sẽ tải lại trang và xóa phần chưa lưu. Bạn muốn xử lý thế nào?
+                </p>
+              </div>
+            </div>
+            <div className="mt-4 flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowUpdateConfirmModal(false);
+                  if (hasUnsavedJobDraft) {
+                    setMoreSubView(null);
+                    setShowScheduleView(false);
+                    setActiveTab('new_job');
+                  }
+                }}
+                className="min-h-11 w-full rounded-2xl bg-sky-600 px-4 text-sm font-extrabold text-white active:bg-sky-700"
+              >
+                Lưu trước rồi cập nhật
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowUpdateConfirmModal(false);
+                  void applyPwaUpdate();
+                }}
+                className="min-h-11 w-full rounded-2xl border border-rose-200 bg-rose-50 px-4 text-sm font-extrabold text-rose-700 active:bg-rose-100"
+              >
+                Cập nhật và bỏ nháp
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowUpdateConfirmModal(false)}
+                className="min-h-11 w-full rounded-2xl border border-slate-200 bg-white px-4 text-sm font-bold text-slate-700 active:bg-slate-50"
+              >
+                Hủy
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal Trợ lý AI Nói / Chụp / Dán (Chặng 6A) */}
       {aiHubTab && (
