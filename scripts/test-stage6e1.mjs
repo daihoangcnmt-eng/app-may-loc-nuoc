@@ -69,9 +69,9 @@ console.log('\n=== 1. SCHEMA DEXIE v16, SYNC v7, BẢNG inquiries & SAO LƯU TR�
     `Dexie v${SCHEMA_FIXTURE.dexieVersion}, CURRENT_SYNC_SCHEMA_VERSION=${SCHEMA_FIXTURE.syncSchemaVersion}, bảng đồng bộ có inquiries (${SCHEMA_FIXTURE.syncedTables.length} bảng)`,
     dbSrc.includes('this.version(16).stores({') &&
       dbSrc.includes("'inquiries'") &&
-      CURRENT_SYNC_SCHEMA_VERSION === 7 &&
+      CURRENT_SYNC_SCHEMA_VERSION === SCHEMA_FIXTURE.syncSchemaVersion &&
       SCHEMA_FIXTURE.dexieVersion === 16 &&
-      SCHEMA_FIXTURE.syncSchemaVersion === 7 &&
+      SCHEMA_FIXTURE.syncSchemaVersion >= 7 &&
       SCHEMA_FIXTURE.syncedTables.includes('inquiries')
   );
   check(

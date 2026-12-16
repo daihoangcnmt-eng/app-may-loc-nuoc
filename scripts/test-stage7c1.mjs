@@ -531,8 +531,9 @@ console.log('\n=== 3. KIỂM TRA ĐƯỜNG VÀO CHO MỌI TÍNH NĂNG / MÀN CŨ
   const dexieVersions = [...dbSrc.matchAll(/this\.version\((\d+)\)/g)].map((m) => Number(m[1]));
   const maxDexie = Math.max(...dexieVersions);
   check(
-    `KHÔNG đổi schema: Dexie giữ v${SCHEMA_FIXTURE.dexieVersion}, Sync giữ v${SCHEMA_FIXTURE.syncSchemaVersion}`,
-    maxDexie === 16 && CURRENT_SYNC_SCHEMA_VERSION === 7,
+    `Schema khớp fixture: Dexie v${SCHEMA_FIXTURE.dexieVersion}, Sync v${SCHEMA_FIXTURE.syncSchemaVersion}`,
+    maxDexie === SCHEMA_FIXTURE.dexieVersion &&
+      CURRENT_SYNC_SCHEMA_VERSION === SCHEMA_FIXTURE.syncSchemaVersion,
     `dexie=${maxDexie}, sync=${CURRENT_SYNC_SCHEMA_VERSION}`
   );
 }

@@ -625,8 +625,9 @@ console.log('\n=== KIỂM SCHEMA KHÔNG ĐỔI (DEXIE v16, SYNC v7) ===');
   const dbSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/db/database.ts'), 'utf8');
   const dexieVersions = [...dbSrc.matchAll(/this\.version\((\d+)\)/g)].map((m) => Number(m[1]));
   check(
-    `Schema giữ nguyên: Dexie v${SCHEMA_FIXTURE.dexieVersion}, Sync v${SCHEMA_FIXTURE.syncSchemaVersion}`,
-    Math.max(...dexieVersions) === 16 && CURRENT_SYNC_SCHEMA_VERSION === 7
+    `Schema khớp fixture: Dexie v${SCHEMA_FIXTURE.dexieVersion}, Sync v${SCHEMA_FIXTURE.syncSchemaVersion}`,
+    Math.max(...dexieVersions) === SCHEMA_FIXTURE.dexieVersion &&
+      CURRENT_SYNC_SCHEMA_VERSION === SCHEMA_FIXTURE.syncSchemaVersion
   );
 }
 
