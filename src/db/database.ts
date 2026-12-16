@@ -109,6 +109,26 @@ export const SYNCED_TABLE_NAMES = [
 
 export type SyncedTableName = (typeof SYNCED_TABLE_NAMES)[number];
 
+/** Các bảng nháp cục bộ (KHÔNG đồng bộ, nhưng thuộc dữ liệu làm việc — cần xóa khi "Xóa hết rồi nhập lại Excel") */
+export const LOCAL_ONLY_TABLE_NAMES = [
+  'backfillDrafts',
+  'stockAuditDrafts',
+  'socialProposals',
+] as const;
+
+export type LocalOnlyTableName = (typeof LOCAL_ONLY_TABLE_NAMES)[number];
+
+/**
+ * Danh sách DUY NHẤT mọi bảng DỮ LIỆU (29 bảng đồng bộ + 3 bảng nháp cục bộ).
+ * KHÔNG chứa bảng `settings` (cấu hình: khóa AI, VietQR, deviceId, tài khoản đồng bộ).
+ */
+export const ALL_DATA_TABLE_NAMES = [
+  ...SYNCED_TABLE_NAMES,
+  ...LOCAL_ONLY_TABLE_NAMES,
+] as const;
+
+export type DataTableName = (typeof ALL_DATA_TABLE_NAMES)[number];
+
 export class WaterPurifierDB extends Dexie {
   apartments!: EntityTable<Apartment, 'id'>;
   machines!: EntityTable<Machine, 'id'>;

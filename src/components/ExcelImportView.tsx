@@ -13,9 +13,9 @@ import {
   Upload,
 } from 'lucide-react';
 import { db } from '../db/database';
-import { DEFAULT_SETTINGS } from '../data/defaultCatalog';
+import { DEFAULT_MATERIALS, DEFAULT_SETTINGS } from '../data/defaultCatalog';
 import type { ParsedExcelResult, ReviewBreakdown } from '../utils/excelImporter';
-import { commitExcelImport } from '../utils/importPersistence';
+import { commitExcelImport, getDataCountsByGroup } from '../utils/importPersistence';
 import { formatDateVN, formatMoney } from '../utils/format';
 
 interface ExcelImportViewProps {
@@ -42,12 +42,13 @@ export function ExcelImportView({ onBack, onNotify }: ExcelImportViewProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const existingCounts = useLiveQuery(async () => {
-    const [apartments, jobs, contacts] = await Promise.all([
+    const [apartments, jobs, contacts, wipeSummary] = await Promise.all([
       db.apartments.filter((x) => !x.deleted).count(),
       db.jobs.filter((x) => !x.deleted).count(),
       db.contacts.filter((x) => !x.deleted).count(),
+      getDataCountsByGroup(),
     ]);
-    return { apartments, jobs, contacts };
+    return { apartments, jobs, contacts, wipeSummary };
   }, []);
 
   const materials =
@@ -95,7 +96,7 @@ export function ExcelImportView({ onBack, onNotify }: ExcelImportViewProps) {
       ]);
       const arrayBuffer = await file.arrayBuffer();
       const wb = XLSX.read(arrayBuffer, { type: 'array', cellFormula: true, cellDates: false });
-      const result = parseExcelWorkbook(wb, materials);
+      const result = parseExcelWorkbook(wb, hasExistingData ? DEFAULT_MATERIALS : materials);
       setFileName(file.name);
       setParsed(result);
       setDangerStep(requiresTwoStepDangerGuard ? 1 : 0);
@@ -534,20 +535,39 @@ export function ExcelImportView({ onBack, onNotify }: ExcelImportViewProps) {
                 <ShieldAlert className="mt-0.5 h-6 w-6 shrink-0 text-rose-600" />
                 <div className="space-y-1">
                   <div className="text-sm font-black text-rose-800">
-                    Nhập Excel lần nữa sẽ tạo bản trùng trên TẤT CẢ các máy
+                    {syncEnabled && hasExistingData
+                      ? 'Đang bật đồng bộ — đã khóa "Xóa hết rồi nhập lại"'
+                      : 'Nhập Excel lần nữa sẽ xóa sạch dữ liệu cũ trên máy'}
                   </div>
                   <p className="text-xs leading-relaxed text-rose-900">
-                    {hasExistingData
-                      ? `Máy đang có ${existingCounts?.apartments ?? 0} căn hộ và ${existingCounts?.jobs ?? 0} việc. `
-                      : ''}
-                    {syncEnabled
-                      ? 'Khi đang đồng bộ Google Drive, dữ liệu mới sẽ lan sang cả điện thoại kia (và nếu chọn Xóa hết rồi nhập lại, bản ghi cũ sẽ bị gắn dấu xóa tombstone trên tất cả các máy).'
-                      : 'Nhập lại sẽ tự sao lưu JSON dữ liệu cũ trước rồi thay thế toàn bộ dữ liệu trên máy.'}
+                    {syncEnabled && hasExistingData
+                      ? 'Hãy tắt đồng bộ Google Drive trước hoặc dùng Khôi phục từ file sao lưu. Xóa hết khi đang bật đồng bộ sẽ làm dữ liệu cũ từ máy kia hồi sinh hoặc lệch giữa 2 máy.'
+                      : hasExistingData
+                        ? 'Xóa hết sẽ dọn toàn bộ dữ liệu làm việc (giữ nguyên cấu hình, VietQR, khóa AI) và tự tải file sao lưu JSON trước khi nhập. Nên sao lưu lên Drive trước nếu cần.'
+                        : 'Khi đang bật đồng bộ Google Drive, dữ liệu nhập sẽ tự đồng bộ lên máy còn lại.'}
                   </p>
                 </div>
               </div>
 
-              {dangerStep <= 1 ? (
+              {hasExistingData && existingCounts?.wipeSummary && (
+                <div className="rounded-2xl border border-rose-200 bg-white p-3 text-xs text-slate-700 space-y-1">
+                  <div className="font-extrabold text-rose-800">
+                    Số bản ghi sẽ bị xóa ({existingCounts.wipeSummary.total} bản ghi — giữ nguyên Cài đặt & VietQR):
+                  </div>
+                  {existingCounts.wipeSummary.groups.map((g) => (
+                    <div key={g.key} className="flex items-center justify-between gap-2">
+                      <span>{g.label}</span>
+                      <span className="font-bold text-slate-900">{g.count}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {syncEnabled && hasExistingData ? (
+                <div className="rounded-2xl border border-rose-300 bg-white px-3.5 py-3 text-xs font-bold text-rose-800">
+                  Không thể bấm "Xóa hết rồi nhập lại" khi đồng bộ đang bật. Hãy vào Thêm → Đồng bộ và sao lưu để tắt đồng bộ hoặc Khôi phục từ bản sao lưu.
+                </div>
+              ) : dangerStep <= 1 ? (
                 <button
                   type="button"
                   disabled={busy}
