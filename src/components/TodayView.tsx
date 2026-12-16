@@ -119,6 +119,7 @@ export interface QuickJobPrefill {
   notes?: string;
   symptoms?: string[];
   suggestedMaterialIds?: string[];
+  inspectionFindings?: string[];
   newProject?: string;
   newUnitCode?: string;
   newCustomerName?: string;

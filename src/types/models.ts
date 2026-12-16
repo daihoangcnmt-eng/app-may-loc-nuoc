@@ -350,6 +350,8 @@ export interface Job extends SyncMeta {
   symptoms?: string[];
   /** Nguyên nhân thực tế khi đóng việc sửa chữa */
   actualCause?: string;
+  /** Kết quả kiểm tra đã xác nhận tại máy để in trên Phiếu dịch vụ gửi khách (Chặng 6F — tùy chọn, không index) */
+  inspectionFindings?: string[];
   /** Danh sách ID vật tư gợi ý cần mang khi đi sửa chữa */
   suggestedMaterialIds?: string[];
   /** Thời hạn/ghi chú bảo hành hiển thị trên Phiếu dịch vụ */
