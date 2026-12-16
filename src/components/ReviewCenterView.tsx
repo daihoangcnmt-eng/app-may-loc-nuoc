@@ -38,6 +38,7 @@ import {
 } from '../utils/format';
 import { computeInventorySnapshot } from '../utils/inventoryEngine';
 import { findJobsWithDuplicatePayments } from '../utils/paymentEngine';
+import { findJobsWithPaidCommissionNotDone } from '../utils/statsEngine';
 import {
   cleanResolvedReviewFlags,
   computeReviewSummary,
@@ -146,11 +147,17 @@ export function ReviewCenterView({
     [jobs, apartments, contacts]
   );
 
+  const paidCommissionNotDoneJobs = useMemo(
+    () => findJobsWithPaidCommissionNotDone({ jobs, apartments, contacts, referrers }),
+    [jobs, apartments, contacts, referrers]
+  );
+
   const totalUrgentWithStock =
     summary.urgentTotalCount +
     negativeStockItems.length +
     missingDealerMachineProducts.length +
-    duplicatePaymentJobs.length;
+    duplicatePaymentJobs.length +
+    paidCommissionNotDoneJobs.length;
 
   const aptById = useMemo(() => new Map(apartments.map((a) => [a.id, a])), [apartments]);
   const contactById = useMemo(() => new Map(contacts.map((c) => [c.id, c])), [contacts]);
@@ -1068,6 +1075,91 @@ export function ReviewCenterView({
                           <div className="text-[11px] text-slate-600">
                             {item.activePaymentCount} lần thu • Tổng đã thu:{' '}
                             <strong>{formatMoney(item.rawPaidTotal)}</strong>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onOpenQuickJob({ jobId: item.job.id })}
+                          className="flex min-h-11 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl bg-sky-600 px-3 text-xs font-extrabold text-white active:bg-sky-700"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          Mở việc
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Mục kiểm tra chỉ đọc: Hoa hồng đã đánh dấu trả nhưng việc chưa Đã xong (Chặng 7B.3 – B1) */}
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+            <button
+              type="button"
+              onClick={() =>
+                setOpenCategories((prev) => ({
+                  ...prev,
+                  hoa_hong_tra_chua_xong: !prev.hoa_hong_tra_chua_xong,
+                }))
+              }
+              className="flex w-full items-center justify-between gap-2 px-3.5 py-3 text-left active:bg-slate-50"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-extrabold text-slate-900">
+                    Hoa hồng đã đánh dấu trả nhưng việc chưa Đã xong
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold ${
+                      paidCommissionNotDoneJobs.length === 0
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-amber-100 text-amber-900'
+                    }`}
+                  >
+                    {paidCommissionNotDoneJobs.length}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-500 line-clamp-1">
+                  Chỉ đọc — mở việc kiểm tra trạng thái hoặc đổi lại chưa trả hoa hồng
+                </p>
+              </div>
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${
+                  openCategories.hoa_hong_tra_chua_xong ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {openCategories.hoa_hong_tra_chua_xong && (
+              <div className="border-t border-slate-100 bg-slate-50/70 p-3 space-y-2">
+                {paidCommissionNotDoneJobs.length === 0 ? (
+                  <div className="py-2 text-center text-xs font-semibold text-emerald-700">
+                    Không có việc nào đã trả hoa hồng khi chưa Đã xong ✓
+                  </div>
+                ) : (
+                  paidCommissionNotDoneJobs.map((item) => {
+                    const unitLabel =
+                      item.apartment?.normalizedUnitCode ||
+                      item.apartment?.unitCode ||
+                      item.apartment?.detailAddress ||
+                      'Chưa có mã căn';
+                    return (
+                      <div
+                        key={item.job.id}
+                        className="flex items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-white p-3"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-sm font-extrabold text-slate-900">
+                            {unitLabel}
+                            {item.contact?.name ? ` • ${item.contact.name}` : ''}
+                          </div>
+                          <div className="mt-0.5 text-xs font-semibold text-amber-800">
+                            NGT: {item.referrer?.name || 'Không rõ'} • HH:{' '}
+                            {formatMoney(item.commissionAmount)}
+                          </div>
+                          <div className="text-[11px] text-slate-600">
+                            Trạng thái việc: <strong>{STATUS_LABELS[item.job.status]}</strong>
                           </div>
                         </div>
                         <button

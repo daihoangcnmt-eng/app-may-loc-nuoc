@@ -1805,7 +1805,9 @@ export function QuickJobForm({
       {referrerId && (
         <div>
           <label className="mb-1 block text-xs font-semibold text-slate-600">
-            Hoa hồng giới thiệu (đ — sửa tay được)
+            {status === 'da_xong'
+              ? 'Hoa hồng giới thiệu (đ — sửa tay được)'
+              : 'Hoa hồng dự kiến (đ — chỉ tính nợ khi Đã xong)'}
           </label>
           <input
             type="number"

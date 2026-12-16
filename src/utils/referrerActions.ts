@@ -86,7 +86,7 @@ export async function payAllCommissionsForReferrer(params: {
       (j) =>
         !j.deleted &&
         j.referrerId === params.referrerId &&
-        j.status !== 'huy' &&
+        j.status === 'da_xong' &&
         (j.commissionAmount || 0) > 0 &&
         j.commissionStatus !== 'da_tra'
     )

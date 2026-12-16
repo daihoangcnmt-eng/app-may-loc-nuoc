@@ -587,6 +587,7 @@ export function ReferrersView({
                   apt?.project ||
                   'Căn hộ';
                 const hasComm = (job.commissionAmount || 0) > 0 && job.status !== 'huy';
+                const isDoneJob = job.status === 'da_xong';
                 const isPaid = job.commissionStatus === 'da_tra';
 
                 return (
@@ -624,7 +625,9 @@ export function ReferrersView({
                         </div>
 
                         <div className="shrink-0 text-right">
-                          <div className="text-xs text-slate-500">Hoa hồng</div>
+                          <div className="text-xs text-slate-500">
+                            {isDoneJob ? 'Hoa hồng' : 'HH dự kiến'}
+                          </div>
                           <div className="text-base font-black text-amber-700">
                             {formatMoney(job.commissionAmount)}
                           </div>
@@ -652,6 +655,10 @@ export function ReferrersView({
                               Đổi Chưa trả
                             </button>
                           </>
+                        ) : !isDoneJob ? (
+                          <span className="inline-flex items-center rounded-full bg-amber-100 px-2.5 py-1 text-xs font-extrabold text-amber-900">
+                            Dự kiến — chỉ tính nợ khi Đã xong
+                          </span>
                         ) : (
                           <>
                             <span className="inline-flex items-center rounded-full bg-rose-100 px-2.5 py-1 text-xs font-extrabold text-rose-800">

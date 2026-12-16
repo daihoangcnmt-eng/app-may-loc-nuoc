@@ -59,7 +59,7 @@ export interface ReferrerSummary {
   jobs: Job[];
   /** Các việc Đã xong của người giới thiệu này */
   doneJobs: Job[];
-  /** Các việc còn nợ hoa hồng (commissionAmount > 0, chưa trả, không hủy) */
+  /** Các việc Đã xong còn nợ hoa hồng (commissionAmount > 0, chưa trả) */
   unpaidJobs: Job[];
   /** Tổng số khách hàng / căn hộ khác nhau do người này giới thiệu */
   customerCount: number;
@@ -163,7 +163,8 @@ export function summarizeReferrers(params: {
     const unpaidJobs: Job[] = [];
 
     for (const j of relatedJobs) {
-      if (j.status === 'huy') continue;
+      // Chặng 7B.3 (B1): Hoa hồng CHỈ tính khi việc Đã xong (da_xong)
+      if (j.status !== 'da_xong') continue;
       const comm = j.commissionAmount || 0;
       if (comm <= 0) continue;
       if (j.commissionStatus === 'da_tra') {
@@ -202,6 +203,46 @@ export function summarizeReferrers(params: {
     totalPaid: summaries.reduce((s, r) => s + r.paidCommission, 0),
     totalUnpaid: summaries.reduce((s, r) => s + r.unpaidCommission, 0),
   };
+}
+
+export interface PaidCommissionNotDoneItem {
+  job: Job;
+  apartment?: Apartment;
+  contact?: Contact;
+  referrer?: Referrer;
+  commissionAmount: number;
+}
+
+/**
+ * Quét CHỈ ĐỌC các việc đã đánh dấu "Đã trả" hoa hồng nhưng trạng thái việc chưa phải Đã xong (Chặng 7B.3 – B1).
+ * Không tự sửa dữ liệu; chỉ liệt kê để chủ app mở việc kiểm tra.
+ */
+export function findJobsWithPaidCommissionNotDone(params: {
+  jobs: Job[];
+  apartments: Apartment[];
+  contacts: Contact[];
+  referrers: Referrer[];
+}): PaidCommissionNotDoneItem[] {
+  const aptMap = new Map(params.apartments.filter((a) => !a.deleted).map((a) => [a.id, a]));
+  const ctMap = new Map(params.contacts.filter((c) => !c.deleted).map((c) => [c.id, c]));
+  const refMap = new Map(params.referrers.filter((r) => !r.deleted).map((r) => [r.id, r]));
+
+  const items: PaidCommissionNotDoneItem[] = [];
+  for (const job of params.jobs) {
+    if (job.deleted) continue;
+    if (job.status === 'da_xong') continue;
+    const comm = Math.max(0, Math.round(Number(job.commissionAmount) || 0));
+    if (comm <= 0 || job.commissionStatus !== 'da_tra') continue;
+    items.push({
+      job,
+      apartment: aptMap.get(job.apartmentId),
+      contact: ctMap.get(job.contactId),
+      referrer: job.referrerId ? refMap.get(job.referrerId) : undefined,
+      commissionAmount: comm,
+    });
+  }
+  items.sort((a, b) => getJobStatsDate(b.job).localeCompare(getJobStatsDate(a.job)));
+  return items;
 }
 
 // =========================================================================

@@ -58,7 +58,8 @@ export function buildReferrerCommissionStatement(params: {
 
   const refJobs = params.jobs
     .filter((j) => {
-      if (j.deleted || j.status === 'huy' || j.referrerId !== referrer.id) return false;
+      // Chặng 7B.3 (B1): Bảng đối soát hoa hồng CHỈ bao gồm việc Đã xong
+      if (j.deleted || j.status !== 'da_xong' || j.referrerId !== referrer.id) return false;
       if (monthKey === 'all') return true;
       const d = getJobStatsDate(j);
       return Boolean(d && d.slice(0, 7) === monthKey);
