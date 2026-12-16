@@ -13,6 +13,7 @@ import type {
 import { formatDateVN, formatMoney } from './format.ts';
 import { stripVietnameseAccents } from './templatesNotebookLogic.ts';
 import { cleanMessageText, formatPlaceName } from './textClean.ts';
+import { isBankAccountConfigured } from './vietqr.ts';
 import { newUUID } from './uuid.ts';
 
 export const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = {
@@ -973,9 +974,8 @@ export function composePaymentReminderMessage(params: {
     };
 
   const bank = params.settings.bankAccount;
-  const bankInfo =
-    bank && bank.bankBin.trim().length >= 6 && bank.accountNumber.trim().length >= 4
-    ? `Thông tin chuyển khoản:\n- Ngân hàng: ${bank!.bankName}\n- Số TK: ${bank!.accountNumber}\n- Chủ TK: ${(bank!.accountName || '').toUpperCase()}`
+  const bankInfo = isBankAccountConfigured(bank)
+    ? `Thông tin chuyển khoản:\n- Ngân hàng: ${bank!.bankName || ''}\n- Số TK: ${bank!.accountNumber}\n- Chủ TK: ${(bank!.accountName || '').toUpperCase()}`
     : '';
 
   const maCan = params.item.apartment?.normalizedUnitCode || params.item.apartment?.unitCode || 'nhà mình';

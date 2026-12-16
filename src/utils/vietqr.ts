@@ -157,8 +157,10 @@ export function buildVietQRPayload(params: {
   return `${toSign}${crc}`;
 }
 
-export function isBankAccountConfigured(bank?: BankAccountConfig): boolean {
-  return Boolean(bank && bank.bankBin.trim().length >= 6 && bank.accountNumber.trim().length >= 4);
+export function isBankAccountConfigured(bank?: Partial<BankAccountConfig> | null): boolean {
+  const bin = typeof bank?.bankBin === 'string' ? bank.bankBin.trim() : '';
+  const acc = typeof bank?.accountNumber === 'string' ? bank.accountNumber.trim() : '';
+  return bin.length >= 6 && acc.length >= 4;
 }
 
 /** Tạo DataURL hình ảnh mã QR thuần 100% offline */
